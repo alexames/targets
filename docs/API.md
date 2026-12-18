@@ -1,5 +1,26 @@
 # Targets API Reference
 
+## Maintenance tools
+
+Use `targets_tools_dir(path)` to locate optional Python 3.10+ standard-library scripts.
+Run from the project root. Both commands preview changes. Pass `--write` only after
+reviewing the preview on a clean checkout. Avoid generated and negative-test trees.
+Review dependency changes for link-only requirements that includes cannot express.
+
+```sh
+python "$tools/cmake_file_sync.py" --source-dir Source --dry-run
+python "$tools/cmake_regenerate.py" --source-dir Source --namespace MyProject --dry-run
+```
+
+The synchronizer reads git renames. The dependency tool accepts --vcpkg-installed
+for a triplet directory. These tools cover cpp_library, cpp_binary, cpp_test and
+flatbuffer_cpp_library. Unrecognized rule types are outside the rewrite scope.
+
+Call `targets_deploy_claude_skills(DESTINATION path)` to copy the authoring and audit
+skills, shared model and manifest. Omit DESTINATION for the top-level .claude/skills
+directory. This explicit operation replaces the listed files. No deployment happens
+when loading Targets. The API reference ships under share/targets/docs.
+
 ## Requirements
 
 Targets requires **CMake 3.20 or later**, and says so with a hard check when the modules are

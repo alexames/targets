@@ -329,6 +329,9 @@ jobs:
       - name: Configure with tests enabled
         run: cmake -B build -S . -DTARGETS_BUILD_TESTS=ON -DTARGETS_BUILD_EXAMPLES=OFF
 
+      - name: Run maintenance tool tests
+        run: python3 -B -m unittest discover -s tools
+
       - name: Run CTest suite
         run: ctest --test-dir build --build-config Release --output-on-failure
 

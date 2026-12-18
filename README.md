@@ -1,5 +1,7 @@
 # Targets
 
+[Optional CMake maintenance tools and Claude Code skills](docs/API.md#maintenance-tools) ship alongside the modules.
+
 **Modern CMake build abstraction with Bazel-like ergonomics.**
 
 [![CI](https://github.com/alexames/targets/actions/workflows/ci.yml/badge.svg)](https://github.com/alexames/targets/actions/workflows/ci.yml)
