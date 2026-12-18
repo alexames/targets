@@ -1033,10 +1033,10 @@ function(cpp_target)
     PRIVATE ${PRIVATE_DEPENDENCIES}
   )
 
-  if(args_TYPE STREQUAL "LIBRARY" AND args_VERSION)
-    set_target_properties(${args_TARGET} PROPERTIES VERSION ${args_VERSION})
-    if(args_SOVERSION)
-      set_target_properties(${args_TARGET} PROPERTIES SOVERSION ${args_SOVERSION})
+  if(args_TYPE STREQUAL "LIBRARY" AND NOT "${args_VERSION}" STREQUAL "")
+    set_target_properties(${args_TARGET} PROPERTIES VERSION "${args_VERSION}")
+    if(NOT "${args_SOVERSION}" STREQUAL "")
+      set_target_properties(${args_TARGET} PROPERTIES SOVERSION "${args_SOVERSION}")
     endif()
   endif()
 

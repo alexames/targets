@@ -59,6 +59,27 @@ elseif(SCENARIO STREQUAL "shared")
   if(NOT _type STREQUAL "SHARED_LIBRARY")
     message(FATAL_ERROR "shared: expected SHARED_LIBRARY, got '${_type}'")
   endif()
+  foreach(_prop IN ITEMS VERSION SOVERSION)
+    get_property(_set TARGET SharedLib PROPERTY ${_prop} SET)
+    if(_set)
+      message(FATAL_ERROR "SharedLib unexpectedly sets ${_prop}")
+    endif()
+  endforeach()
+
+  # Zero is a valid version even though CMake treats it as false.
+  function(check_versions name version abi)
+    cpp_library(TARGET ${name} SHARED SOURCES PRIVATE "${_src}"
+      VERSION "${version}" SOVERSION "${abi}")
+    get_target_property(_version ${name} VERSION)
+    get_target_property(_abi ${name} SOVERSION)
+    if(NOT "${_version}" STREQUAL "${version}" OR NOT "${_abi}" STREQUAL "${abi}")
+      message(FATAL_ERROR "${name}: expected ${version}/${abi}, got ${_version}/${_abi}")
+    endif()
+  endfunction()
+  check_versions(ZeroABI 0.4.2 0)
+  check_versions(ZeroVersion 0 0)
+  check_versions(Stable 2.1.0 2)
+
   # Halt before generation (no C++ compiler is configured). The harness matches
   # SHARED_OK to confirm the assertion above was reached and passed.
   message(FATAL_ERROR "SHARED_OK: SHARED selects a SHARED_LIBRARY")
