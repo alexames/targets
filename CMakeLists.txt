@@ -64,6 +64,6 @@ if(TARGETS_BUILD_TESTS)
 endif()
 
 install(DIRECTORY claude/skills DESTINATION share/targets/claude)
-install(FILES docs/API.md DESTINATION share/targets/docs)
+install(FILES docs/API.md docs/MIGRATION.md docs/CUSTOM_RULES.md DESTINATION share/targets/docs)
 install(DIRECTORY tools/ DESTINATION share/targets/tools
   FILES_MATCHING PATTERN "*.py" PATTERN "test_*" EXCLUDE PATTERN "__pycache__" EXCLUDE)

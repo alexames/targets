@@ -1,5 +1,49 @@
 # Migration Guide
 
+## Upgrading from 0.12
+
+The roadmap additions are opt-in. Keep existing project(), import_all(), INSTALL
+and EXPORT calls while upgrading. Test the current installation and a clean
+downstream consumer before adopting the new package path.
+
+| Existing contract | Upgrade path |
+| --- | --- |
+| Whole public include trees installed by INSTALL | Keep INSTALL for the same tree. To switch, enumerate public files under HEADER_DIR and use targets_package_files for additional trees. Remove INSTALL on the migrated targets. |
+| First-directory aliases emitted by older export sets | Both the correct per-directory name and the old unambiguous name work through find_package. Move clients to the build-tree spelling. |
+| TARGETS_SOURCE_DIR custom import path | Leave it alone for the original aliases. Use targets_configure(SOURCE_ROOT src) to align discovery, IDE folders and namespaces. Check downstream target names before switching. |
+| Compiled header-only libraries | No change. Select INTERFACE only for a pure usage interface with no build-only requirements. |
+| Bare SOURCES or HEADERS | Existing deprecation policy continues. Prefer SOURCES PUBLIC for public headers and PRIVATE for private headers and translation units. |
+| Resource staging on relink | DATA now refreshes on each target build. Keep different files at distinct destination paths. |
+
+### Keyword collisions
+
+CMake parses keywords even inside quoted argument lists. Projects using OBJECT,
+INTERFACE, COMPILE_FEATURES, NO_DEFAULT_FLAGS, NO_WERROR, NO_LTO, NO_PIC, NO_MAIN
+or FRAMEWORK as literal values in older rules can retain the previous grammar
+for those calls. For example
+
+```cmake
+set(TARGETS_LEGACY_KEYWORDS ON)
+add_subdirectory(legacy)
+unset(TARGETS_LEGACY_KEYWORDS)
+```
+
+This switch disables the new cpp rule keywords in the affected scope. A narrow
+alternative is to pass the value with a native target command after declaration.
+
+### Release sequencing
+
+1. Ship additive rules and compatibility settings together in the next minor
+   release after 0.12. Keep the CMake 3.20 minimum. No existing defaults need
+   removal to use the new functionality.
+2. Before considering removals, compare installed file manifests, inventory public
+   names and run the old and new downstream fixtures on all three operating systems.
+   Announce each intended removal and provide a deprecation period.
+3. Reserve removal of legacy aliases, directory installs, argument spellings and the
+   compatibility switch for a separately approved breaking release. At that point
+   update both vcpkg manifests, TargetsVersion.cmake, the changelog and release tag
+   together. No breaking release is scheduled by this migration.
+
 ## Migrating from Raw CMake to Targets
 
 This guide helps you migrate an existing CMake project to use the Targets library.

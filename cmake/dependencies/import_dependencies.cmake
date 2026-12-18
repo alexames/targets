@@ -3,18 +3,6 @@
 
 include_guard(GLOBAL)
 
-define_property(GLOBAL PROPERTY TARGETS_IMPORTED_SUBDIRECTORY_STACK
-  BRIEF_DOCS "Stack of currently importing subdirectories for circular dependency detection"
-  FULL_DOCS "Maintains a stack of subdirectories currently being imported to detect circular dependencies"
-)
-set_property(GLOBAL PROPERTY TARGETS_IMPORTED_SUBDIRECTORY_STACK "")
-
-define_property(GLOBAL PROPERTY TARGETS_IMPORTED_SUBDIRECTORY_LIST
-  BRIEF_DOCS "List of all imported subdirectories"
-  FULL_DOCS "Maintains a list of all subdirectories that have been imported to avoid duplicate imports"
-)
-set_property(GLOBAL PROPERTY TARGETS_IMPORTED_SUBDIRECTORY_LIST "")
-
 # Report in out_var the root that maps a namespaced label to a subdirectory: the source tree
 # for _targets_source_root, the matching binary tree for _targets_binary_root.
 #
@@ -25,7 +13,9 @@ set_property(GLOBAL PROPERTY TARGETS_IMPORTED_SUBDIRECTORY_LIST "")
 # An explicit TARGETS_SOURCE_DIR / TARGETS_BINARY_DIR set by the consumer still wins;
 # otherwise each derives from the *enclosing* project.
 function(_targets_source_root out_var)
-  if(TARGETS_SOURCE_DIR)
+  if(DEFINED _targets_${PROJECT_BINARY_DIR}_SOURCE_ROOT)
+    set(${out_var} "${_targets_${PROJECT_BINARY_DIR}_SOURCE_ROOT}" PARENT_SCOPE)
+  elseif(TARGETS_SOURCE_DIR)
     set(${out_var} "${TARGETS_SOURCE_DIR}" PARENT_SCOPE)
   else()
     set(${out_var} "${PROJECT_SOURCE_DIR}/Source" PARENT_SCOPE)
@@ -33,7 +23,9 @@ function(_targets_source_root out_var)
 endfunction()
 
 function(_targets_binary_root out_var)
-  if(TARGETS_BINARY_DIR)
+  if(DEFINED _targets_${PROJECT_BINARY_DIR}_BINARY_ROOT)
+    set(${out_var} "${_targets_${PROJECT_BINARY_DIR}_BINARY_ROOT}" PARENT_SCOPE)
+  elseif(TARGETS_BINARY_DIR)
     set(${out_var} "${TARGETS_BINARY_DIR}" PARENT_SCOPE)
   else()
     set(${out_var} "${PROJECT_BINARY_DIR}/Source" PARENT_SCOPE)
@@ -51,7 +43,7 @@ endfunction()
 # FATAL_ERROR when the resolved directory does not exist; a directory with no CMakeLists.txt
 # is a WARNING and imports nothing.
 function(_targets_import_subdirectory_real target subdirectory)
-  get_property(imported_stack GLOBAL PROPERTY TARGETS_IMPORTED_SUBDIRECTORY_STACK)
+  get_property(imported_stack GLOBAL PROPERTY "TARGETS_IMPORTED_SUBDIRECTORY_STACK_${PROJECT_BINARY_DIR}")
 
   list(LENGTH imported_stack imported_stack_length)
   set(top "")
@@ -85,15 +77,15 @@ function(_targets_import_subdirectory_real target subdirectory)
     endif()
 
     list(APPEND imported_stack "${subdirectory}")
-    set_property(GLOBAL PROPERTY TARGETS_IMPORTED_SUBDIRECTORY_STACK ${imported_stack})
+    set_property(GLOBAL PROPERTY "TARGETS_IMPORTED_SUBDIRECTORY_STACK_${PROJECT_BINARY_DIR}" ${imported_stack})
   endif()
 
-  get_property(imported_list GLOBAL PROPERTY TARGETS_IMPORTED_SUBDIRECTORY_LIST)
+  get_property(imported_list GLOBAL PROPERTY "TARGETS_IMPORTED_SUBDIRECTORY_LIST_${PROJECT_BINARY_DIR}")
   list(FIND imported_list "${subdirectory}" index)
 
   if(index EQUAL -1)
     list(APPEND imported_list "${subdirectory}")
-    set_property(GLOBAL PROPERTY TARGETS_IMPORTED_SUBDIRECTORY_LIST "${imported_list}")
+    set_property(GLOBAL PROPERTY "TARGETS_IMPORTED_SUBDIRECTORY_LIST_${PROJECT_BINARY_DIR}" "${imported_list}")
 
     _targets_source_root(source_root)
     _targets_binary_root(binary_root)
@@ -107,15 +99,14 @@ function(_targets_import_subdirectory_real target subdirectory)
 
     if(NOT EXISTS "${source_dir}/CMakeLists.txt")
       message(WARNING "Targets: import_subdirectory: Target ${target}: No CMakeLists.txt in ${source_dir}")
-      return()
+    else()
+      add_subdirectory("${source_dir}" "${binary_dir}")
     endif()
-
-    add_subdirectory("${source_dir}" "${binary_dir}")
   endif()
 
   if(NOT "${subdirectory}" STREQUAL "${top}")
     list(REMOVE_ITEM imported_stack "${subdirectory}")
-    set_property(GLOBAL PROPERTY TARGETS_IMPORTED_SUBDIRECTORY_STACK ${imported_stack})
+    set_property(GLOBAL PROPERTY "TARGETS_IMPORTED_SUBDIRECTORY_STACK_${PROJECT_BINARY_DIR}" ${imported_stack})
   endif()
 endfunction()
 

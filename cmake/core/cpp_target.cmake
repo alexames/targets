@@ -48,6 +48,9 @@ get_filename_component(_TARGETS_MODULE_DIR "${CMAKE_CURRENT_LIST_FILE}" PATH)
 get_filename_component(_TARGETS_ROOT_DIR "${_TARGETS_MODULE_DIR}" PATH)
 include("${_TARGETS_ROOT_DIR}/dependencies/import_dependencies.cmake")
 include("${_TARGETS_MODULE_DIR}/platform_parser.cmake")
+include("${_TARGETS_MODULE_DIR}/project.cmake")
+include("${_TARGETS_MODULE_DIR}/resources.cmake")
+include("${_TARGETS_MODULE_DIR}/rules.cmake")
 include("${_TARGETS_MODULE_DIR}/install_export.cmake")
 include("${_TARGETS_MODULE_DIR}/toolchain_hygiene.cmake")
 
@@ -578,7 +581,6 @@ endfunction()
 function(cpp_target)
   set(options
     STATIC
-    INTERFACE OBJECT NO_DEFAULT_FLAGS NO_WERROR NO_LTO NO_PIC
     SHARED
     UNITY_BUILD
     INSTALL                   # Generate install + export rules
@@ -606,7 +608,6 @@ function(cpp_target)
     # SOURCES, INCLUDES, DEFINITIONS, DEPENDENCIES, COPTS and LINKOPTS take PUBLIC/PRIVATE on
     # a library. On an executable every entry is private, so the keyword is implied there and
     # PUBLIC is rejected.
-    COMPILE_FEATURES
     SOURCES                   # Files (a library also takes a deprecated bare list)
     HEADERS                   # Deprecated spelling of SOURCES PUBLIC
     INCLUDES                  # Include directories
@@ -619,6 +620,14 @@ function(cpp_target)
     PRECOMPILE_HEADERS        # Headers to precompile
     SANITIZERS                # Opt-in sanitizers, e.g. address undefined
   )
+  # Permit old projects to use the new keywords literally in value lists.
+  if(NOT TARGETS_LEGACY_KEYWORDS)
+    list(APPEND options NO_DEFAULT_FLAGS NO_WERROR NO_LTO NO_PIC)
+    if(NOT (ARGV0 STREQUAL "TYPE" AND ARGV1 STREQUAL "EXECUTABLE"))
+      list(APPEND options INTERFACE OBJECT)
+    endif()
+    list(APPEND multi_value_args COMPILE_FEATURES)
+  endif()
   cmake_parse_arguments(
     PARSE_ARGV 0
     args
@@ -631,6 +640,17 @@ function(cpp_target)
     "${args_KEYWORDS_MISSING_VALUES}"
     ${options} ${one_value_args} ${multi_value_args})
 
+  # In legacy mode the parser has no variables for these options. Mask
+  # values from a surrounding cpp_target call that triggered an auto-import.
+  if(TARGETS_LEGACY_KEYWORDS)
+    foreach(key COMPILE_FEATURES NO_DEFAULT_FLAGS NO_WERROR NO_LTO NO_PIC)
+      set(args_${key} "")
+    endforeach()
+  endif()
+  if(NOT "INTERFACE" IN_LIST options)
+    set(args_INTERFACE FALSE)
+    set(args_OBJECT FALSE)
+  endif()
   if(NOT args_TYPE)
     message(FATAL_ERROR "cpp_target: TYPE argument is required (LIBRARY or EXECUTABLE)")
   endif()
@@ -640,15 +660,16 @@ function(cpp_target)
 
   # Validate the opt-in warning level before the target exists, so a misspelled level is
   # reported against the call rather than at the point the level is applied.
+  _targets_project_defaults()
   foreach(key CXX_STANDARD WARNINGS SANITIZERS)
-    if(NOT DEFINED args_${key} AND DEFINED TARGETS_DEFAULT_${key} AND NOT args_NO_DEFAULT_FLAGS)
+    if(NOT DEFINED args_${key} AND DEFINED TARGETS_DEFAULT_${key} AND NOT args_NO_DEFAULT_FLAGS AND NOT args_INTERFACE)
       set(args_${key} "${TARGETS_DEFAULT_${key}}")
     endif()
   endforeach()
   foreach(key WERROR LTO)
     if(args_NO_${key})
       set(args_${key} OFF)
-    elseif(TARGETS_DEFAULT_${key} AND NOT args_NO_DEFAULT_FLAGS)
+    elseif(TARGETS_DEFAULT_${key} AND NOT args_NO_DEFAULT_FLAGS AND NOT args_INTERFACE)
       set(args_${key} ON)
     endif()
   endforeach()
@@ -699,8 +720,8 @@ function(cpp_target)
   endif()
 
   if(NOT args_NAMESPACE_ROOT)
-    if(TARGETS_NAMESPACE_ROOT)
-      set(args_NAMESPACE_ROOT "${TARGETS_NAMESPACE_ROOT}")
+    if(DEFINED _targets_${PROJECT_BINARY_DIR}_SOURCE_ROOT)
+      set(args_NAMESPACE_ROOT "${_targets_${PROJECT_BINARY_DIR}_SOURCE_ROOT}")
     else()
       set(args_NAMESPACE_ROOT "${PROJECT_SOURCE_DIR}/Source")
     endif()
@@ -1051,7 +1072,7 @@ function(cpp_target)
   endif()
   if(args_NO_PIC)
     set_property(TARGET ${args_TARGET} PROPERTY POSITION_INDEPENDENT_CODE OFF)
-  elseif(TARGETS_DEFAULT_POSITION_INDEPENDENT_CODE)
+  elseif(TARGETS_DEFAULT_POSITION_INDEPENDENT_CODE AND NOT args_NO_DEFAULT_FLAGS AND NOT args_INTERFACE)
     set_property(TARGET ${args_TARGET} PROPERTY POSITION_INDEPENDENT_CODE ON)
   endif()
 
@@ -1126,10 +1147,7 @@ function(cpp_target)
       VERBATIM)
   endif()
 
-  # Stage runtime DATA next to the built artifact (Bazel data). The files a program or test
-  # reads at run time are copied into the target's output directory after every build, so it
-  # finds them via a relative path when launched from the build tree -- mirroring the
-  # runtime-DLL staging above. DATA was already platform-filtered near the top.
+  # Refresh platform-filtered DATA even when the executable does not relink.
   if(args_DATA)
     _targets_stage_data(${args_TARGET} "${args_SOURCE_DIR}" ${args_DATA})
   endif()
