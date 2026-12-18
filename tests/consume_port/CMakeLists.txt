@@ -1,6 +1,6 @@
 # End-to-end consumer for the in-repo vcpkg overlay port.
 #
-# Regression test for https://github.com/alexames/targets/issues/2: the in-repo
+# The in-repo
 # ports/targets portfile installed a layout whose TargetsConfig.cmake pointed at CMake
 # modules that did not exist, so find_package(Targets CONFIG REQUIRED) failed. CI
 # configures this project with the vcpkg toolchain and --overlay-ports=<repo>/ports, so
@@ -11,9 +11,7 @@
 cmake_minimum_required(VERSION 3.20)
 project(ConsumeTargetsPort LANGUAGES CXX)
 
-# Pin the advertised version to lock in the version-consistency fix (issue #11): the port
-# installs a TargetsConfigVersion.cmake generated from project(VERSION 0.9.0), so requiring
-# 0.9.0 must succeed. This regresses if the version sources drift back out of sync.
+# Check that a consumer requesting the historical minimum still resolves the package.
 find_package(Targets 0.9.0 CONFIG REQUIRED)
 
 cpp_library(
@@ -50,7 +48,7 @@ cpp_binary(
     Greeter Motto
 )
 
-# Exercise the source-less STATIC fallback from the INSTALLED package layout (issue #7).
+# Exercise the source-less STATIC fallback from the INSTALLED package layout.
 # A library with neither SOURCES nor HEADERS must resolve the shipped dummy.cpp placeholder
 # TU from share/targets/cmake/dummy.cpp and build as a STATIC library. Previously the
 # fallback pointed at the wrong directory and the port shipped no dummy.cpp, so a port
@@ -67,7 +65,7 @@ get_target_property(_placeholder_type GeneratedPlaceholder TYPE)
 if(NOT _placeholder_type STREQUAL "STATIC_LIBRARY")
   message(FATAL_ERROR
     "source-less cpp_library must be STATIC_LIBRARY from the installed port, got "
-    "'${_placeholder_type}' (issue #7)")
+    "'${_placeholder_type}'")
 endif()
 
 message(STATUS "consume_port: found Targets via the installed port and defined targets")

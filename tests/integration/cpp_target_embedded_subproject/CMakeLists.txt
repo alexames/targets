@@ -1,4 +1,4 @@
-# Configure-mode regression test for issue #8: namespace aliases, IDE folders, and
+# Configure-mode regression test for namespace aliases, IDE folders, and
 # auto-import must key off the *enclosing* project (PROJECT_NAME), not the top-level
 # project (CMAKE_PROJECT_NAME). Otherwise a Targets library that works standalone changes
 # its aliases/folders the moment it is embedded via add_subdirectory/FetchContent.
@@ -16,4 +16,4 @@ include(Targets)
 
 add_subdirectory(inner)
 
-message(STATUS "cpp_target embedded-subproject test passed (issue #8)")
+message(STATUS "cpp_target embedded-subproject test passed")

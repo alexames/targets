@@ -1,11 +1,11 @@
-# Configure-mode regression tests for cpp_test()'s FOLDER / PROPERTIES handling (issue #15).
+# Configure-mode regression tests for cpp_test()'s FOLDER / PROPERTIES handling.
 #
 # cpp_test() used to re-parse only TARGET/FOLDER/WORKING_DIRECTORY over the FULL argument
 # list, naming none of the multi-value keywords (SOURCES, DEPENDENCIES, PROPERTIES, ...).
 # Tokens were therefore mis-associated depending on argument order, and the default-folder
 # decision used a truthiness check that mishandled falsey-but-valid folder names. cpp_test()
 # now parses the complete cpp_target signature (so nothing is mis-bucketed) and delegates
-# applying FOLDER/PROPERTIES to cpp_target (see issue #13), supplying only the "Tests"
+# applying FOLDER/PROPERTIES to cpp_target, supplying only the "Tests"
 # default when the caller gave no FOLDER.
 #
 # Driven by -DSCENARIO=<default_folder|falsey_folder|explicit_folder>. Each scenario creates

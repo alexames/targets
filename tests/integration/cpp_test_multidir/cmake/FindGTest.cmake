@@ -1,4 +1,4 @@
-# Fake FindGTest for the multi-directory cpp_test regression test (issue #62).
+# Fake FindGTest for the multi-directory cpp_test regression test.
 #
 # Stands in for an installed Google Test with no network access and no compiler: it creates
 # GTest::gtest and GTest::gtest_main as NON-global INTERFACE IMPORTED targets -- exactly the

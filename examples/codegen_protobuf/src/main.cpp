@@ -1,7 +1,7 @@
 // Example consumer of a protobuf_cpp_library target.
 //
 // Populates a generated message, serializes it, parses it back, and verifies the round trip
-// -- the "links a small consumer that round-trips a message" check from issue #26.
+// -- the "links a small consumer that round-trips a message" check.
 
 #include <iostream>
 #include <string>

@@ -1,5 +1,5 @@
 # Configure-mode regression test for FetchContent googletest install-tree leakage and
-# building as part of ALL (https://github.com/alexames/targets/issues/10).
+# building as part of ALL.
 #
 # When Google Test is not found, cpp_test() acquires it via FetchContent. Two hygiene
 # requirements the fix must guarantee:
@@ -74,7 +74,7 @@ get_property(_made GLOBAL PROPERTY _TEST_MAKE_AVAILABLE_CALLED)
 if(NOT _made)
   message(FATAL_ERROR
     "FetchContent_MakeAvailable was never reached; the FetchContent fallback branch did "
-    "not run, so the install/ALL hygiene settings could not be verified (issue #10).")
+    "not run, so the install/ALL hygiene settings could not be verified.")
 endif()
 
 get_property(_install_gtest_off GLOBAL PROPERTY _TEST_INSTALL_GTEST_OFF)
@@ -83,7 +83,7 @@ if(NOT _install_gtest_off)
   message(FATAL_ERROR
     "INSTALL_GTEST must be defined and OFF before FetchContent_MakeAvailable, but was "
     "${_install_gtest_raw}; the fetched googletest would leak install rules into the "
-    "consumer's prefix (issue #10).")
+    "consumer's prefix.")
 endif()
 
 # EXCLUDE_FROM_ALL is only added on CMake >= 3.28 (the version that supports the
@@ -96,13 +96,13 @@ if(CMAKE_VERSION VERSION_GREATER_EQUAL "3.28")
   if(_exclude_idx EQUAL -1)
     message(FATAL_ERROR
       "FetchContent_Declare(googletest ...) is missing EXCLUDE_FROM_ALL; the fetched "
-      "googletest would build as part of the default ALL target (issue #10).")
+      "googletest would build as part of the default ALL target.")
   endif()
   list(FIND _declare_args "FIND_PACKAGE_ARGS" _fpa_idx)
   if(NOT _fpa_idx EQUAL -1 AND NOT _exclude_idx LESS _fpa_idx)
     message(FATAL_ERROR
       "EXCLUDE_FROM_ALL must precede FIND_PACKAGE_ARGS in FetchContent_Declare(googletest "
-      "...); FIND_PACKAGE_ARGS is greedy and would otherwise swallow it (issue #10).")
+      "...); FIND_PACKAGE_ARGS is greedy and would otherwise swallow it.")
   endif()
 endif()
 

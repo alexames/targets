@@ -1,4 +1,4 @@
-# Example: SHARED library ergonomics on Windows (issue #21)
+# Example: SHARED library ergonomics on Windows
 # Demonstrates the two things that make a SHARED cpp_library usable out of the box:
 #
 #   1. EXPORT_HEADER on the library generates a <target>_export.h with a GREETER_EXPORT macro

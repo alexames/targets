@@ -1,4 +1,4 @@
-# Install/export rule generation (regression test for issue #20).
+# Install/export rule generation.
 #
 # cpp_library(... INSTALL EXPORT ...) must make the target export-safe and generate the
 # install/export rules. This project configures AND generates (the CTest harness runs
@@ -28,7 +28,7 @@ cpp_library(
 # The exported target name must match the build-tree alias, so a downstream consumer uses
 # the same InstallExportAssert::Thing whether it vendors the library or find_package()s it.
 if(NOT TARGET InstallExportAssert::Thing)
-  message(FATAL_ERROR "install: expected namespaced alias InstallExportAssert::Thing (issue #20)")
+  message(FATAL_ERROR "install: expected namespaced alias InstallExportAssert::Thing")
 endif()
 
 # Public include dirs must be wrapped so install(EXPORT) is export-safe: a BUILD_INTERFACE

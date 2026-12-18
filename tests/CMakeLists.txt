@@ -6,7 +6,7 @@ add_test(
   COMMAND "${CMAKE_COMMAND}" -P "${CMAKE_CURRENT_LIST_DIR}/unit/test_parse_platforms.cmake"
 )
 
-# A trailing LITERAL escape marker with no value must FATAL_ERROR (issue #12).
+# A trailing LITERAL escape marker with no value must FATAL_ERROR.
 # Same script, driven with -DSCENARIO=escape_error; passes iff the diagnostic
 # is emitted.
 add_test(
@@ -21,7 +21,7 @@ set_tests_properties(parse_platforms_escape_error PROPERTIES
 # rule and asserts the result. A non-zero configure exit (e.g. a FATAL_ERROR) fails
 # the test.
 
-# embed_binary() must configure without error (regression test for issue #1).
+# embed_binary() must configure without error.
 add_test(
   NAME embed_binary_configure
   COMMAND "${CMAKE_COMMAND}"
@@ -30,7 +30,7 @@ add_test(
 )
 
 # include(Targets) with zero cpp_test() calls must not acquire Google Test
-# (regression test for issue #3). Configures offline-clean: no network access.
+# Configures offline-clean: no network access.
 add_test(
   NAME cpp_test_lazy_gtest_configure
   COMMAND "${CMAKE_COMMAND}"
@@ -91,7 +91,7 @@ set_tests_properties(cpp_target_valid_visibility PROPERTIES
 set(_targets_deprecation_banner
   "CMake[ \t]+(Deprecation[ \t]+Warning|Warning[ \t]+[(]deprecated[)])[ \t]+at")
 
-# SOURCES spelling (issue #66). SOURCES takes either PUBLIC/PRIVATE groups or the deprecated
+# SOURCES spelling. SOURCES takes either PUBLIC/PRIVATE groups or the deprecated
 # bare list, told apart by its first entry; anything between the two is rejected. Each
 # negative scenario halts with its own "was accepted" message if the call it makes goes
 # through, and the FAIL expression matches that -- a PASS expression alone makes CTest ignore
@@ -174,7 +174,7 @@ set_tests_properties(cpp_target_sources_grouped PROPERTIES
   FAIL_REGULAR_EXPRESSION "sources_grouped:;${_targets_deprecation_banner}")
 
 
-# Source grouping robustness (regression test for issue #6). A generated source/header in
+# Source grouping robustness. A generated source/header in
 # an out-of-source build tree (outside SOURCE_DIR/HEADER_DIR) must not fail configuration:
 # source_group(TREE ...) errors on out-of-root files, so those files are grouped flat
 # instead. The build dir is a sibling of the source dir here, so the generated files are
@@ -188,7 +188,7 @@ add_test(
     -B "${CMAKE_CURRENT_BINARY_DIR}/integration/cpp_target_source_group"
 )
 
-# The two grouping roots are also the two base directories (issue #66): a PRIVATE entry
+# The two grouping roots are also the two base directories: a PRIVATE entry
 # resolves against SOURCE_DIR and a PUBLIC one against HEADER_DIR. The fixture asserts the
 # resolved paths, and the files it names exist under one base only, so a swap makes
 # generation fail on a missing source. The exit code decides, hence no PASS expression.
@@ -215,7 +215,7 @@ if(CMAKE_GENERATOR MATCHES "Visual Studio")
   )
 endif()
 
-# The placeholder translation unit cpp_target() injects (issue #7). A library with nothing
+# The placeholder translation unit cpp_target() injects. A library with nothing
 # of its own to compile -- HEADERS but no SOURCES, or neither -- must be a STATIC library
 # carrying the shipped dummy.cpp. A FATAL_ERROR in any assertion fails the test.
 add_test(
@@ -235,7 +235,7 @@ add_test(
     -B "${CMAKE_CURRENT_BINARY_DIR}/integration/cpp_target_dummy_source_sibling_scope"
 )
 
-# MSVC compile/link flag scoping (regression test for issue #5). /ZI must never be
+# MSVC compile/link flag scoping. /ZI must never be
 # injected as an unconditional (Release-reaching) option and /SAFESEH:NO must not reach
 # non-x86 architectures, while /utf-8 stays unconditional. A FATAL_ERROR in any assertion
 # fails the test. On non-MSVC toolchains the flags are absent and the test still passes.
@@ -255,7 +255,7 @@ add_test(
     -B "${CMAKE_CURRENT_BINARY_DIR}/integration/cpp_target_msvc_flags_no_edit_continue"
 )
 
-# Embedded-subproject namespace derivation (regression test for issue #8). An outer
+# Embedded-subproject namespace derivation. An outer
 # project(Outer) embeds an inner project(Inner) that calls cpp_library() under its own
 # Source/Core tree. The alias and IDE folder must be derived from the enclosing project
 # (Inner::Core::InnerLib, folder "Inner/Core"), not the top-level CMAKE_PROJECT_NAME
@@ -267,7 +267,7 @@ add_test(
     -B "${CMAKE_CURRENT_BINARY_DIR}/integration/cpp_target_embedded_subproject"
 )
 
-# BUILD_TESTING opt-out and include-time side effects (regression tests for issue #9).
+# BUILD_TESTING opt-out and include-time side effects.
 # cpp_test.cmake used to call enable_testing() at module-include time (directory-scoped,
 # so tests were dropped when Targets was first included from a subdirectory) and ignored
 # the standard CTest BUILD_TESTING option. With BUILD_TESTING=OFF, cpp_test() must create
@@ -293,7 +293,7 @@ add_test(
 set_tests_properties(cpp_test_no_enable_testing_side_effect PROPERTIES
   PASS_REGULAR_EXPRESSION "NO_SIDE_EFFECT_OK")
 
-# FetchContent googletest install/ALL hygiene (regression test for issue #10). When
+# FetchContent googletest install/ALL hygiene. When
 # Google Test is acquired via FetchContent, INSTALL_GTEST must be OFF before
 # FetchContent_MakeAvailable (so gtest/gmock install rules never leak into a consumer's
 # install tree) and the googletest subdirectory must be added EXCLUDE_FROM_ALL (so its
@@ -330,7 +330,7 @@ add_test(
     -B "${CMAKE_CURRENT_BINARY_DIR}/integration/cpp_target_header_only_semantics_private"
 )
 
-# Library linkage selection (regression tests for issue #14). STATIC and SHARED are
+# Library linkage selection. STATIC and SHARED are
 # mutually exclusive; passing both used to silently build SHARED instead of erroring
 # (executables already rejected the same contradiction). The "conflict" scenario passes
 # iff the FATAL_ERROR is emitted; the "shared" and "default" scenarios assert the
@@ -394,8 +394,7 @@ set_tests_properties(cpp_library_shared_header_only_type PROPERTIES
   PASS_REGULAR_EXPRESSION "SHARED_HEADER_ONLY_OK"
   FAIL_REGULAR_EXPRESSION "shared_header_only:")
 
-# Whether a library is given the placeholder TU, under the PUBLIC/PRIVATE spelling (issue
-# #66). The decision is made on whether any PRIVATE entry is a translation unit, so these two
+# Whether a library is given the placeholder TU, under the PUBLIC/PRIVATE spelling. The decision is made on whether any PRIVATE entry is a translation unit, so these two
 # calls differ in one private file: one is given the placeholder and one must not be. Each
 # scenario names itself in its assertions ("grouped_header_only: ...") but not in its halt, so
 # the FAIL expression tells a tripped assertion from the halt the PASS expression looks for.
@@ -421,7 +420,7 @@ set_tests_properties(cpp_library_grouped_static_type PROPERTIES
   PASS_REGULAR_EXPRESSION "GROUPED_STATIC_OK"
   FAIL_REGULAR_EXPRESSION "grouped_static:")
 
-# cpp_test() FOLDER/PROPERTIES robustness (regression tests for issue #15). cpp_test() used
+# cpp_test() FOLDER/PROPERTIES robustness. cpp_test() used
 # to re-parse only TARGET/FOLDER/WORKING_DIRECTORY over the full argument list, naming none
 # of the multi-value keywords, so tokens were mis-associated by argument order and the
 # default-folder decision used a truthiness check that broke on falsey-but-valid folder
@@ -459,7 +458,7 @@ add_test(
 set_tests_properties(cpp_test_explicit_folder PROPERTIES
   PASS_REGULAR_EXPRESSION "EXPLICIT_FOLDER_OK")
 
-# Install/export rule generation (regression test for issue #20). cpp_library(... INSTALL
+# Install/export rule generation. cpp_library(... INSTALL
 # EXPORT ...) must make the target export-safe (public include dirs wrapped in
 # BUILD/INSTALL_INTERFACE) and generate the install(TARGETS)/install(EXPORT)/package-config
 # rules. Configuring runs the generate step too, so CMake validates the emitted
@@ -474,7 +473,7 @@ add_test(
     -B "${CMAKE_CURRENT_BINARY_DIR}/integration/cpp_library_install_export"
 )
 
-# SHARED-library export ergonomics (regression tests for issue #21). EXPORT_HEADER must wire
+# SHARED-library export ergonomics. EXPORT_HEADER must wire
 # up GenerateExportHeader (visibility presets + the generated header's dir on the PUBLIC
 # include path); WINDOWS_EXPORT_ALL_SYMBOLS must set the matching target property; the two
 # strategies together, or either on an executable, must FATAL_ERROR. Each positive scenario
@@ -521,7 +520,7 @@ add_test(
 set_tests_properties(cpp_library_export_on_executable PROPERTIES
   PASS_REGULAR_EXPRESSION "apply only to[ \t\r\n]+libraries")
 
-# Opt-in toolchain hygiene: WARNINGS / WERROR / SANITIZERS / LTO (issue #23). Each knob is
+# Opt-in toolchain hygiene: WARNINGS / WERROR / SANITIZERS / LTO. Each knob is
 # OFF by default and, when opted into, injects compiler-gated flags (via CXX_COMPILER_ID
 # generator expressions) into COMPILE_OPTIONS/LINK_OPTIONS or sets the
 # INTERPROCEDURAL_OPTIMIZATION property. Each scenario asserts the expected result and halts
@@ -614,7 +613,7 @@ set_tests_properties(cpp_target_hygiene_header_only PROPERTIES
   PASS_REGULAR_EXPRESSION "HYGIENE_HEADER_ONLY_OK"
   FAIL_REGULAR_EXPRESSION "header_only:")
 
-# protobuf_cpp_library / grpc_cpp_library codegen rules (issue #26). These configure-mode
+# protobuf_cpp_library / grpc_cpp_library codegen rules. These configure-mode
 # scenarios run with NO protoc or gRPC plugin installed (CI has neither), so they never
 # invoke code generation. Argument validation (missing TARGET/PROTOS, unknown keyword) and
 # the point-of-use "tool not found" diagnostics pass iff the expected FATAL_ERROR is emitted.
@@ -692,8 +691,8 @@ add_test(
 set_tests_properties(grpc_cpp_library_wiring PROPERTIES
   PASS_REGULAR_EXPRESSION "GRPC_WIRING_OK")
 
-# flatbuffer_cpp_library source grouping robustness (regression test for issue #59). Like
-# cpp_target (issue #6), the rule fed generated headers, schema sources, and binary schemas
+# flatbuffer_cpp_library source grouping robustness. Like
+# cpp_target, the rule fed generated headers, schema sources, and binary schemas
 # straight to source_group(TREE ...), which SEND_ERRORs on any file outside its root -- so a
 # schema resolving out of SCHEMA_ROOT_DIR (out-of-source build tree or a `..`-relative schema)
 # failed configuration. flatc is faked with CMAKE_COMMAND (CI has no FlatBuffers toolchain), the
@@ -708,7 +707,7 @@ add_test(
     -B "${CMAKE_CURRENT_BINARY_DIR}/integration/flatbuffer_cpp_library_source_group_out_of_root"
 )
 
-# Per-target COPTS / LINKOPTS and the DATA attribute (issue #27). COPTS/LINKOPTS carry
+# Per-target COPTS / LINKOPTS and the DATA attribute. COPTS/LINKOPTS carry
 # PUBLIC/PRIVATE visibility and the same platform buckets as DEFINITIONS and must land in
 # COMPILE_OPTIONS/LINK_OPTIONS (PUBLIC also in the INTERFACE_* variants) with platform
 # filtering; DATA must configure its POST_BUILD staging cleanly for a file and a directory.
@@ -756,7 +755,7 @@ set_tests_properties(cpp_target_options_header_only PROPERTIES
   PASS_REGULAR_EXPRESSION "OPTS_HEADER_ONLY_OK"
   FAIL_REGULAR_EXPRESSION "header_only:")
 
-# cpp_test() Bazel-parity test attributes: SIZE / TIMEOUT / LABELS / ARGS / DATA (issue #27).
+# cpp_test() Bazel-parity test attributes: SIZE / TIMEOUT / LABELS / ARGS / DATA.
 # These are applied to the CTest tests gtest_discover_tests registers; since discovery is a
 # build-time step, the scenarios stub gtest_discover_tests to capture the exact arguments
 # cpp_test passes it and assert the wiring (TIMEOUT from TIMEOUT/SIZE, LABELS, EXTRA_ARGS from
@@ -842,7 +841,7 @@ add_test(
 set_tests_properties(cpp_test_bad_size PROPERTIES
   PASS_REGULAR_EXPRESSION "is not a valid size")
 
-# Empty-suite guard (issue #28). A cpp_test whose binary registers zero GoogleTest cases must
+# Empty-suite guard. A cpp_test whose binary registers zero GoogleTest cases must
 # make `ctest` fail rather than silently pass. Because discovery is a build-time step, cpp_test
 # emits the zero-count check into the generated CTest include file that CTest runs at test time;
 # the "no_tests_guard" scenario asserts that file registers an always-failing test (its
@@ -868,8 +867,8 @@ add_test(
 set_tests_properties(cpp_test_allow_no_tests PROPERTIES
   PASS_REGULAR_EXPRESSION "ALLOW_NO_TESTS_OK")
 
-# Multi-directory Google Test visibility (regression test for issue #62). Lazy GTest
-# acquisition (#3) runs once per configure behind a global run-once guard, but the plain
+# Multi-directory Google Test visibility. Lazy GTest
+# acquisition runs once per configure behind a global run-once guard, but the plain
 # find_package(GTest) it used created a directory-scoped GTest::gtest_main imported target. Any
 # cpp_test() in a directory OTHER than the one that first acquired GTest then failed at GENERATE
 # time with "links to GTest::gtest_main but the target was not found". This project
