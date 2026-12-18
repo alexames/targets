@@ -283,6 +283,8 @@ MIT — see [LICENSE](LICENSE).
 
 ## Project configuration and release packages
 
+See [upgrading from 0.12](docs/MIGRATION.md#upgrading-from-012) for compatibility settings.
+
 After `project()` and `find_package(Targets CONFIG REQUIRED)`, configure defaults,
 load dependencies, then discover targets. Packaging is optional.
 

@@ -1210,8 +1210,11 @@ Before `project()`, a standalone copy of `cmake/TargetsBootstrap.cmake` provides
 `targets_read_version(MANIFEST vcpkg.json OUTPUT version)`. Supply the resulting
 numeric version to the native project command. Select toolchains in a preset.
 
+Set `TARGETS_LEGACY_KEYWORDS` to ON to keep the 0.12 cpp rule grammar for
+legacy value lists. See [migration](MIGRATION.md) for reserved names.
+
 Call `targets_configure` in the project directory after loading Targets. Omit the
-call to retain existing behavior. Directory variables inherit through subdirectories.
+call to retain existing behavior. Target defaults inherit through subdirectories within the same project.
 Explicit rule values take priority. Configure once per project root.
 
 - `SOURCE_ROOT src BINARY_ROOT generated` sets the discovery and build roots.

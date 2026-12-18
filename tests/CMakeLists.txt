@@ -1482,3 +1482,14 @@ foreach(mode ON OFF)
     "-Dwork=${CMAKE_CURRENT_BINARY_DIR}/packages" "-Dlegacy=${mode}"
     -P "${CMAKE_CURRENT_LIST_DIR}/integration/roadmap/run.cmake")
 endforeach()
+
+foreach(scenario valid cycle unresolved leak path bad_rule)
+  add_test(NAME project_rules_${scenario} COMMAND "${CMAKE_COMMAND}"
+    -S "${CMAKE_CURRENT_LIST_DIR}/integration/project_rules"
+    -B "${CMAKE_CURRENT_BINARY_DIR}/project_rules_${scenario}" "-Dscenario=${scenario}")
+endforeach()
+set_tests_properties(project_rules_cycle PROPERTIES PASS_REGULAR_EXPRESSION "targets_validate: cycle")
+set_tests_properties(project_rules_unresolved PROPERTIES PASS_REGULAR_EXPRESSION "requires unknown")
+set_tests_properties(project_rules_leak PROPERTIES PASS_REGULAR_EXPRESSION "depends on test")
+set_tests_properties(project_rules_path PROPERTIES PASS_REGULAR_EXPRESSION "absolute install path")
+set_tests_properties(project_rules_bad_rule PROPERTIES PASS_REGULAR_EXPRESSION "script_bundle requires")

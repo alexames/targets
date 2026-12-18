@@ -7,6 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Optional project configuration, target inspection, custom rules and test frameworks.
+- Explicit packages, install components, CPack distribution and relocatable SDKs.
+- Optional Python maintenance tools and Claude Code skills.
+- A legacy keyword switch for existing C++ rules with newly reserved literal values.
+
+### Changed
+
+- DATA staging refreshes assets on incremental builds.
+- Multi-directory exports retain their build-tree aliases. Existing first-directory
+  spellings remain available where unambiguous. Multiple sets share a package config.
+
 ### Fixed
 
 - `cpp_library` preserves explicit zero values for `VERSION` and `SOVERSION` (#93).

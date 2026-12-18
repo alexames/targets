@@ -60,3 +60,13 @@ string(JSON rule GET "${json}" Simple TARGETS_RULE 0)
 if(NOT rule STREQUAL "TEST")
   message(FATAL_ERROR "missing test metadata")
 endif()
+
+# Values coinciding with new keywords can still be passed in unchanged lists.
+set(TARGETS_LEGACY_KEYWORDS ON)
+cpp_library(TARGET OldApi SOURCES PRIVATE "${PROJECT_BINARY_DIR}/second.cpp"
+  DEFINITIONS PRIVATE OBJECT COMPILE_FEATURES NO_LTO)
+get_target_property(defs OldApi COMPILE_DEFINITIONS)
+if(NOT defs STREQUAL "OBJECT;COMPILE_FEATURES;NO_LTO")
+  message(FATAL_ERROR "Legacy keyword values changed: ${defs}")
+endif()
+unset(TARGETS_LEGACY_KEYWORDS)

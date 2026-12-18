@@ -186,19 +186,27 @@ function(cpp_test)
   # gains a keyword (an unmirrored keyword still works -- it lands in _t_UNPARSED_ARGUMENTS and
   # is forwarded below -- but would not terminate a preceding LABELS/ARGS list).
   set(_ct_options
-    STATIC SHARED NO_DEFAULT_FLAGS NO_LTO NO_WERROR NO_PIC UNITY_BUILD INSTALL EXPORT_HEADER WINDOWS_EXPORT_ALL_SYMBOLS WERROR LTO)
+    STATIC SHARED UNITY_BUILD INSTALL EXPORT_HEADER WINDOWS_EXPORT_ALL_SYMBOLS WERROR LTO)
   set(_ct_one_value
     TYPE TARGET EXPORT FOLDER SOURCE_DIR HEADER_DIR WORKING_DIRECTORY COMMAND_ARGUMENTS
     CXX_STANDARD VERSION SOVERSION UNITY_BUILD_BATCH_SIZE NAMESPACE_ROOT WARNINGS)
   set(_ct_multi
-    COMPILE_FEATURES SOURCES HEADERS INCLUDES DEFINITIONS DEPENDENCIES COPTS LINKOPTS DATA PROPERTIES
+    SOURCES HEADERS INCLUDES DEFINITIONS DEPENDENCIES COPTS LINKOPTS DATA PROPERTIES
     PRECOMPILE_HEADERS SANITIZERS)
   # ALLOW_NO_TESTS is a test-only option, like SIZE/TIMEOUT/LABELS/ARGS: it is
   # consumed here and never forwarded to cpp_target (the forwarding loops below iterate only the
   # cpp_target keyword lists, so it cannot leak into cpp_target's unknown-keyword rejection).
+  set(test_options ALLOW_NO_TESTS)
+  set(test_values SIZE TIMEOUT)
+  if(NOT TARGETS_LEGACY_KEYWORDS)
+    list(APPEND _ct_options NO_DEFAULT_FLAGS NO_LTO NO_WERROR NO_PIC)
+    list(APPEND _ct_multi COMPILE_FEATURES)
+    list(APPEND test_options NO_MAIN)
+    list(APPEND test_values FRAMEWORK)
+  endif()
   cmake_parse_arguments(PARSE_ARGV 0 _t
-    "${_ct_options};ALLOW_NO_TESTS;NO_MAIN"
-    "${_ct_one_value};SIZE;TIMEOUT;FRAMEWORK"
+    "${_ct_options};${test_options}"
+    "${_ct_one_value};${test_values}"
     "${_ct_multi};LABELS;ARGS")
 
   if(NOT _t_TARGET)

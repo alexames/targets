@@ -11,7 +11,7 @@
 #   * install(TARGETS ... EXPORT <set>) installs the built artifact into the export set,
 #   * the public headers are installed under ${CMAKE_INSTALL_INCLUDEDIR}, and
 #   * a relocatable <Project>Config.cmake + <Project>ConfigVersion.cmake + the exported
-#     targets file are generated once per export set, so that downstream
+#     targets files are collected in one project config, so that downstream
 #     find_package(<Project> CONFIG REQUIRED) yields the namespaced target (e.g.
 #     MyProject::MyLib) with the same name it has in the build tree.
 #
