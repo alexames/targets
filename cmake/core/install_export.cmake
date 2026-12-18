@@ -1,7 +1,7 @@
 # Install/export support for cpp_target-created targets.
 #
 # By default a cpp_library target is a build-tree-only artifact: its public include
-# directories are plain source paths (implicitly BUILD_INTERFACE) and no install/export
+# directories refer to its build tree and no install/export
 # rules are generated, so a downstream project cannot consume it via find_package. Passing
 # INSTALL (and optionally EXPORT <set>) to cpp_library/cpp_binary opts the target into a
 # standard, relocatable install:
@@ -19,44 +19,6 @@
 # still apply any install() of their own afterward.
 
 include_guard(GLOBAL)
-
-# Wrap a rule's public include directories so the target can be exported.
-#
-# A plain source/build path in a target's INTERFACE_INCLUDE_DIRECTORIES makes
-# install(EXPORT ...) a hard error, because such a path is meaningless once the package is
-# relocated. Each plain public include directory is therefore rewrapped as
-# $<BUILD_INTERFACE:<abs>> (for in-tree consumers) and a single
-# $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}> entry is appended (for installed
-# consumers). Entries that already contain a generator expression are passed through
-# untouched, so a caller can hand-craft BUILD/INSTALL_INTERFACE entries when needed.
-#
-# OUT_ENTRIES receives the wrapped include list to hand to target_include_directories.
-# OUT_DIRS receives the absolute directories whose contents are public headers (the
-# install(DIRECTORY ...) sources). HEADER_DIR is the rule's default header directory and is
-# always treated as public. The raw public include directories are passed as ARGN.
-function(_targets_wrap_public_includes OUT_ENTRIES OUT_DIRS HEADER_DIR)
-  include(GNUInstallDirs)
-  set(entries "")
-  set(dirs "")
-  foreach(inc IN LISTS ARGN)
-    if(inc MATCHES "\\$<")
-      list(APPEND entries "${inc}")
-    else()
-      if(IS_ABSOLUTE "${inc}")
-        set(abs "${inc}")
-      else()
-        set(abs "${CMAKE_CURRENT_SOURCE_DIR}/${inc}")
-      endif()
-      list(APPEND entries "$<BUILD_INTERFACE:${abs}>")
-      list(APPEND dirs "${abs}")
-    endif()
-  endforeach()
-  list(APPEND entries "$<BUILD_INTERFACE:${HEADER_DIR}>")
-  list(APPEND dirs "${HEADER_DIR}")
-  list(APPEND entries "$<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>")
-  set(${OUT_ENTRIES} "${entries}" PARENT_SCOPE)
-  set(${OUT_DIRS} "${dirs}" PARENT_SCOPE)
-endfunction()
 
 # One config per project. Re-render it as sibling directories register sets.
 function(_targets_finalize_export_set EXPORT_SET NAMESPACE item)

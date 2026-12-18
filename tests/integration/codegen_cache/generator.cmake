@@ -1,4 +1,6 @@
-file(APPEND "${out}/executed" "run\n")
+if(EXISTS rogue.txt OR DEFINED ENV{UNDECLARED} OR NOT "$ENV{DECLARED}" STREQUAL "yes")
+  message(FATAL_ERROR "generator isolation failed")
+endif()
 file(READ schema.txt value)
 file(READ nested.txt nested)
 file(WRITE "${out}/generated.txt" "${option}:${value}")

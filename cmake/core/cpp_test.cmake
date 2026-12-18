@@ -6,15 +6,7 @@ include_guard(GLOBAL)
 get_filename_component(_TARGETS_CORE_DIR "${CMAKE_CURRENT_LIST_FILE}" PATH)
 include("${_TARGETS_CORE_DIR}/cpp_target.cmake")
 
-# Acquire Google Test, at most once per configure.
-#
-# Merely including this module (via include(Targets) / find_package(Targets)) has no side
-# effects: a consumer that defines zero tests -- or configures offline -- must not trigger
-# find_package(GTest) or a FetchContent clone of googletest, so the work waits for the first
-# cpp_test() call. A GLOBAL property carries the run-once state.
-#
-# On return GTest::gtest_main is reachable from every directory scope, whether it came from
-# find_package or from FetchContent. Nothing is set in the caller's scope.
+# Find a provisioned Google Test package on the first use.
 function(_targets_acquire_gtest)
   get_property(_targets_gtest_acquired GLOBAL PROPERTY _TARGETS_GTEST_ACQUIRED)
   if(_targets_gtest_acquired)
@@ -53,59 +45,7 @@ function(_targets_acquire_gtest)
     endif()
 
     if(NOT GTest_FOUND)
-      # Fall back to FetchContent if absent.
-      #
-      # This path needs no GLOBAL promotion. Unlike find_package's directory-scoped IMPORTED
-      # targets, FetchContent_MakeAvailable(googletest) creates gtest/gtest_main -- and the
-      # GTest::* ALIASes cpp_test() links -- as REAL, add_subdirectory-defined targets. Regular
-      # buildsystem target names and their ALIASes resolve globally at generate time, so
-      # cpp_test() targets in sibling directories link GTest::gtest_main either way.
-      # IMPORTED_GLOBAL does not apply to a non-imported target, and is not needed.
-      include(FetchContent)
-
-      # Add the fetched googletest with EXCLUDE_FROM_ALL so its targets are NOT part of the
-      # default ALL build -- they compile only when a cpp_test target actually links them.
-      # Without this the fetched gtest/gmock pollute a consumer's default build even when no
-      # test is ever built. FetchContent_Declare gained the EXCLUDE_FROM_ALL option in CMake
-      # 3.28; on older CMake it is omitted, where configuration still succeeds and the fetched
-      # targets are simply part of ALL.
-      set(_targets_gtest_exclude_from_all "")
-      if(CMAKE_VERSION VERSION_GREATER_EQUAL "3.28")
-        set(_targets_gtest_exclude_from_all EXCLUDE_FROM_ALL)
-      endif()
-
-      FetchContent_Declare(
-        googletest
-        GIT_REPOSITORY https://github.com/google/googletest.git
-        GIT_TAG v1.15.2
-        ${_targets_gtest_exclude_from_all}
-        FIND_PACKAGE_ARGS NAMES GTest
-      )
-
-      # On Windows/MSVC, build googletest against the shared CRT so it matches the default
-      # consumer runtime and avoids CRT-mismatch link errors.
-      set(gtest_force_shared_crt ON CACHE BOOL "" FORCE)
-
-      # Do not let the fetched googletest contribute install() rules: a consumer running
-      # `cmake --install` must not deposit gtest/gmock headers, libraries, or package config
-      # into its install prefix. Must be set before FetchContent_MakeAvailable so
-      # googletest's option(INSTALL_GTEST ...) picks up the forced OFF value.
-      set(INSTALL_GTEST OFF CACHE BOOL "" FORCE)
-
-      FetchContent_MakeAvailable(googletest)
-
-      if(TARGET gtest)
-        set_target_properties(gtest PROPERTIES FOLDER "ThirdParty/GoogleTest")
-      endif()
-      if(TARGET gtest_main)
-        set_target_properties(gtest_main PROPERTIES FOLDER "ThirdParty/GoogleTest")
-      endif()
-      if(TARGET gmock)
-        set_target_properties(gmock PROPERTIES FOLDER "ThirdParty/GoogleTest")
-      endif()
-      if(TARGET gmock_main)
-        set_target_properties(gmock_main PROPERTIES FOLDER "ThirdParty/GoogleTest")
-      endif()
+      message(FATAL_ERROR "cpp_test requires a provisioned GTest package. Targets never downloads test frameworks. Install GTest or select FRAMEWORK none.")
     endif()
   endif()
 
@@ -282,11 +222,14 @@ function(cpp_test)
   # Link the GTest entry point -- every test needs it -- and register the tests with CTest.
   # cpp_target validated and created ${_t_TARGET}, so it exists here.
   set_property(TARGET "${_t_TARGET}" PROPERTY TARGETS_RULE TEST)
-  set(workdir "${CMAKE_CURRENT_BINARY_DIR}")
+  # Keep runtime dependencies and fixtures separate even for tests declared
+  # together. Explicit working directories are treated as declared inputs.
+  set_target_properties("${_t_TARGET}" PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/_tests/${_t_TARGET}/$<CONFIG>")
+  set(workdir "$<TARGET_FILE_DIR:${_t_TARGET}>")
   if(DEFINED _t_WORKING_DIRECTORY)
     set(workdir "${_t_WORKING_DIRECTORY}")
-  elseif(_t_DATA)
-    set(workdir "$<TARGET_FILE_DIR:${_t_TARGET}>")
+
   endif()
   set_property(TARGET "${_t_TARGET}" PROPERTY TARGETS_TEST_WORKING_DIRECTORY "${workdir}")
   if(NOT DEFINED _t_FRAMEWORK)
@@ -348,11 +291,7 @@ function(cpp_test)
   # TEST_LIST captures the names of the discovered tests so the remaining per-test properties
   # can be applied below.
   set(_discover_args ${_t_TARGET} TEST_LIST ${_t_TARGET}_TESTS)
-  if(DEFINED _t_WORKING_DIRECTORY)
-    list(APPEND _discover_args WORKING_DIRECTORY "${_t_WORKING_DIRECTORY}")
-  elseif(_t_DATA)
-    list(APPEND _discover_args WORKING_DIRECTORY "$<TARGET_FILE_DIR:${_t_TARGET}>")
-  endif()
+  list(APPEND _discover_args WORKING_DIRECTORY "${workdir}")
   if(_t_ARGS)
     list(APPEND _discover_args EXTRA_ARGS ${_t_ARGS})
   endif()

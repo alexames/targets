@@ -8,6 +8,7 @@ if(typo)
   message(FATAL_ERROR "accepted misspelled flag")
 endif()
 targets_codegen(TARGET generate CACHEABLE TOOL host
+  ENVIRONMENT DECLARED=yes
   INPUTS schema.txt DEPENDENCIES generator.cmake nested.txt
   OUTPUTS generated.txt BYPRODUCTS extra.txt
   WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}"

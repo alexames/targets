@@ -247,8 +247,7 @@ default everywhere.
   is version-guarded and degrades:
   `$<TARGET_RUNTIME_DLLS>` DLL staging needs 3.21, the `GLOBAL` promotion of an imported
   Google Test needs 3.24, `MSVC_DEBUG_INFORMATION_FORMAT` under `CMP0141 NEW` needs 3.25
-  (below it a `/Z7` is appended to the flags instead), and `EXCLUDE_FROM_ALL` on a fetched
-  Google Test needs 3.28.
+  (below it a `/Z7` is appended to the flags instead).
 - **The `Visual Studio 17 2022` generator needs CMake 3.21**, which is CMake's limit rather
   than this project's: 3.20 offers only `Visual Studio 16 2019`. Ninja and the Makefile
   generators drive a VS 2022 toolchain from 3.20 — and are the only generators that run a
@@ -258,10 +257,20 @@ default everywhere.
   `find_package`, and the vcpkg port is installed and consumed.
 - A C++ compiler. Targets default to **C++23**; pass `CXX_STANDARD <n>` to any rule to
   select another standard per target.
-- Optional, per feature: **Google Test** (for `cpp_test`; found or fetched automatically
-  on the first call), **FlatBuffers** (for `flatbuffer_cpp_library`),
+- Optional, per feature: **Google Test** (for `cpp_test`; provisioned locally), **FlatBuffers** (for `flatbuffer_cpp_library`),
   **Protocol Buffers** and **gRPC** (for `protobuf_cpp_library` / `grpc_cpp_library`),
   and **ccache** or **sccache** (for `targets_enable_compiler_cache`).
+
+## Declared build inputs
+
+Targets requires a host Python 3 interpreter. List every project header in
+`SOURCES`, including private headers. Add direct dependencies for headers
+you include, with `PUBLIC` visibility for dependencies used by public headers.
+These checks run automatically. Run `cmake --build build --target targets_audit`
+to check all configured C++ rules without compiling them.
+
+[Input checks and migration](docs/API.md#declared-build-inputs) covers generator
+working directories, test data, dependency visibility and enforcement limits.
 
 ## Documentation
 

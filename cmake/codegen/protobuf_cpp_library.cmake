@@ -2,6 +2,7 @@
 # (.proto) files -- optionally with gRPC service stubs -- and wrap them in a linkable library.
 
 include_guard(GLOBAL)
+include("${CMAKE_CURRENT_LIST_DIR}/schema_inputs.cmake")
 
 get_filename_component(_TARGETS_CODEGEN_DIR "${CMAKE_CURRENT_LIST_FILE}" PATH)
 get_filename_component(_TARGETS_ROOT_DIR "${_TARGETS_CODEGEN_DIR}" PATH)
@@ -183,6 +184,7 @@ function(_targets_protobuf_cpp_library enable_grpc)
     if(NOT IS_ABSOLUTE "${import_dir}")
       set(import_dir "${CMAKE_CURRENT_LIST_DIR}/${import_dir}")
     endif()
+    list(APPEND extra_import_dirs "${import_dir}")
     list(APPEND import_params "-I" "${import_dir}")
   endforeach()
   foreach(dependency IN LISTS args_DEPENDENCIES)
@@ -203,6 +205,14 @@ function(_targets_protobuf_cpp_library enable_grpc)
   set(generated_source_dir "${CMAKE_CURRENT_BINARY_DIR}/_protobuf_cpp_library/${args_TARGET}")
   file(MAKE_DIRECTORY "${generated_source_dir}")
 
+  _targets_schema_inputs(schema_inputs "${proto_paths}" "${args_DEPENDENCIES}"
+    "${args_PROTO_ROOT_DIR}" ${extra_import_dirs} ${exported_import_dirs})
+  if(NOT protoc_dependency)
+    set(protoc_dependency "${protoc}")
+  endif()
+  if(enable_grpc AND NOT grpc_plugin_dependency)
+    set(grpc_plugin_dependency "${grpc_plugin}")
+  endif()
   unset(all_generated_sources)
   unset(all_generated_headers)
   foreach(proto IN LISTS proto_paths)
@@ -246,7 +256,7 @@ function(_targets_protobuf_cpp_library enable_grpc)
       OUTPUT ${outputs}
       COMMAND ${protoc} ${protoc_args} ${args_FLAGS} "${proto}"
       DEPENDS
-        ${protoc_dependency}
+        ${protoc_dependency} ${schema_inputs}
         ${grpc_plugin_dependency}
         "${proto}"
       WORKING_DIRECTORY "${args_PROTO_ROOT_DIR}"
@@ -364,11 +374,16 @@ function(_targets_protobuf_cpp_library enable_grpc)
   if(out_of_tree_protos)
     source_group("Proto Files" FILES ${out_of_tree_protos})
   endif()
+  _targets_publish_schemas("${args_TARGET}" "${proto_paths}")
+  _targets_input_record("${args_TARGET}")
   targets_register("${args_TARGET}" LIBRARY)
   set_target_properties(${args_TARGET} PROPERTIES
     TARGETS_ALIAS "${namespace}::${args_TARGET}"
     TARGETS_HEADER_ONLY FALSE
+    TARGETS_PUBLIC_DEPS "${args_DEPENDENCIES}"
     TARGETS_HEADER_ROOT "${generated_source_dir}"
     TARGETS_PUBLIC_HEADERS "${all_generated_headers}"
     TARGETS_GENERATED_FILES "${all_generated_headers};${all_generated_sources}")
+  get_property(generated TARGET "${args_TARGET}" PROPERTY TARGETS_GENERATED_FILES)
+  _targets_record_files("${args_TARGET}" ${generated})
 endfunction()
