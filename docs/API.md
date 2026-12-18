@@ -31,7 +31,7 @@ included. Every feature the rules use above that floor is version-guarded and de
 | `$<TARGET_RUNTIME_DLLS>` DLL staging | 3.21 | staging is skipped |
 | `GLOBAL` promotion of an imported Google Test | 3.24 | each imported target is promoted with `IMPORTED_GLOBAL` |
 | `MSVC_DEBUG_INFORMATION_FORMAT` under `CMP0141 NEW` | 3.25 | `/Z7` is appended to the target's options instead |
-| `EXCLUDE_FROM_ALL` on a fetched Google Test | 3.28 | the fetched targets are part of `ALL` |
+| Compiler include traces on multi-config Ninja | 3.25 | static checks and header trees |
 
 The `Visual Studio 17 2022` generator needs **CMake 3.21**, which is CMake's own limit rather
 than this project's: 3.20 knows only up to `Visual Studio 16 2019`. Ninja and the Makefile

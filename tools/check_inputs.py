@@ -34,6 +34,7 @@ class Inputs:
         self.names = defaultdict(set)
         self.aliases = {}
         self.views = {}
+        self.spellings = defaultdict(set)
         for target, record in records.items():
             alias = record["TARGETS_ALIAS"]
             if alias:
@@ -53,6 +54,18 @@ class Inputs:
             for path in values(record, "EXPORT_HEADER"):
                 self.owners[norm(path)][target] = "PUBLIC"
                 self.names[norm(os.path.basename(path))].add(norm(path))
+
+        if sys.platform == "darwin":
+            for path in (*self.owners, *self.views):
+                self.spellings[path.casefold()].add(path)
+
+    def canonical(self, path):
+        # macOS supports both case-sensitive and case-insensitive volumes.
+        if sys.platform == "darwin" and path not in self.views and path not in self.owners:
+            for candidate in self.spellings.get(path.casefold(), ()):
+                if os.path.isfile(candidate) and os.path.isfile(path) and os.path.samefile(path, candidate):
+                    return candidate
+        return path
 
     def deps(self, target, scope):
         return {self.aliases.get(d, d) for d in values(self.records[target], scope + "_DEPS")}
@@ -87,7 +100,7 @@ class Inputs:
         for key in ("HEADER_ROOT", "PUBLIC_ROOTS", "SOURCE_ROOT", "PRIVATE_ROOTS"):
             roots.extend(os.path.join(record["SOURCE_DIR"], r) for r in values(record, key))
         for root in roots:
-            path = norm(os.path.join(root, name))
+            path = self.canonical(norm(os.path.join(root, name)))
             if path in self.owners or path in self.views:
                 return path
             if os.path.isfile(path):
@@ -184,7 +197,7 @@ def compile_checked(policy, target, mode, command):
                     continue
                 level = len(match.group(1)) - 1
                 raw = match.group(2).strip()
-            path = norm(os.path.abspath(os.fsdecode(raw)))
+            path = policy.canonical(norm(os.path.abspath(os.fsdecode(raw))))
             path = policy.views.get(path, path)
             del stack[level:]
             parent = stack[-1] if stack else None

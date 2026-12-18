@@ -124,6 +124,13 @@ function(_targets_check_inputs item)
     else()
       return()
     endif()
+    # Older CMake passes launcher generator expressions through literally.
+    if(CMAKE_VERSION VERSION_LESS 3.25)
+      if(CMAKE_CONFIGURATION_TYPES)
+        return()
+      endif()
+      set(map "${CMAKE_BINARY_DIR}/_targets/inputs-${CMAKE_BUILD_TYPE}.txt")
+    endif()
     get_property(previous TARGET "${item}" PROPERTY CXX_COMPILER_LAUNCHER)
     set_property(TARGET "${item}" PROPERTY CXX_COMPILER_LAUNCHER
       "${TARGETS_PYTHON}" -B "${checker}" "${map}" "${item}" "${trace}" ${previous})
