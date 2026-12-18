@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `targets_codegen(CACHEABLE)` shares outputs and byproducts across workspaces
+  and coordinates simultaneous requests for the same files.
+
 ## [0.13.0] - 2026-12-17
 
 ### Added

@@ -1,5 +1,9 @@
 # Tests for Targets library
 
+add_test(NAME codegen_cache_cross_checkout COMMAND "${CMAKE_COMMAND}"
+  "-Dwork=${CMAKE_CURRENT_BINARY_DIR}/codegen_cache"
+  -P "${CMAKE_CURRENT_LIST_DIR}/integration/codegen_cache/run.cmake")
+
 # Script-mode unit tests (pure CMake, no compiler required).
 add_test(
   NAME parse_platforms

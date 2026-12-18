@@ -63,7 +63,7 @@ function(_targets_generate)
 endfunction()
 
 function(targets_codegen)
-  cmake_parse_arguments(PARSE_ARGV 0 g "" "TARGET;TOOL;WORKING_DIRECTORY"
+  cmake_parse_arguments(PARSE_ARGV 0 g "CACHEABLE;CACCHEABLE" "TARGET;TOOL;WORKING_DIRECTORY"
     "INPUTS;OUTPUTS;ARGUMENTS;BYPRODUCTS;DEPENDENCIES")
   _targets_check(targets_codegen g)
   if(NOT g_TARGET OR NOT g_TOOL OR NOT g_OUTPUTS)
@@ -79,17 +79,23 @@ function(targets_codegen)
       message(FATAL_ERROR "targets_codegen requires a host tool or emulator")
     endif()
   endif()
-  if(TARGET "${g_TOOL}" OR IS_ABSOLUTE "${g_TOOL}")
-    list(APPEND g_DEPENDENCIES "${g_TOOL}")
+  if((g_CACHEABLE OR g_CACCHEABLE) AND NOT TARGETS_DISABLE_CODEGEN_CACHE)
+    _targets_cached_codegen()
+  else()
+    if(TARGET "${g_TOOL}" OR IS_ABSOLUTE "${g_TOOL}")
+      list(APPEND g_DEPENDENCIES "${g_TOOL}")
+    endif()
+    _targets_generate(OUTPUT ${g_OUTPUTS} BYPRODUCTS ${g_BYPRODUCTS}
+      COMMAND "${g_TOOL}" ${g_ARGUMENTS} DEPENDS ${g_INPUTS} ${g_DEPENDENCIES}
+      WORKING_DIRECTORY "${g_WORKING_DIRECTORY}")
   endif()
-  _targets_generate(OUTPUT ${g_OUTPUTS} BYPRODUCTS ${g_BYPRODUCTS}
-    COMMAND "${g_TOOL}" ${g_ARGUMENTS} DEPENDS ${g_INPUTS} ${g_DEPENDENCIES}
-    WORKING_DIRECTORY "${g_WORKING_DIRECTORY}")
   add_custom_target("${g_TARGET}" DEPENDS ${g_OUTPUTS})
   targets_register("${g_TARGET}" CODEGEN)
   targets_identity("${g_TARGET}")
   set_property(TARGET "${g_TARGET}" PROPERTY TARGETS_GENERATED_FILES "${g_OUTPUTS};${g_BYPRODUCTS}")
 endfunction()
+
+include("${CMAKE_CURRENT_LIST_DIR}/cached_codegen.cmake")
 
 function(targets_validate)
   cmake_parse_arguments(PARSE_ARGV 0 check

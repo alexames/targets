@@ -1,0 +1,5 @@
+file(APPEND "${out}/executed" "run\n")
+file(READ schema.txt value)
+file(READ nested.txt nested)
+file(WRITE "${out}/generated.txt" "${option}:${value}")
+file(WRITE "${out}/extra.txt" "${nested}")

@@ -1259,6 +1259,44 @@ unless WORKING_DIRECTORY is supplied. Use BYPRODUCTS for secondary outputs, list
 inputs explicitly in ARGUMENTS when needed, and use an imported host tool or emulator
 in cross builds. Link generated files through native target_sources and add_dependencies.
 
+### Sharing generated files
+
+```cmake
+targets_codegen(
+  TARGET MaterialSchemas
+  TOOL flatbuffers::flatc
+  INPUTS Material.fbs
+  DEPENDENCIES Common.fbs
+  OUTPUTS Material_generated.h
+  ARGUMENTS --cpp -o "${CMAKE_CURRENT_BINARY_DIR}" "${CMAKE_CURRENT_SOURCE_DIR}/Material.fbs"
+  CACHEABLE
+)
+```
+
+Use CACHEABLE for deterministic, relocatable generated files. The spelling
+CACCHEABLE is also accepted. Declare **every**
+input, including transitively imported schemas, scripts and plugins. Targets
+does not scan arbitrary generator imports. List secondary files in BYPRODUCTS.
+Avoid caching generators that embed checkout paths, use undeclared environment
+settings, or require side effects beyond the declared files. For cross builds
+use a host executable or imported host tool.
+
+At build time the rule hashes the tool, input and dependency contents, argument
+sequence, output names, working directory, configuration and target platform.
+Source and build roots are normalized across checkouts. Relative file inputs
+resolve under the current source directory and outputs under the current binary
+directory. Use absolute paths for generated inputs. The generator receives its
+arguments as written. A per-key lock serializes competing requests. A hit
+restores all files after checking their hashes. Failed runs are never published.
+
+Set TARGETS_CODEGEN_CACHE_DIR as a CMake variable or environment variable to
+share an absolute directory between trusted agents. Defaults are
+`%LOCALAPPDATA%/Targets/codegen` on Windows and `$XDG_CACHE_HOME/targets/codegen`
+or `~/.cache/targets/codegen` elsewhere. This cache is independent of ccache
+and has no automatic eviction. Clear it while builds are idle. Configure
+with `-DTARGETS_DISABLE_CODEGEN_CACHE=ON` to bypass it. Existing rules without
+CACHEABLE use the original generator command.
+
 ### Installation and distribution
 
 ```cmake
