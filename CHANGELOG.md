@@ -300,7 +300,6 @@ suite up to full coverage across Linux, macOS, and Windows.
 [0.11.0]: https://github.com/alexames/targets/compare/v0.10.1...v0.11.0
 [0.10.1]: https://github.com/alexames/targets/compare/v0.10.0...v0.10.1
 [0.10.0]: https://github.com/alexames/targets/compare/v0.9.0...v0.10.0
-[0.9.0]: https://github.com/alexames/targets/releases/tag/v0.9.0
 
 [#1]: https://github.com/alexames/targets/issues/1
 [#2]: https://github.com/alexames/targets/issues/2

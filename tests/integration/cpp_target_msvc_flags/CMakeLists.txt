@@ -1,4 +1,4 @@
-# Configure-mode regression test for MSVC compile/link flag injection (issue #5).
+# Configure-mode regression test for MSVC compile/link flag injection.
 #
 # cpp_target used to inject /ZI (edit-and-continue debug info) and /SAFESEH:NO
 # unconditionally on MSVC. /ZI de-optimizes Release builds and is only valid on x86/x64;
@@ -127,4 +127,4 @@ else()
   endif()
 endif()
 
-message(STATUS "cpp_target MSVC flags test passed (issue #5)")
+message(STATUS "cpp_target MSVC flags test passed")

@@ -1,5 +1,5 @@
 # Example: Toolchain Hygiene
-# Demonstrates the opt-in hygiene knobs (issue #23): a strict warning level and link-time
+# Demonstrates the opt-in hygiene knobs: a strict warning level and link-time
 # optimization, applied per target and translated per compiler.
 #
 # Building this example (as CI does on GCC / Clang / MSVC) proves the knobs land valid,

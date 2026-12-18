@@ -2,7 +2,7 @@
 //
 // It includes the installed public headers and links the exported targets resolved purely by
 // find_package(WidgetKit) — with no knowledge of Targets. Proves the install/export flow
-// end to end (issue #20) for a compiled library and for one whose only translation unit is
+// end to end for a compiled library and for one whose only translation unit is
 // the shipped placeholder: a non-zero exit fails the CI install-export job.
 #include <iostream>
 

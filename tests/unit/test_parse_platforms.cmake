@@ -151,7 +151,7 @@ _targets_parse_platforms_for(out "WINDOWS"
   WINDOWS b.cpp)
 assert_equal("repeated_platform_accumulates" "a.cpp;b.cpp" "${out}")
 
-# --- LITERAL escape marker (issue #12) -------------------------------------
+# --- LITERAL escape marker -------------------------------------
 
 # 15. An escaped sentinel is a literal value in the unconditional bucket, not a
 #     section switch. Here the definition WINDOWS must survive on every platform.

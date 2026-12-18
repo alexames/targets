@@ -1,5 +1,5 @@
 # End-to-end downstream consumer of a Targets-built library installed via
-# cpp_library(... INSTALL EXPORT ...) (issue #20).
+# cpp_library(... INSTALL EXPORT ...).
 #
 # This project does NOT include Targets. It relies solely on the package config that
 # cpp_library generated and installed: find_package(WidgetKit CONFIG REQUIRED) must locate

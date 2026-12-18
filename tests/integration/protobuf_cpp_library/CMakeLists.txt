@@ -1,5 +1,4 @@
-# Configure-mode regression/behaviour tests for protobuf_cpp_library / grpc_cpp_library
-# (issue #26).
+# Configure-mode regression/behaviour tests for protobuf_cpp_library / grpc_cpp_library.
 #
 # These tests deliberately run WITHOUT protoc or the gRPC plugin installed: CI has neither.
 # They cover argument validation, the point-of-use "tool not found" diagnostics, and -- with

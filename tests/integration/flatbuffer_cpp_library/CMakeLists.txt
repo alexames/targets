@@ -1,4 +1,4 @@
-# Configure-mode regression test for flatbuffer_cpp_library() source grouping (issue #59).
+# Configure-mode regression test for flatbuffer_cpp_library() source grouping.
 #
 # source_group(TREE <root> FILES <files>) reports an error for any file that is not located
 # under <root>. flatbuffer_cpp_library passed its generated headers, schema sources, and
@@ -7,7 +7,7 @@
 # configuration fail with "ROOT: ... is not a prefix of file: ...". That error is a
 # (non-fatal, SEND_ERROR) CMake error: it does not halt processing, but it does make
 # configuration exit non-zero and skip generation. This is the same defect fixed for
-# cpp_target in issue #6, re-introduced here by copy-pasted scaffolding.
+# cpp_target, re-introduced here by copy-pasted scaffolding.
 #
 # This test writes a schema into the build tree (out of SCHEMA_ROOT_DIR, which is the source
 # tree) so its generated header and binary schema also resolve out of their respective roots
@@ -18,7 +18,7 @@
 # source_group(TREE ...) instead of failing it. With the bug present, configuration exits
 # non-zero and this test fails. There is deliberately no PASS_REGULAR_EXPRESSION: the original
 # error is a SEND_ERROR that would not stop a trailing sentinel from printing, so the exit code
-# is the only reliable signal (mirroring the issue #6 test).
+# is the only reliable signal.
 
 cmake_minimum_required(VERSION 3.20)
 project(TestFlatbufferCppLibrary LANGUAGES CXX)

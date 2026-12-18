@@ -1,4 +1,4 @@
-# Configure-mode wiring tests for cpp_test()'s Bazel-parity test attributes (issue #27):
+# Configure-mode wiring tests for cpp_test()'s Bazel-parity test attributes:
 # SIZE, TIMEOUT, LABELS, ARGS, and DATA-driven working directory.
 #
 # These attributes are applied to the CTest tests that gtest_discover_tests registers. Because
@@ -164,7 +164,7 @@ elseif(SCENARIO STREQUAL "arg_order")
   message(FATAL_ERROR "ARG_ORDER_OK")
 
 elseif(SCENARIO STREQUAL "no_tests_guard")
-  # Empty-suite guard (issue #28), on by default. gtest_discover_tests populates the discovered
+  # Empty-suite guard, on by default. gtest_discover_tests populates the discovered
   # test list at BUILD time, so cpp_test cannot count tests at configure time; instead it emits
   # the count check into the generated CTest include file, which CTest runs at test time. Assert
   # that file registers an always-failing test in the empty branch (via the generated probe

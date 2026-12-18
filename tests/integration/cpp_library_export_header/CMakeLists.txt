@@ -1,4 +1,4 @@
-# Configure-mode regression tests for SHARED-library export ergonomics (issue #21).
+# Configure-mode regression tests for SHARED-library export ergonomics.
 #
 # cpp_library gained two mutually exclusive symbol-export strategies plus visibility parity:
 #

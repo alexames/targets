@@ -1,6 +1,6 @@
-# Multi-directory Google Test visibility regression test (issue #62).
+# Multi-directory Google Test visibility regression test.
 #
-# Lazy Google Test acquisition (issue #3) runs at most once per configure, behind a GLOBAL
+# Lazy Google Test acquisition runs at most once per configure, behind a GLOBAL
 # run-once guard, on the first cpp_test() call. The acquisition used a plain
 # find_package(GTest), which creates the GTest::gtest_main IMPORTED target in the DIRECTORY
 # scope that acquired it. Every cpp_test() in a DIFFERENT directory then hit the run-once

@@ -1,5 +1,4 @@
-# Configure-mode tests for the per-target COPTS / LINKOPTS options and the DATA attribute
-# (issue #27).
+# Configure-mode tests for the per-target COPTS / LINKOPTS options and the DATA attribute.
 #
 # COPTS and LINKOPTS carry PUBLIC/PRIVATE visibility and the same platform buckets as
 # DEFINITIONS, translating to target_compile_options / target_link_options. These tests

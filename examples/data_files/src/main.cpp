@@ -1,4 +1,4 @@
-// Reads a runtime data file staged next to this executable by the DATA attribute (issue #27).
+// Reads a runtime data file staged next to this executable by the DATA attribute.
 // The file is opened with a bare relative name, so it is found only if it was copied into the
 // program's own directory. Run this from the executable's output directory.
 

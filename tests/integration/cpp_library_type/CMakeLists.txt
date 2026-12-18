@@ -1,6 +1,6 @@
 # Configure-mode regression tests for the kind of target cpp_library() creates: STATIC vs
-# SHARED linkage (issue #14), and whether a library is given the placeholder translation
-# unit (issue #66).
+# SHARED linkage, and whether a library is given the placeholder translation
+# unit.
 #
 # STATIC and SHARED select a library's linkage and are mutually exclusive. Passing both
 # used to silently build SHARED (the SHARED branch won), even though the EXECUTABLE path

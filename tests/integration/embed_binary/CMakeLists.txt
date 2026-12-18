@@ -1,6 +1,6 @@
 # Configure-mode regression test for embed_binary().
 #
-# Regression test for https://github.com/alexames/targets/issues/1: embed_binary()
+# Regression coverage for embed_binary()
 # aborted configuration with an invalid ${list(LENGTH ...)} reference in message(),
 # so no call could ever succeed. Configuring this project reaches completion only if
 # the function runs end to end; the assertions below also confirm it produced outputs.

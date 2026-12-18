@@ -1,4 +1,4 @@
-# Configure-mode regression tests for cpp_target()'s file grouping (issues #6 and #66).
+# Configure-mode regression tests for cpp_target()'s file grouping.
 #
 # source_group(TREE <root> FILES <files>) reports an error for any file that is not
 # located under <root>. cpp_target passed every source and header through it, so a

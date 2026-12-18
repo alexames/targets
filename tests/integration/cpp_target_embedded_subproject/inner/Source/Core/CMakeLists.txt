@@ -12,7 +12,7 @@
 # resolves the target's subdirectory against the enclosing project's source root
 # (inner/Source/Sub). Before the fix, the label root (Inner) never matched the top-level
 # CMAKE_PROJECT_NAME (Outer), so the dependency was silently skipped; and even a match
-# would have resolved against the frozen top-level source root (see issue #8).
+# would have resolved against the frozen top-level source root.
 
 cpp_library(
   TARGET InnerLib
@@ -24,14 +24,14 @@ cpp_library(
 if(NOT TARGET Inner::Sub::HelperLib)
   message(FATAL_ERROR
     "embedded subproject: dependency Inner::Sub::HelperLib was not auto-imported; the "
-    "auto-import matched/resolved against the wrong project (issue #8)")
+    "auto-import matched/resolved against the wrong project")
 endif()
 
 # (1) The alias must come from the inner project.
 if(NOT TARGET Inner::Core::InnerLib)
   message(FATAL_ERROR
     "embedded subproject: expected alias Inner::Core::InnerLib was not created; the "
-    "namespace was derived from the wrong project (issue #8)")
+    "namespace was derived from the wrong project")
 endif()
 
 # (2) The alias must NOT come from the outer top-level project. Before the fix this is
@@ -39,7 +39,7 @@ endif()
 if(TARGET Outer::Core::InnerLib)
   message(FATAL_ERROR
     "embedded subproject: alias was derived from the top-level project name "
-    "(Outer::Core::InnerLib) instead of the enclosing project (issue #8)")
+    "(Outer::Core::InnerLib) instead of the enclosing project")
 endif()
 
 # (3) The IDE folder must likewise be rooted at the inner project name.
@@ -47,5 +47,5 @@ get_target_property(_folder InnerLib FOLDER)
 if(NOT _folder STREQUAL "Inner/Core")
   message(FATAL_ERROR
     "embedded subproject: expected FOLDER 'Inner/Core', got '${_folder}' -- folder was "
-    "derived from the wrong project name (issue #8)")
+    "derived from the wrong project name")
 endif()

@@ -1,6 +1,6 @@
 # Example: Install / Export
 # Demonstrates cpp_library(... INSTALL EXPORT ...) — making a Targets-built library
-# installable and consumable via find_package downstream (issue #20).
+# installable and consumable via find_package downstream.
 #
 # Building this example (as CI does) generates the install(TARGETS)/install(EXPORT) rules
 # and validates them at generate time. The end-to-end round trip (install, then a separate

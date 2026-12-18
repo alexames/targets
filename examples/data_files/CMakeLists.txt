@@ -1,7 +1,6 @@
-# Example: runtime DATA staging (issue #27)
+# Example: runtime DATA staging
 # Demonstrates the DATA attribute: a cpp_binary declares a runtime data file, and Targets
-# copies it next to the built executable after the build (via a POST_BUILD custom command),
-# mirroring the runtime-DLL staging of issue #21. The program opens the staged file with a
+# stages it beside the executable even when only data changes. The program opens the staged file with a
 # relative path, so running it from its own output directory just works -- proving the data
 # landed next to the binary.
 #

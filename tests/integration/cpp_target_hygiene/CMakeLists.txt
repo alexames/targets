@@ -1,4 +1,4 @@
-# Configure-mode tests for the opt-in toolchain hygiene knobs (issue #23).
+# Configure-mode tests for the opt-in toolchain hygiene knobs.
 #
 # WARNINGS / WERROR / SANITIZERS / LTO are all OFF by default: a target only gets these
 # flags when it explicitly opts in, and the flags are translated per compiler with

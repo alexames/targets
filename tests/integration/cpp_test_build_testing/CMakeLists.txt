@@ -1,6 +1,6 @@
 # Configure-mode regression tests for BUILD_TESTING / include-time enable_testing().
 #
-# Regression tests for https://github.com/alexames/targets/issues/9:
+# Regression coverage
 #   1. cpp_test.cmake called enable_testing() at module-include time. enable_testing() is
 #      directory-scoped and this file is include-guarded, so when Targets was first
 #      included from a subdirectory, tests registered in sibling/parent scopes were
@@ -35,14 +35,14 @@ if(SCENARIO STREQUAL "off")
 
   if(TARGET SkippedTest)
     message(FATAL_ERROR
-      "cpp_test() created a target while BUILD_TESTING=OFF (issue #9).")
+      "cpp_test() created a target while BUILD_TESTING=OFF.")
   endif()
 
   get_property(_acquired GLOBAL PROPERTY _TARGETS_GTEST_ACQUIRED)
   if(_acquired OR COMMAND gtest_discover_tests
       OR TARGET gtest OR TARGET GTest::gtest)
     message(FATAL_ERROR
-      "cpp_test() acquired Google Test while BUILD_TESTING=OFF (issue #9).")
+      "cpp_test() acquired Google Test while BUILD_TESTING=OFF.")
   endif()
 
   message(STATUS "BUILD_TESTING_OFF_OK")
@@ -56,7 +56,7 @@ elseif(SCENARIO STREQUAL "no_side_effect")
   if(CMAKE_TESTING_ENABLED)
     message(FATAL_ERROR
       "include(Targets) enabled testing as a side effect; enable_testing() must be "
-      "left to the consumer's top level (issue #9).")
+      "left to the consumer's top level.")
   endif()
 
   message(STATUS "NO_SIDE_EFFECT_OK")
