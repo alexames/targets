@@ -1262,7 +1262,8 @@ for an SDK. Symbols are optional MSVC linker PDBs.
 RUNTIME_DEPENDENCIES AUTO uses native CMake 3.21+ runtime scanning on native builds.
 Set RUNTIME_SEARCH_DIRS and RUNTIME_EXCLUDE_REGEXES as needed. Review system paths
 and redistribution rights. Unresolved or conflicting libraries fail installation.
-PROGRAMS adds explicit companions. Use explicit programs for cross builds.
+On Unix, explicit packages default to a loader-relative install RPATH when the project
+has no install RPATH policy. PROGRAMS adds explicit companions. Use explicit programs for cross builds.
 
 Run targets_distribution once at the top level. PACKAGES selects component names,
 so packages sharing components travel together. COMPONENTS can narrow the set.
