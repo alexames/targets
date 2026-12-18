@@ -91,7 +91,11 @@ function(flatbuffer_cpp_library)
   endif()
 
   if(NOT args_SCHEMA_ROOT_DIR)
-    set(args_SCHEMA_ROOT_DIR "${PROJECT_SOURCE_DIR}/Source")
+    if(TARGETS_NAMESPACE_ROOT)
+      set(args_SCHEMA_ROOT_DIR "${TARGETS_NAMESPACE_ROOT}")
+    else()
+      set(args_SCHEMA_ROOT_DIR "${PROJECT_SOURCE_DIR}/Source")
+    endif()
   endif()
 
   if(NOT args_BINARY_SCHEMAS_DIR)
@@ -183,7 +187,7 @@ function(flatbuffer_cpp_library)
 
     set(generated_header "${output_dir}/${filename}_generated.h")
 
-    add_custom_command(
+    _targets_generate(
       OUTPUT "${generated_header}"
       COMMAND ${FLATC}
         -o "${output_dir}"
@@ -195,7 +199,6 @@ function(flatbuffer_cpp_library)
         "${schema}"
       WORKING_DIRECTORY "${args_SCHEMA_ROOT_DIR}"
       COMMENT "Generating FlatBuffers C++ header: ${filename}_generated.h"
-      VERBATIM
     )
 
     list(APPEND all_generated_header_files "${generated_header}")
@@ -208,7 +211,7 @@ function(flatbuffer_cpp_library)
 
       set(binary_schema "${binary_schema_dir}/${filename}.bfbs")
 
-      add_custom_command(
+      _targets_generate(
         OUTPUT "${binary_schema}"
         COMMAND ${FLATC}
           -b
@@ -221,7 +224,6 @@ function(flatbuffer_cpp_library)
           "${schema}"
         WORKING_DIRECTORY "${args_SCHEMA_ROOT_DIR}"
         COMMENT "Generating FlatBuffers binary schema: ${filename}.bfbs"
-        VERBATIM
       )
 
       list(APPEND all_generated_binary_files "${binary_schema}")
@@ -328,4 +330,11 @@ function(flatbuffer_cpp_library)
   endif()
 
   source_group("CMake Rules" FILES "${dummy_file}")
+  targets_register("${args_TARGET}" LIBRARY)
+  set_target_properties(${args_TARGET} PROPERTIES
+    TARGETS_ALIAS "${namespace}::${args_TARGET}"
+    TARGETS_HEADER_ONLY TRUE
+    TARGETS_HEADER_ROOT "${generated_header_dir}"
+    TARGETS_PUBLIC_HEADERS "${all_generated_header_files}"
+    TARGETS_GENERATED_FILES "${all_generated_header_files};${all_generated_binary_files}")
 endfunction()

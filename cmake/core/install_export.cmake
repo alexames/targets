@@ -58,64 +58,68 @@ function(_targets_wrap_public_includes OUT_ENTRIES OUT_DIRS HEADER_DIR)
   set(${OUT_DIRS} "${dirs}" PARENT_SCOPE)
 endfunction()
 
-# Generate the install(EXPORT ...) rule and the relocatable package config for an export
-# set, exactly once per set. Subsequent targets added to the same set reuse it. The set is
-# recorded in a GLOBAL property so the once-only guard survives across directory scopes.
-#
-# The package name is the enclosing project (PROJECT_NAME), so find_package(<Project>)
-# resolves the config. NAMESPACE is the target's computed namespace (without the trailing
-# ::), so the exported target name matches the in-build alias exactly (e.g. MyProject::Lib).
-function(_targets_finalize_export_set EXPORT_SET NAMESPACE)
-  get_property(registered GLOBAL PROPERTY _TARGETS_EXPORT_SETS_REGISTERED)
-  if(EXPORT_SET IN_LIST registered)
-    return()
-  endif()
-  set_property(GLOBAL APPEND PROPERTY _TARGETS_EXPORT_SETS_REGISTERED "${EXPORT_SET}")
-
+# One config per project. Re-render it as sibling directories register sets.
+function(_targets_finalize_export_set EXPORT_SET NAMESPACE item)
   include(GNUInstallDirs)
   include(CMakePackageConfigHelpers)
-
   set(pkg "${PROJECT_NAME}")
+  set(key "_targets_exports_${PROJECT_BINARY_DIR}_${pkg}")
   set(config_dest "${CMAKE_INSTALL_LIBDIR}/cmake/${pkg}")
-  set(targets_file "${EXPORT_SET}.cmake")
+  get_property(sets GLOBAL PROPERTY "${key}")
+  if(NOT EXPORT_SET IN_LIST sets)
+    install(EXPORT ${EXPORT_SET} NAMESPACE "${pkg}::" DESTINATION "${config_dest}")
+    set_property(GLOBAL APPEND PROPERTY "${key}" "${EXPORT_SET}")
+    set_property(GLOBAL PROPERTY "${key}_${EXPORT_SET}" "${NAMESPACE}")
+    list(APPEND sets "${EXPORT_SET}")
+  endif()
 
-  # Install the generated targets file for the export set under the package's namespace, so
-  # the imported target is <NAMESPACE>::<TARGET> -- identical to the build-tree alias.
-  install(EXPORT ${EXPORT_SET}
-    FILE "${targets_file}"
-    NAMESPACE ${NAMESPACE}::
-    DESTINATION "${config_dest}")
-
-  # Generate a relocatable package config that pulls in the exported targets file. It is
-  # written from an inline template so no template file needs to ship with the package.
-  # @targets_file@ and @pkg@ are substituted by configure_package_config_file.
-  set(config_in "${CMAKE_CURRENT_BINARY_DIR}/${pkg}Config.cmake.in")
-  file(WRITE "${config_in}"
-"@PACKAGE_INIT@
-
-include(\"\${CMAKE_CURRENT_LIST_DIR}/@targets_file@\")
-
-check_required_components(@pkg@)
-")
-  configure_package_config_file(
-    "${config_in}"
-    "${CMAKE_CURRENT_BINARY_DIR}/${pkg}Config.cmake"
+  get_property(name TARGET "${item}" PROPERTY EXPORT_NAME)
+  if(NOT name)
+    set(name "${item}")
+  endif()
+  string(LENGTH "${pkg}" offset)
+  string(SUBSTRING "${NAMESPACE}" ${offset} -1 suffix)
+  if(suffix)
+    string(SUBSTRING "${suffix}" 2 -1 path)
+    set_property(TARGET "${item}" PROPERTY EXPORT_NAME "${path}::${name}")
+  endif()
+  # Preserve the original first-directory spelling for existing downstream code.
+  get_property(first GLOBAL PROPERTY "${key}_${EXPORT_SET}")
+  if(NOT first STREQUAL NAMESPACE)
+    get_target_property(kind "${item}" TYPE)
+    set(command add_library)
+    if(kind STREQUAL "EXECUTABLE")
+      set(command add_executable)
+    endif()
+    set_property(GLOBAL APPEND_STRING PROPERTY "${key}_aliases"
+      "if(NOT TARGET ${first}::${name})\n  ${command}(${first}::${name} ALIAS ${NAMESPACE}::${name})\nendif()\n")
+  endif()
+  set(content "@PACKAGE_INIT@\n")
+  foreach(group IN LISTS sets)
+    string(APPEND content "include(\"\${CMAKE_CURRENT_LIST_DIR}/${group}.cmake\")\n")
+  endforeach()
+  get_property(aliases GLOBAL PROPERTY "${key}_aliases")
+  set(config_in "${PROJECT_BINARY_DIR}/${pkg}Config.cmake.in")
+  file(WRITE "${config_in}" "${content}${aliases}check_required_components(${pkg})\n")
+  configure_package_config_file("${config_in}" "${PROJECT_BINARY_DIR}/${pkg}Config.cmake"
     INSTALL_DESTINATION "${config_dest}")
-
-  # A version file lets find_package(<Project> <ver> ...) do version checking. It requires a
-  # version, so it is only generated when the enclosing project declared one.
+  get_property(installed GLOBAL PROPERTY "${key}_installed")
+  if(installed)
+    return()
+  endif()
+  set_property(GLOBAL PROPERTY "${key}_installed" TRUE)
   if(PROJECT_VERSION)
     write_basic_package_version_file(
-      "${CMAKE_CURRENT_BINARY_DIR}/${pkg}ConfigVersion.cmake"
+      "${PROJECT_BINARY_DIR}/${pkg}ConfigVersion.cmake"
       VERSION "${PROJECT_VERSION}"
       COMPATIBILITY SameMajorVersion)
     install(FILES
-      "${CMAKE_CURRENT_BINARY_DIR}/${pkg}Config.cmake"
-      "${CMAKE_CURRENT_BINARY_DIR}/${pkg}ConfigVersion.cmake"
+      "${PROJECT_BINARY_DIR}/${pkg}Config.cmake"
+      "${PROJECT_BINARY_DIR}/${pkg}ConfigVersion.cmake"
       DESTINATION "${config_dest}")
   else()
     install(FILES
-      "${CMAKE_CURRENT_BINARY_DIR}/${pkg}Config.cmake"
+      "${PROJECT_BINARY_DIR}/${pkg}Config.cmake"
       DESTINATION "${config_dest}")
   endif()
 endfunction()
@@ -170,6 +174,6 @@ function(_targets_install_target)
 
   # Generate the export set's package config once, so downstream find_package works.
   if(install_EXPORT)
-    _targets_finalize_export_set("${install_EXPORT}" "${install_NAMESPACE}")
+    _targets_finalize_export_set("${install_EXPORT}" "${install_NAMESPACE}" "${install_TARGET}")
   endif()
 endfunction()

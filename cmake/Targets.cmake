@@ -21,6 +21,11 @@ list(APPEND CMAKE_MODULE_PATH "${TARGETS_CMAKE_DIR}")
 
 include("${TARGETS_CMAKE_DIR}/TargetsVersion.cmake")
 
+include("${TARGETS_CMAKE_DIR}/TargetsBootstrap.cmake")
+include("${TARGETS_CMAKE_DIR}/core/project.cmake")
+include("${TARGETS_CMAKE_DIR}/core/resources.cmake")
+include("${TARGETS_CMAKE_DIR}/core/package.cmake")
+include("${TARGETS_CMAKE_DIR}/core/rules.cmake")
 include("${TARGETS_CMAKE_DIR}/core/install_export.cmake")
 include("${TARGETS_CMAKE_DIR}/core/cpp_target.cmake")
 include("${TARGETS_CMAKE_DIR}/core/cpp_library.cmake")
