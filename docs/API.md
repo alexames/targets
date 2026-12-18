@@ -1273,8 +1273,7 @@ targets_codegen(
 )
 ```
 
-Use CACHEABLE for deterministic, relocatable generated files. The spelling
-CACCHEABLE is also accepted. Declare **every**
+Use CACHEABLE for deterministic, relocatable generated files. Declare **every**
 input, including transitively imported schemas, scripts and plugins. Targets
 does not scan arbitrary generator imports. List secondary files in BYPRODUCTS.
 Avoid caching generators that embed checkout paths, use undeclared environment

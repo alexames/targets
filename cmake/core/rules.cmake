@@ -63,7 +63,11 @@ function(_targets_generate)
 endfunction()
 
 function(targets_codegen)
-  cmake_parse_arguments(PARSE_ARGV 0 g "CACHEABLE;CACCHEABLE" "TARGET;TOOL;WORKING_DIRECTORY"
+  # A trailing misspelling would otherwise become another output filename.
+  if("CACCHEABLE" IN_LIST ARGV)
+    message(FATAL_ERROR "targets_codegen: unknown CACCHEABLE flag. Use CACHEABLE.")
+  endif()
+  cmake_parse_arguments(PARSE_ARGV 0 g "CACHEABLE" "TARGET;TOOL;WORKING_DIRECTORY"
     "INPUTS;OUTPUTS;ARGUMENTS;BYPRODUCTS;DEPENDENCIES")
   _targets_check(targets_codegen g)
   if(NOT g_TARGET OR NOT g_TOOL OR NOT g_OUTPUTS)
@@ -79,7 +83,7 @@ function(targets_codegen)
       message(FATAL_ERROR "targets_codegen requires a host tool or emulator")
     endif()
   endif()
-  if((g_CACHEABLE OR g_CACCHEABLE) AND NOT TARGETS_DISABLE_CODEGEN_CACHE)
+  if(g_CACHEABLE AND NOT TARGETS_DISABLE_CODEGEN_CACHE)
     _targets_cached_codegen()
   else()
     if(TARGET "${g_TOOL}" OR IS_ABSOLUTE "${g_TOOL}")
