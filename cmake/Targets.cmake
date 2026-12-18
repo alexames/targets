@@ -43,3 +43,4 @@ include("${TARGETS_CMAKE_DIR}/utils/embed_binary.cmake")
 include("${TARGETS_CMAKE_DIR}/utils/compiler_cache.cmake")
 
 message(STATUS "Targets: Modern CMake build abstraction loaded (version ${TARGETS_VERSION})")
+include("${TARGETS_CMAKE_DIR}/utils/maintenance.cmake")
