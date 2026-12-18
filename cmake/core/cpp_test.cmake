@@ -174,7 +174,7 @@ function(cpp_test)
   endif()
 
   # Deferred from module include time so a bare include(Targets) never touches the network.
-  _targets_acquire_gtest()
+
 
   # Parse the FULL cpp_target keyword signature plus the four test-only attributes
   # SIZE/TIMEOUT/LABELS/ARGS. Recognizing every cpp_target keyword is essential:
@@ -186,19 +186,19 @@ function(cpp_test)
   # gains a keyword (an unmirrored keyword still works -- it lands in _t_UNPARSED_ARGUMENTS and
   # is forwarded below -- but would not terminate a preceding LABELS/ARGS list).
   set(_ct_options
-    STATIC SHARED UNITY_BUILD INSTALL EXPORT_HEADER WINDOWS_EXPORT_ALL_SYMBOLS WERROR LTO)
+    STATIC SHARED NO_DEFAULT_FLAGS NO_LTO NO_WERROR NO_PIC UNITY_BUILD INSTALL EXPORT_HEADER WINDOWS_EXPORT_ALL_SYMBOLS WERROR LTO)
   set(_ct_one_value
     TYPE TARGET EXPORT FOLDER SOURCE_DIR HEADER_DIR WORKING_DIRECTORY COMMAND_ARGUMENTS
     CXX_STANDARD VERSION SOVERSION UNITY_BUILD_BATCH_SIZE NAMESPACE_ROOT WARNINGS)
   set(_ct_multi
-    SOURCES HEADERS INCLUDES DEFINITIONS DEPENDENCIES COPTS LINKOPTS DATA PROPERTIES
+    COMPILE_FEATURES SOURCES HEADERS INCLUDES DEFINITIONS DEPENDENCIES COPTS LINKOPTS DATA PROPERTIES
     PRECOMPILE_HEADERS SANITIZERS)
   # ALLOW_NO_TESTS is a test-only option, like SIZE/TIMEOUT/LABELS/ARGS: it is
   # consumed here and never forwarded to cpp_target (the forwarding loops below iterate only the
   # cpp_target keyword lists, so it cannot leak into cpp_target's unknown-keyword rejection).
   cmake_parse_arguments(PARSE_ARGV 0 _t
-    "${_ct_options};ALLOW_NO_TESTS"
-    "${_ct_one_value};SIZE;TIMEOUT"
+    "${_ct_options};ALLOW_NO_TESTS;NO_MAIN"
+    "${_ct_one_value};SIZE;TIMEOUT;FRAMEWORK"
     "${_ct_multi};LABELS;ARGS")
 
   if(NOT _t_TARGET)
@@ -273,7 +273,61 @@ function(cpp_test)
 
   # Link the GTest entry point -- every test needs it -- and register the tests with CTest.
   # cpp_target validated and created ${_t_TARGET}, so it exists here.
-  target_link_libraries(${_t_TARGET} PRIVATE GTest::gtest_main)
+  set_property(TARGET "${_t_TARGET}" PROPERTY TARGETS_RULE TEST)
+  set(workdir "${CMAKE_CURRENT_BINARY_DIR}")
+  if(DEFINED _t_WORKING_DIRECTORY)
+    set(workdir "${_t_WORKING_DIRECTORY}")
+  elseif(_t_DATA)
+    set(workdir "$<TARGET_FILE_DIR:${_t_TARGET}>")
+  endif()
+  set_property(TARGET "${_t_TARGET}" PROPERTY TARGETS_TEST_WORKING_DIRECTORY "${workdir}")
+  if(NOT DEFINED _t_FRAMEWORK)
+    set(_t_FRAMEWORK "${TARGETS_TESTING_FRAMEWORK}")
+  endif()
+  if(NOT _t_FRAMEWORK)
+    set(_t_FRAMEWORK gtest)
+  endif()
+  if(_t_FRAMEWORK STREQUAL "gtest")
+    _targets_acquire_gtest()
+    if(_t_NO_MAIN)
+      target_link_libraries(${_t_TARGET} PRIVATE GTest::gtest)
+    else()
+      target_link_libraries(${_t_TARGET} PRIVATE GTest::gtest_main)
+    endif()
+  else()
+    if(_t_FRAMEWORK STREQUAL "catch2")
+      if(NOT TARGET Catch2::Catch2)
+        find_package(Catch2 CONFIG REQUIRED)
+      endif()
+      if(_t_NO_MAIN)
+        target_link_libraries(${_t_TARGET} PRIVATE Catch2::Catch2)
+      else()
+        target_link_libraries(${_t_TARGET} PRIVATE Catch2::Catch2WithMain)
+      endif()
+    elseif(_t_FRAMEWORK STREQUAL "doctest")
+      if(NOT TARGET doctest::doctest)
+        find_package(doctest CONFIG REQUIRED)
+      endif()
+      target_link_libraries(${_t_TARGET} PRIVATE doctest::doctest)
+      if(NOT _t_NO_MAIN)
+        set(main "${CMAKE_CURRENT_BINARY_DIR}/${_t_TARGET}_doctest.cpp")
+        file(WRITE "${main}" "#define DOCTEST_CONFIG_IMPLEMENT_WITH_MAIN\n#include <doctest/doctest.h>\n")
+        target_sources(${_t_TARGET} PRIVATE "${main}")
+      endif()
+    elseif(NOT _t_FRAMEWORK STREQUAL "none")
+      message(FATAL_ERROR "cpp_test: unknown FRAMEWORK ${_t_FRAMEWORK}")
+    endif()
+    set(extra "")
+    if(_t_LABELS)
+      list(APPEND extra LABELS ${_t_LABELS})
+    endif()
+    if(NOT "${_effective_timeout}" STREQUAL "")
+      list(APPEND extra TIMEOUT "${_effective_timeout}")
+    endif()
+    targets_test(NAME "${_t_TARGET}" COMMAND "${_t_TARGET}" ${_t_ARGS}
+      WORKING_DIRECTORY "${workdir}" ${extra})
+    return()
+  endif()
 
   # Register the tests with CTest. WORKING_DIRECTORY and EXTRA_ARGS pass safely through
   # gtest_discover_tests:

@@ -23,3 +23,4 @@ endif()
 # find_package(Protobuf QUIET) there, returning early when Protocol Buffers is absent, so a
 # toolchain without it still configures and builds cleanly.
 add_subdirectory(codegen_protobuf)
+add_subdirectory(custom_rule)

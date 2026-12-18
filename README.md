@@ -278,3 +278,20 @@ and test commands, branch naming, and coding conventions, and
 ## License
 
 MIT — see [LICENSE](LICENSE).
+
+## Project configuration and release packages
+
+After `project()` and `find_package(Targets CONFIG REQUIRED)`, configure defaults,
+load dependencies, then discover targets. Packaging is optional.
+
+```cmake
+targets_configure(SOURCE_ROOT src CXX_STANDARD 20 TESTING COMPILER_CACHE AUTO)
+find_package(fmt CONFIG REQUIRED)
+targets_import_all()
+targets_package(NAME Engine LIBRARIES Engine::Audio::Mixer BINARIES Player
+  DEPENDENCIES "fmt CONFIG" LICENSE LICENSE)
+targets_distribution(NAME Engine PACKAGES Engine GENERATORS ZIP TGZ)
+```
+
+See the [project and package reference](docs/API.md#project-and-package-rules),
+[custom rule guide](docs/CUSTOM_RULES.md) and [round-trip project](tests/integration/roadmap).
