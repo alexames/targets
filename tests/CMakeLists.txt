@@ -1,5 +1,16 @@
 # Tests for Targets library
 
+add_test(NAME codegen_reject_typo COMMAND "${CMAKE_COMMAND}"
+  "-Drepo=${PROJECT_SOURCE_DIR}" -Dtypo=ON
+  -S "${CMAKE_CURRENT_LIST_DIR}/integration/codegen_cache"
+  -B "${CMAKE_CURRENT_BINARY_DIR}/codegen_typo")
+set_tests_properties(codegen_reject_typo PROPERTIES
+  PASS_REGULAR_EXPRESSION "unknown CACCHEABLE flag")
+
+add_test(NAME codegen_cache_cross_checkout COMMAND "${CMAKE_COMMAND}"
+  "-Dwork=${CMAKE_CURRENT_BINARY_DIR}/codegen_cache"
+  -P "${CMAKE_CURRENT_LIST_DIR}/integration/codegen_cache/run.cmake")
+
 # Script-mode unit tests (pure CMake, no compiler required).
 add_test(
   NAME parse_platforms

@@ -283,6 +283,10 @@ MIT — see [LICENSE](LICENSE).
 
 ## Project configuration and release packages
 
+For deterministic generators, add [`CACHEABLE`](docs/API.md#sharing-generated-files)
+to `targets_codegen()` to reuse generated files across worktrees. Identical
+concurrent builds share one generator run. This works independently of ccache.
+
 See [upgrading from 0.12](docs/MIGRATION.md#upgrading-from-012) for compatibility settings.
 
 After `project()` and `find_package(Targets CONFIG REQUIRED)`, configure defaults,
