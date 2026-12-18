@@ -127,7 +127,7 @@ cpp_library(
 - **LINKOPTS**: Raw link options (translated to `target_link_options`). Same PUBLIC/PRIVATE
   and platform-bucket rules as `COPTS`.
 - **DATA**: Runtime data files/directories (Bazel's `data`). After each build they are copied
-  next to the built artifact (`$<TARGET_FILE_DIR>`) via a POST_BUILD step, so the program
+  next to the built artifact (`$<TARGET_FILE_DIR>`) via a staging prerequisite, so the program
   finds them by a relative path when launched from the build tree. Honors the same platform
   buckets as the other lists.
 - **CXX_STANDARD**: C++ standard version (11, 14, 17, 20, 23, etc.). Default: 23.
@@ -202,7 +202,7 @@ A library that exposes PUBLIC files and has no PRIVATE **translation unit** to c
 **header-only**. Listing a private header does not make it compiled — there is nothing to
 compile — so a header-only library keeps its detail headers under PRIVATE.
 
-Targets never creates an `INTERFACE` library. A header-only library is given a shipped
+Only explicit `INTERFACE` selects a native interface library. A header-only library is given a shipped
 placeholder translation unit (`dummy.cpp`) and built as STATIC, like the file-less codegen
 targets already are. That keeps dependency propagation commutative: a consumer sees the same
 usage requirements from a library whatever its file list looks like, instead of the kind of
@@ -1201,3 +1201,107 @@ set_target_properties(Widgets PROPERTIES CXX_SCAN_FOR_MODULES ON)
 - **`-DTARGETS_SCAN_FOR_MODULES=ON`** - the project-wide escape hatch. Targets then leaves the
   property alone on every target it creates, so CMake's own CMP0155-governed default decides
   whether to scan.
+
+## Project and package rules
+
+### Initialization
+
+Before `project()`, a standalone copy of `cmake/TargetsBootstrap.cmake` provides
+`targets_read_version(MANIFEST vcpkg.json OUTPUT version)`. Supply the resulting
+numeric version to the native project command. Select toolchains in a preset.
+
+Call `targets_configure` in the project directory after loading Targets. Omit the
+call to retain existing behavior. Directory variables inherit through subdirectories.
+Explicit rule values take priority. Configure once per project root.
+
+- `SOURCE_ROOT src BINARY_ROOT generated` sets the discovery and build roots.
+  SOURCE_ROOT also controls new aliases, folders and schema layout. Explicit
+  NAMESPACE_ROOT wins. Existing TARGETS_SOURCE_DIR alone still controls discovery.
+  Call `targets_import_all()` after loading external dependencies.
+- `CXX_STANDARD 20 WARNINGS strict WERROR LTO POSITION_INDEPENDENT_CODE SANITIZERS address`
+  illustrates defaults for cpp rules. Use supported sanitizer combinations for your
+  platform. Set TARGETS_DEFAULT_CXX_STANDARD directly for the language default.
+  Override with NO_WERROR, NO_LTO, NO_PIC, WARNINGS off or SANITIZERS OFF.
+  NO_DEFAULT_FLAGS skips inherited compiler options and automatic compiler defaults.
+- TESTING enables CTest registration subject to BUILD_TESTING. TEST_DISCOVERY accepts
+  PRE_TEST or POST_BUILD. COMPILER_CACHE accepts AUTO, REQUIRED or OFF and respects
+  existing launchers. COMPILE_COMMANDS requests a compilation database. IDE_FOLDERS
+  enables global IDE grouping. STAGE_RUNTIME_DLLS requests existing DLL staging.
+- COMPILE_FEATURES accepts the same visibility and platform syntax as COPTS.
+  Explicit INTERFACE libraries accept public usage requirements and no private build
+  inputs. OBJECT selects object libraries. The default remains compiled STATIC.
+  TARGETS_HEADER_ONLY is true when a rule supplies no compilation unit of its own.
+
+### Testing, resources and generation
+
+```cmake
+targets_test(NAME check COMMAND runner --verify DEPENDENCIES runner
+  WORKING_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}" LABELS smoke TIMEOUT 10)
+targets_resources(TARGET runner FILES settings.json DIRECTORIES assets DESTINATION data)
+targets_codegen(TARGET generate TOOL generator INPUTS types.txt OUTPUTS types.cpp
+  ARGUMENTS --output types.cpp DEPENDENCIES generator)
+```
+
+targets_test also accepts ENVIRONMENT, RESOURCE_LOCK, FIXTURES_SETUP, FIXTURES_REQUIRED,
+FIXTURES_CLEANUP, RUN_SERIAL, EXPECTED_FAILURE and SKIP_RETURN_CODE. DEPENDENCIES
+are build targets. cpp_test defaults to gtest. Set TARGETS_TESTING_FRAMEWORK or
+FRAMEWORK to gtest, catch2, doctest or none. NO_MAIN lets you supply main. Non-GTest
+frameworks register one CTest entry per executable and need installed packages.
+
+Resources keep their basenames under a relative destination. DATA uses the same
+staging machinery. Give each directory a dedicated destination. An incremental
+build removes previously staged directory files only if their contents are unchanged.
+Declare generated files as FILES. Code generators run in the current binary directory
+unless WORKING_DIRECTORY is supplied. Use BYPRODUCTS for secondary outputs, list
+inputs explicitly in ARGUMENTS when needed, and use an imported host tool or emulator
+in cross builds. Link generated files through native target_sources and add_dependencies.
+
+### Installation and distribution
+
+```cmake
+targets_package(NAME Engine VERSION 1.2.0 COMPATIBILITY SameMajorVersion
+  LIBRARIES Engine::Audio::Mixer BINARIES Player
+  DEPENDENCIES "fmt 10 CONFIG" "Boost COMPONENTS filesystem"
+  RUNTIME_COMPONENT Runtime DEVELOPMENT_COMPONENT SDK SYMBOLS_COMPONENT Symbols
+  LICENSE LICENSE README README.md)
+targets_package_files(PACKAGE Engine COMPONENT SDK DIRECTORIES Templates
+  DESTINATION share/Engine)
+targets_distribution(NAME Engine PACKAGES Engine COMPONENTS Runtime SDK
+  VENDOR Example DESCRIPTION "Engine tools" GENERATORS ZIP TGZ)
+```
+
+Select existing targets after declaration. Use one packaging path per artifact.
+Legacy INSTALL retains whole include directories. Explicit packages install declared
+public headers under HEADER_DIR and generated export headers. Additional include
+paths are build-only unless supplied as generator expressions. Use targets_package_files
+with FILES, PROGRAMS or DIRECTORIES for extras. Include static link dependencies
+in LIBRARIES and declare external find_dependency arguments as individual quoted
+strings. Package names replace the first namespace segment. VERSION defaults to
+PROJECT_VERSION. Runtime and Development are the default components. Install both
+for an SDK. Symbols are optional MSVC linker PDBs.
+
+RUNTIME_DEPENDENCIES AUTO uses native CMake 3.21+ runtime scanning on native builds.
+Set RUNTIME_SEARCH_DIRS and RUNTIME_EXCLUDE_REGEXES as needed. Review system paths
+and redistribution rights. Unresolved or conflicting libraries fail installation.
+On Unix, explicit packages default to a loader-relative install RPATH when the project
+has no install RPATH policy. PROGRAMS adds explicit companions. Use explicit programs for cross builds.
+
+Run targets_distribution once at the top level. PACKAGES selects component names,
+so packages sharing components travel together. COMPONENTS can narrow the set.
+Use distinct component names for independent archives. Native CPACK_* overrides
+take priority. VERSION, LICENSE and README override metadata. NSIS, RPM and DEB
+check for generator tooling. Run `cpack -C Release` in the build directory.
+
+### Inspection
+
+`targets_get_targets(OUTPUT names TYPE LIBRARY UNDER src)` filters registered targets
+by optional type and subtree. Types include LIBRARY, EXECUTABLE, TEST and CODEGEN.
+`targets_get_dependencies(TARGET app OUTPUT deps TRANSITIVE VISIBILITY PUBLIC)`
+resolves aliases to native names. Omit TRANSITIVE for direct edges. Omit VISIBILITY
+for both scopes. PRIVATE subtracts the public interface. Queries follow visible
+targets including imports and simple LINK_ONLY expressions. Arbitrary generator
+expressions remain unevaluated. `targets_inventory(OUTPUT path)` writes sorted JSON
+with arrays of raw target properties, including generator expressions.
+`targets_validate(NO_CYCLES NO_TEST_DEPENDENCIES NO_UNRESOLVED_DEPENDENCIES NO_ABSOLUTE_INSTALL_PATHS)`
+checks visible edges and install include paths. Static link cycles are supported.
+Package registration separately checks export closure and file destinations.

@@ -1,0 +1,16 @@
+file(WRITE "${PROJECT_BINARY_DIR}/include/first.h" "int first();\n")
+file(WRITE "${PROJECT_BINARY_DIR}/include/secret.txt" "not public")
+file(WRITE "${PROJECT_BINARY_DIR}/first.cpp" "int first(){return 42;}\n")
+set(flags "")
+if(legacy)
+  set(flags EXPORT BaseTargets)
+endif()
+cpp_library(TARGET First HEADER_DIR "${PROJECT_BINARY_DIR}/include"
+  SOURCES PUBLIC first.h PRIVATE "${PROJECT_BINARY_DIR}/first.cpp"
+  COMPILE_FEATURES PUBLIC cxx_std_17 PRIVATE cxx_std_11 ${flags})
+get_target_property(standard First CXX_STANDARD)
+get_target_property(empty First TARGETS_HEADER_ONLY)
+if(empty OR NOT standard EQUAL 17)
+  message(FATAL_ERROR "Unexpected defaults")
+endif()
+cpp_library(TARGET Traits INTERFACE DEFINITIONS PUBLIC TRAITS=1 ${flags})

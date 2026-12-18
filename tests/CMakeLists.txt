@@ -1476,3 +1476,9 @@ add_test(
 set_tests_properties(cpp_target_leaf_headers_deprecated PROPERTIES
   PASS_REGULAR_EXPRESSION "${_targets_deprecation_banner}[^\n]*cpp_target[.]cmake"
   FAIL_REGULAR_EXPRESSION "LEAF_ASSERT;${_targets_leaf_rejections}")
+
+foreach(mode ON OFF)
+  add_test(NAME package_roundtrip_legacy_${mode} COMMAND "${CMAKE_COMMAND}"
+    "-Dwork=${CMAKE_CURRENT_BINARY_DIR}/packages" "-Dlegacy=${mode}"
+    -P "${CMAKE_CURRENT_LIST_DIR}/integration/roadmap/run.cmake")
+endforeach()

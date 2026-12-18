@@ -370,8 +370,8 @@ endfunction()
 # run time. DATA entries are runtime dependencies -- data files a binary or test reads while
 # running -- mirroring Bazel's `data` attribute. Each entry is resolved relative to SOURCE_DIR
 # (absolute paths are kept as-is); a regular file is copied with copy_if_different and a
-# directory is mirrored recursively into the output dir. The copy runs POST_BUILD, like the
-# runtime-DLL staging, so a rebuilt data file is refreshed. TARGET is the target to stage for,
+# directory is mirrored recursively into the output dir. A prerequisite runs even when
+# only assets change. TARGET is the target to stage for,
 # SOURCE_DIR resolves relative entries, and the entries are the trailing arguments; an empty
 # entry list is a no-op.
 function(_targets_stage_data TARGET SOURCE_DIR)
@@ -395,17 +395,11 @@ function(_targets_stage_data TARGET SOURCE_DIR)
   # Copy all plain files in one command (copy_if_different accepts many sources + a
   # destination directory), then mirror each directory into a same-named subdirectory.
   if(files)
-    add_custom_command(TARGET ${TARGET} POST_BUILD
-      COMMAND "${CMAKE_COMMAND}" -E copy_if_different ${files} "$<TARGET_FILE_DIR:${TARGET}>"
-      VERBATIM)
+    targets_resources(TARGET "${TARGET}" FILES ${files})
   endif()
-  foreach(dir IN LISTS dirs)
-    get_filename_component(dir_name "${dir}" NAME)
-    add_custom_command(TARGET ${TARGET} POST_BUILD
-      COMMAND "${CMAKE_COMMAND}" -E copy_directory
-        "${dir}" "$<TARGET_FILE_DIR:${TARGET}>/${dir_name}"
-      VERBATIM)
-  endforeach()
+  if(dirs)
+    targets_resources(TARGET "${TARGET}" DIRECTORIES ${dirs})
+  endif()
 endfunction()
 
 # Give TARGET a Debug debug-information format that a compile cache can serve.
@@ -584,6 +578,7 @@ endfunction()
 function(cpp_target)
   set(options
     STATIC
+    INTERFACE OBJECT NO_DEFAULT_FLAGS NO_WERROR NO_LTO NO_PIC
     SHARED
     UNITY_BUILD
     INSTALL                   # Generate install + export rules
@@ -611,6 +606,7 @@ function(cpp_target)
     # SOURCES, INCLUDES, DEFINITIONS, DEPENDENCIES, COPTS and LINKOPTS take PUBLIC/PRIVATE on
     # a library. On an executable every entry is private, so the keyword is implied there and
     # PUBLIC is rejected.
+    COMPILE_FEATURES
     SOURCES                   # Files (a library also takes a deprecated bare list)
     HEADERS                   # Deprecated spelling of SOURCES PUBLIC
     INCLUDES                  # Include directories
@@ -644,6 +640,18 @@ function(cpp_target)
 
   # Validate the opt-in warning level before the target exists, so a misspelled level is
   # reported against the call rather than at the point the level is applied.
+  foreach(key CXX_STANDARD WARNINGS SANITIZERS)
+    if(NOT DEFINED args_${key} AND DEFINED TARGETS_DEFAULT_${key} AND NOT args_NO_DEFAULT_FLAGS)
+      set(args_${key} "${TARGETS_DEFAULT_${key}}")
+    endif()
+  endforeach()
+  foreach(key WERROR LTO)
+    if(args_NO_${key})
+      set(args_${key} OFF)
+    elseif(TARGETS_DEFAULT_${key} AND NOT args_NO_DEFAULT_FLAGS)
+      set(args_${key} ON)
+    endif()
+  endforeach()
   _targets_validate_warnings("cpp_target" "${args_WARNINGS}")
 
   # EXPORT_HEADER and WINDOWS_EXPORT_ALL_SYMBOLS are two mutually exclusive strategies for
@@ -691,7 +699,11 @@ function(cpp_target)
   endif()
 
   if(NOT args_NAMESPACE_ROOT)
-    set(args_NAMESPACE_ROOT "${PROJECT_SOURCE_DIR}/Source")
+    if(TARGETS_NAMESPACE_ROOT)
+      set(args_NAMESPACE_ROOT "${TARGETS_NAMESPACE_ROOT}")
+    else()
+      set(args_NAMESPACE_ROOT "${PROJECT_SOURCE_DIR}/Source")
+    endif()
   endif()
 
   # Whether HEADERS was given any values. _targets_parse_platforms below defines the
@@ -818,7 +830,7 @@ function(cpp_target)
     if(headers_given OR args_DEPENDENCIES)
       set(_offers_consumers_something TRUE)
     endif()
-    foreach(_public_list IN ITEMS SOURCES INCLUDES DEFINITIONS COPTS LINKOPTS DEPENDENCIES)
+    foreach(_public_list IN ITEMS SOURCES INCLUDES DEFINITIONS COPTS LINKOPTS DEPENDENCIES COMPILE_FEATURES)
       if("PUBLIC" IN_LIST args_${_public_list})
         set(_offers_consumers_something TRUE)
       endif()
@@ -846,26 +858,36 @@ function(cpp_target)
         "cpp_target: STATIC and SHARED cannot both be specified for a library; choose "
         "one (a library defaults to STATIC when neither is given).")
     endif()
-    if(args_SHARED)
+    if((args_INTERFACE OR args_OBJECT) AND (args_SHARED OR args_STATIC OR args_EXPORT_HEADER OR args_WINDOWS_EXPORT_ALL_SYMBOLS OR (args_INTERFACE AND args_OBJECT)))
+      message(FATAL_ERROR "cpp_library: incompatible library kinds or symbol export flags")
+    endif()
+    if(args_INTERFACE)
+      set(library_type INTERFACE)
+    elseif(args_OBJECT)
+      set(library_type OBJECT)
+    elseif(args_SHARED)
       set(library_type SHARED)
     else()
       set(library_type STATIC)
     endif()
 
-    # Every library these rules create is a compiled one, so a consumer sees the same usage
+    # By default the rules create compiled libraries, so a consumer sees the same usage
     # requirements however it reached the target. A library with nothing of its own to
     # compile -- header-only, or a codegen target whose translation units are produced by a
     # custom command -- still needs one real TU to archive, and gets the shipped placeholder.
     # A private header supplies no translation unit, so it does not stand in for one.
     _targets_any_translation_unit(has_translation_unit ${private_files})
-    if(NOT has_translation_unit)
+    if(args_INTERFACE AND (private_files OR args_PRECOMPILE_HEADERS OR args_UNITY_BUILD OR args_DATA OR args_LTO OR args_SANITIZERS))
+      message(FATAL_ERROR "cpp_library: INTERFACE cannot compile private files or use build-only options")
+    endif()
+    if(NOT has_translation_unit AND NOT args_INTERFACE)
       _targets_dummy_source(dummy_file)
       list(APPEND private_files "${dummy_file}")
       source_group("CMake Rules" FILES "${dummy_file}")
     endif()
     add_library(${args_TARGET} ${library_type} ${private_files} ${public_files})
   elseif(args_TYPE STREQUAL "EXECUTABLE")
-    if(args_STATIC OR args_SHARED)
+    if(args_STATIC OR args_SHARED OR args_OBJECT OR args_INTERFACE)
       message(FATAL_ERROR "cpp_target: Executables cannot be marked STATIC or SHARED")
     endif()
     # Symbol-export controls describe a library's ABI; an executable exports nothing, so reject
@@ -877,7 +899,8 @@ function(cpp_target)
     endif()
     # An executable with no private files still needs a translation unit to configure, and
     # gets the same placeholder a library with nothing to compile does.
-    if(NOT private_files)
+    _targets_any_translation_unit(has_translation_unit ${private_files})
+    if(NOT has_translation_unit)
       _targets_dummy_source(dummy_file)
       list(APPEND private_files "${dummy_file}")
       source_group("CMake Rules" FILES "${dummy_file}")
@@ -952,27 +975,28 @@ function(cpp_target)
   # interface generator expressions (a plain source path breaks install(EXPORT)); the
   # wrapped directories are also the header-install sources. Otherwise the include dirs
   # stay plain, preserving the non-install behavior exactly.
+  set(scope PUBLIC)
+  if(args_INTERFACE)
+    set(scope INTERFACE)
+  endif()
+  set(_public_include_entries ${PUBLIC_INCLUDES} "$<BUILD_INTERFACE:${args_HEADER_DIR}>")
   if(_do_install)
     _targets_wrap_public_includes(
       _public_include_entries _header_install_dirs "${args_HEADER_DIR}" ${PUBLIC_INCLUDES})
-    target_include_directories(
-      ${args_TARGET}
-      PUBLIC
-        ${_public_include_entries}
-      PRIVATE
-        ${PRIVATE_INCLUDES}
-        "${args_SOURCE_DIR}"
-    )
-  else()
-    target_include_directories(
-      ${args_TARGET}
-      PUBLIC
-        ${PUBLIC_INCLUDES}
-        "$<BUILD_INTERFACE:${args_HEADER_DIR}>"
-      PRIVATE
-        ${PRIVATE_INCLUDES}
-        "${args_SOURCE_DIR}"
-    )
+  endif()
+  target_include_directories(${args_TARGET} ${scope} ${_public_include_entries})
+  if(NOT args_INTERFACE)
+    target_include_directories(${args_TARGET} PRIVATE ${PRIVATE_INCLUDES} "${args_SOURCE_DIR}")
+  endif()
+  _targets_parse_access_specifier("cpp_target" "${args_TYPE}" COMPILE_FEATURES ${args_COMPILE_FEATURES})
+  foreach(access PUBLIC PRIVATE)
+    _targets_parse_platforms(${access}_COMPILE_FEATURES ${${access}_COMPILE_FEATURES})
+  endforeach()
+  if(PUBLIC_COMPILE_FEATURES)
+    target_compile_features(${args_TARGET} ${scope} ${PUBLIC_COMPILE_FEATURES})
+  endif()
+  if(PRIVATE_COMPILE_FEATURES AND NOT args_INTERFACE)
+    target_compile_features(${args_TARGET} PRIVATE ${PRIVATE_COMPILE_FEATURES})
   endif()
 
   set_target_properties(
@@ -988,8 +1012,7 @@ function(cpp_target)
   _targets_parse_platforms(PRIVATE_DEFINITIONS ${PRIVATE_DEFINITIONS})
   target_compile_definitions(
     ${args_TARGET}
-    PUBLIC ${PUBLIC_DEFINITIONS}
-    PRIVATE ${PRIVATE_DEFINITIONS}
+    ${scope} ${PUBLIC_DEFINITIONS}
   )
 
   # Per-target compile / link options (Bazel copts / linkopts). Grouped under PUBLIC/PRIVATE and
@@ -998,13 +1021,16 @@ function(cpp_target)
   # applied to consumers via INTERFACE_COMPILE_OPTIONS/LINK_OPTIONS); PRIVATE entries apply only
   # to this target's own build. Each visibility is applied only when non-empty so an empty
   # section never reaches the underlying command.
+  if(PRIVATE_DEFINITIONS AND NOT args_INTERFACE)
+    target_compile_definitions(${args_TARGET} PRIVATE ${PRIVATE_DEFINITIONS})
+  endif()
   _targets_parse_access_specifier("cpp_target" "${args_TYPE}" COPTS ${args_COPTS})
   _targets_parse_platforms(PUBLIC_COPTS ${PUBLIC_COPTS})
   _targets_parse_platforms(PRIVATE_COPTS ${PRIVATE_COPTS})
   if(PUBLIC_COPTS)
-    target_compile_options(${args_TARGET} PUBLIC ${PUBLIC_COPTS})
+    target_compile_options(${args_TARGET} ${scope} ${PUBLIC_COPTS})
   endif()
-  if(PRIVATE_COPTS)
+  if(PRIVATE_COPTS AND NOT args_INTERFACE)
     target_compile_options(${args_TARGET} PRIVATE ${PRIVATE_COPTS})
   endif()
 
@@ -1012,26 +1038,49 @@ function(cpp_target)
   _targets_parse_platforms(PUBLIC_LINKOPTS ${PUBLIC_LINKOPTS})
   _targets_parse_platforms(PRIVATE_LINKOPTS ${PRIVATE_LINKOPTS})
   if(PUBLIC_LINKOPTS)
-    target_link_options(${args_TARGET} PUBLIC ${PUBLIC_LINKOPTS})
+    target_link_options(${args_TARGET} ${scope} ${PUBLIC_LINKOPTS})
   endif()
-  if(PRIVATE_LINKOPTS)
+  if(PRIVATE_LINKOPTS AND NOT args_INTERFACE)
     target_link_options(${args_TARGET} PRIVATE ${PRIVATE_LINKOPTS})
   endif()
 
   # Applied after this target's own COPTS: the Debug debug-info format injected here has to
   # be the last debug-info flag on the command line.
-  _targets_apply_common_target_defaults(${args_TARGET})
+  if(NOT args_INTERFACE AND NOT args_NO_DEFAULT_FLAGS)
+    _targets_apply_common_target_defaults(${args_TARGET})
+  endif()
+  if(args_NO_PIC)
+    set_property(TARGET ${args_TARGET} PROPERTY POSITION_INDEPENDENT_CODE OFF)
+  elseif(TARGETS_DEFAULT_POSITION_INDEPENDENT_CODE)
+    set_property(TARGET ${args_TARGET} PROPERTY POSITION_INDEPENDENT_CODE ON)
+  endif()
 
   _targets_parse_access_specifier("cpp_target" "${args_TYPE}" DEPENDENCIES ${args_DEPENDENCIES})
   _targets_parse_platforms(PUBLIC_DEPENDENCIES ${PUBLIC_DEPENDENCIES})
   _targets_parse_platforms(PRIVATE_DEPENDENCIES ${PRIVATE_DEPENDENCIES})
   import_dependencies(${args_TARGET} "${PUBLIC_DEPENDENCIES}")
   import_dependencies(${args_TARGET} "${PRIVATE_DEPENDENCIES}")
-  target_link_libraries(
-    ${args_TARGET}
-    PUBLIC ${PUBLIC_DEPENDENCIES}
-    PRIVATE ${PRIVATE_DEPENDENCIES}
-  )
+  if(args_INTERFACE)
+    foreach(key INCLUDES DEFINITIONS COMPILE_FEATURES COPTS LINKOPTS DEPENDENCIES)
+      if(PRIVATE_${key})
+        message(FATAL_ERROR "cpp_library: INTERFACE cannot use PRIVATE ${key}")
+      endif()
+    endforeach()
+    target_link_libraries(${args_TARGET} INTERFACE ${PUBLIC_DEPENDENCIES})
+  else()
+    target_link_libraries(${args_TARGET} PUBLIC ${PUBLIC_DEPENDENCIES} PRIVATE ${PRIVATE_DEPENDENCIES})
+  endif()
+  targets_register("${args_TARGET}" "${args_TYPE}")
+  set_property(TARGET ${args_TARGET} PROPERTY TARGETS_ALIAS "${alias}")
+  set_property(TARGET ${args_TARGET} PROPERTY TARGETS_PUBLIC_HEADERS "${public_files}")
+  set_property(TARGET ${args_TARGET} PROPERTY TARGETS_HEADER_ROOT "${args_HEADER_DIR}")
+  if(args_EXPORT_HEADER)
+    set_property(TARGET ${args_TARGET} PROPERTY TARGETS_EXPORT_HEADER "${_export_header_dir}/${_export_header_base}_export.h")
+  endif()
+  set_property(TARGET ${args_TARGET} PROPERTY TARGETS_HEADER_ONLY TRUE)
+  if(has_translation_unit)
+    set_property(TARGET ${args_TARGET} PROPERTY TARGETS_HEADER_ONLY FALSE)
+  endif()
 
   if(args_TYPE STREQUAL "LIBRARY" AND NOT "${args_VERSION}" STREQUAL "")
     set_target_properties(${args_TARGET} PROPERTIES VERSION "${args_VERSION}")
@@ -1116,7 +1165,9 @@ function(cpp_target)
   if(args_LTO)
     list(APPEND _hygiene_args LTO)
   endif()
-  _targets_apply_toolchain_hygiene(${_hygiene_args})
+  if(NOT args_INTERFACE)
+    _targets_apply_toolchain_hygiene(${_hygiene_args})
+  endif()
 
   # An absent FOLDER derives one from the enclosing project, matching the alias above.
   # Presence is tested with DEFINED rather than truthiness so an explicit but falsey-looking
