@@ -304,12 +304,7 @@ add_test(
 set_tests_properties(cpp_test_no_enable_testing_side_effect PROPERTIES
   PASS_REGULAR_EXPRESSION "NO_SIDE_EFFECT_OK")
 
-# FetchContent googletest install/ALL hygiene. When
-# Google Test is acquired via FetchContent, INSTALL_GTEST must be OFF before
-# FetchContent_MakeAvailable (so gtest/gmock install rules never leak into a consumer's
-# install tree) and the googletest subdirectory must be added EXCLUDE_FROM_ALL (so its
-# targets do not build as part of ALL). The FetchContent branch is forced offline and its
-# entry points stubbed, so the assertions run network-free and compiler-free.
+# A missing framework must fail locally without downloading source.
 add_test(
   NAME cpp_test_install_gtest_hygiene
   COMMAND "${CMAKE_COMMAND}"
@@ -317,7 +312,7 @@ add_test(
     -B "${CMAKE_CURRENT_BINARY_DIR}/integration/cpp_test_install_gtest"
 )
 set_tests_properties(cpp_test_install_gtest_hygiene PROPERTIES
-  PASS_REGULAR_EXPRESSION "INSTALL_GTEST_OFF_OK")
+  PASS_REGULAR_EXPRESSION "cpp_test requires a provisioned GTest package")
 
 # What cpp_target applies to a header-only library. It is a compiled target like any other,
 # so the settings that describe a compile step or a built artifact all mean something on it:
@@ -1504,3 +1499,7 @@ set_tests_properties(project_rules_unresolved PROPERTIES PASS_REGULAR_EXPRESSION
 set_tests_properties(project_rules_leak PROPERTIES PASS_REGULAR_EXPRESSION "depends on test")
 set_tests_properties(project_rules_path PROPERTIES PASS_REGULAR_EXPRESSION "absolute install path")
 set_tests_properties(project_rules_bad_rule PROPERTIES PASS_REGULAR_EXPRESSION "script_bundle requires")
+
+add_test(NAME strict_input_policy COMMAND "${CMAKE_COMMAND}"
+  "-Dwork=${CMAKE_CURRENT_BINARY_DIR}/input_policy"
+  -P "${CMAKE_CURRENT_LIST_DIR}/integration/input_policy/run.cmake")

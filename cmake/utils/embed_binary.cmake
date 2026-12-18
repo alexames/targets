@@ -181,6 +181,12 @@ const std::size_t ${var_name}_size = ${data_length};
 
   source_group("Generated Files" FILES ${generated_sources} ${generated_headers})
 
+  _targets_input_record("${args_TARGET}")
+  _targets_record_files("${args_TARGET}" ${generated_headers} ${generated_sources})
+  set_target_properties("${args_TARGET}" PROPERTIES
+    TARGETS_HEADER_ROOT "${args_OUTPUT_DIR}"
+    TARGETS_PUBLIC_HEADERS "${generated_headers}"
+    TARGETS_GENERATED_FILES "${generated_headers};${generated_sources}")
   list(LENGTH args_FILES num_files)
   message(STATUS "embed_binary: Created target ${args_TARGET} with ${num_files} embedded files")
 endfunction()

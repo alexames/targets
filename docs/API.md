@@ -327,7 +327,7 @@ This generates ordinary CMake install/export rules:
   matching `$<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>`, so the target is export-safe.
 - `install(TARGETS MyLib EXPORT MyProjectTargets ...)` installs the artifact into the
   standard `GNUInstallDirs` locations.
-- The public headers (the contents of the PUBLIC include directories and `HEADER_DIR`) are
+- Declared public headers and the generated export header are
   installed under `${CMAKE_INSTALL_INCLUDEDIR}`.
 - A relocatable `<Project>Config.cmake`, a `<Project>ConfigVersion.cmake` (when the project
   declares a `VERSION`), and the exported targets file are generated **once per export
@@ -413,11 +413,12 @@ cpp_binary(
 
 ### `cpp_test()`
 
-Define a C++ test executable. Google Test is acquired automatically on the first `cpp_test()`
-call — located with `find_package(GTest)`, or fetched with `FetchContent` if it isn't
-installed — so you do not need to provide it yourself. Acquisition happens once and the
-imported targets are promoted to global scope, so `cpp_test()` calls in sibling subdirectories
-all link against the same `GTest::gtest_main`.
+Define a C++ test executable. Provision Google Test before configuring or
+select `FRAMEWORK none`. The first Google Test rule calls `find_package(GTest)`
+if needed. Targets never downloads Google Test. Each executable gets a separate
+runtime directory, used as its default working directory. Declare files needed
+at runtime with `DATA`. Generic `targets_test` rules also get individual default
+working directories. Explicit working directory settings take precedence.
 
 ```cmake
 cpp_test(
@@ -1259,6 +1260,37 @@ unless WORKING_DIRECTORY is supplied. Use BYPRODUCTS for secondary outputs, list
 inputs explicitly in ARGUMENTS when needed, and use an imported host tool or emulator
 in cross builds. Link generated files through native target_sources and add_dependencies.
 
+### Declared build inputs
+
+Every C++ rule checks project includes automatically. For example, if
+`Widget.hpp` includes `Color.hpp` and only `Widget.cpp` includes `Log.hpp`,
+declare the dependencies on the targets that publish those files.
+
+```cmake
+cpp_library(TARGET Widget
+  SOURCES PUBLIC Widget.hpp PRIVATE Widget.cpp WidgetImpl.hpp
+  DEPENDENCIES PUBLIC Color PRIVATE Log)
+targets_get_file_owner(FILE Include/Widget.hpp OUTPUT owners)
+```
+
+The query returns registered owners at the point of the call. Paths are
+relative to the calling source directory. Use absolute paths for generated files.
+Only declared headers appear in the default include trees. Extra `INCLUDES`
+provide search paths and do not grant permission to use undeclared project files.
+A direct dependency grants access to its public headers. Its private files and
+its dependencies' headers remain off limits to the caller.
+
+Run `cmake --build build --target targets_audit --config Release` to scan all
+available sources. Generate missing outputs before relying on the full report.
+The scanner checks literal includes even in inactive conditional branches.
+Ninja with MSVC and Ninja or Makefiles with GCC or Clang also check the C++
+compiler include trace, including macro expansions. Native Visual Studio builds
+use the static checks and header trees. System and imported SDK internals are
+trusted. These checks help prevent mistakes and do not sandbox arbitrary tools.
+
+Declare imported schemas on the same rule or a direct schema dependency.
+FlatBuffers and protobuf rules track the declared import closure for rebuilds.
+
 ### Sharing generated files
 
 ```cmake
@@ -1284,8 +1316,15 @@ At build time the rule hashes the tool, input and dependency contents, argument
 sequence, output names, working directory, configuration and target platform.
 Source and build roots are normalized across checkouts. Relative file inputs
 resolve under the current source directory and outputs under the current binary
-directory. Use absolute paths for generated inputs. The generator receives its
-arguments as written. A per-key lock serializes competing requests. A hit
+directory. Use absolute paths for generated inputs. Every generic generator runs in a temporary tree populated
+from declared inputs. Targets rewrites source and build paths in arguments,
+checks for unexpected files and copies back declared outputs and byproducts.
+Use `ENVIRONMENT NAME=value ...` for extra variables. These values participate
+in the cache key and are visible in build files. Keep secrets out of them.
+The default environment supplies system loader settings, a minimal search
+path, temporary directories, C locale and UTC. This isolation does not block
+absolute filesystem access or network requests. Built-in schema generators
+run directly with their own import checks. A per-key lock serializes competing requests. A hit
 restores all files after checking their hashes. Failed runs are never published.
 
 Set TARGETS_CODEGEN_CACHE_DIR as a CMake variable or environment variable to
@@ -1293,8 +1332,7 @@ share an absolute directory between trusted agents. Defaults are
 `%LOCALAPPDATA%/Targets/codegen` on Windows and `$XDG_CACHE_HOME/targets/codegen`
 or `~/.cache/targets/codegen` elsewhere. This cache is independent of ccache
 and has no automatic eviction. Clear it while builds are idle. Configure
-with `-DTARGETS_DISABLE_CODEGEN_CACHE=ON` to bypass it. Existing rules without
-CACHEABLE use the original generator command.
+with `-DTARGETS_DISABLE_CODEGEN_CACHE=ON` to bypass it. Input isolation applies with or without CACHEABLE.
 
 ### Installation and distribution
 
@@ -1311,7 +1349,7 @@ targets_distribution(NAME Engine PACKAGES Engine COMPONENTS Runtime SDK
 ```
 
 Select existing targets after declaration. Use one packaging path per artifact.
-Legacy INSTALL retains whole include directories. Explicit packages install declared
+INSTALL and explicit packages install declared
 public headers under HEADER_DIR and generated export headers. Additional include
 paths are build-only unless supplied as generator expressions. Use targets_package_files
 with FILES, PROGRAMS or DIRECTORIES for extras. Include static link dependencies

@@ -49,6 +49,7 @@ get_filename_component(_TARGETS_ROOT_DIR "${_TARGETS_MODULE_DIR}" PATH)
 include("${_TARGETS_ROOT_DIR}/dependencies/import_dependencies.cmake")
 include("${_TARGETS_MODULE_DIR}/platform_parser.cmake")
 include("${_TARGETS_MODULE_DIR}/project.cmake")
+include("${_TARGETS_MODULE_DIR}/inputs.cmake")
 include("${_TARGETS_MODULE_DIR}/resources.cmake")
 include("${_TARGETS_MODULE_DIR}/rules.cmake")
 include("${_TARGETS_MODULE_DIR}/install_export.cmake")
@@ -992,22 +993,39 @@ function(cpp_target)
     set_target_properties(${args_TARGET} PROPERTIES WINDOWS_EXPORT_ALL_SYMBOLS ON)
   endif()
 
-  # When the target is exported its public include dirs must be wrapped in BUILD/INSTALL
-  # interface generator expressions (a plain source path breaks install(EXPORT)); the
-  # wrapped directories are also the header-install sources. Otherwise the include dirs
-  # stay plain, preserving the non-install behavior exactly.
   set(scope PUBLIC)
   if(args_INTERFACE)
     set(scope INTERFACE)
   endif()
-  set(_public_include_entries ${PUBLIC_INCLUDES} "$<BUILD_INTERFACE:${args_HEADER_DIR}>")
+  _targets_header_view(public_view "${args_TARGET}" PUBLIC "${args_HEADER_DIR}" ${public_files})
+  set(_public_include_entries "$<BUILD_INTERFACE:${public_view}>")
+  foreach(dir IN LISTS PUBLIC_INCLUDES)
+    if(dir MATCHES "[$]<")
+      list(APPEND _public_include_entries "${dir}")
+    else()
+      get_filename_component(absolute "${dir}" ABSOLUTE)
+      get_filename_component(header_root "${args_HEADER_DIR}" ABSOLUTE)
+      if(NOT absolute STREQUAL header_root)
+        if(_do_install)
+          list(APPEND _public_include_entries "$<BUILD_INTERFACE:${absolute}>")
+        else()
+          list(APPEND _public_include_entries "${absolute}")
+        endif()
+      endif()
+    endif()
+  endforeach()
   if(_do_install)
-    _targets_wrap_public_includes(
-      _public_include_entries _header_install_dirs "${args_HEADER_DIR}" ${PUBLIC_INCLUDES})
+    include(GNUInstallDirs)
+    list(APPEND _public_include_entries "$<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>")
+    set(_header_install_dirs "${public_view}")
+    if(args_EXPORT_HEADER)
+      list(APPEND _header_install_dirs "${_export_header_dir}")
+    endif()
   endif()
   target_include_directories(${args_TARGET} ${scope} ${_public_include_entries})
   if(NOT args_INTERFACE)
-    target_include_directories(${args_TARGET} PRIVATE ${PRIVATE_INCLUDES} "${args_SOURCE_DIR}")
+    _targets_header_view(private_view "${args_TARGET}" PRIVATE "${args_SOURCE_DIR}" ${private_files})
+    target_include_directories(${args_TARGET} PRIVATE "${private_view}" ${PRIVATE_INCLUDES})
   endif()
   _targets_parse_access_specifier("cpp_target" "${args_TYPE}" COMPILE_FEATURES ${args_COMPILE_FEATURES})
   foreach(access PUBLIC PRIVATE)
@@ -1203,6 +1221,15 @@ function(cpp_target)
   if(args_PROPERTIES)
     set_target_properties(${args_TARGET} PROPERTIES ${args_PROPERTIES})
   endif()
+
+  set_target_properties("${args_TARGET}" PROPERTIES
+    TARGETS_PRIVATE_FILES "${private_files}"
+    TARGETS_SOURCE_ROOT "${args_SOURCE_DIR}"
+    TARGETS_PUBLIC_DEPS "${PUBLIC_DEPENDENCIES}"
+    TARGETS_PRIVATE_DEPS "${PRIVATE_DEPENDENCIES}"
+    TARGETS_PUBLIC_ROOTS "${PUBLIC_INCLUDES}"
+    TARGETS_PRIVATE_ROOTS "${PRIVATE_INCLUDES}")
+  _targets_check_inputs("${args_TARGET}")
 
   # Generate install/export rules when requested. The public-include wrapping above already made
   # the target export-safe and collected its header directories; this installs the artifact and

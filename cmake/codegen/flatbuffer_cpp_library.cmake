@@ -1,6 +1,7 @@
 # flatbuffer_cpp_library(): compile .fbs schemas into a linkable C++ library.
 
 include_guard(GLOBAL)
+include("${CMAKE_CURRENT_LIST_DIR}/schema_inputs.cmake")
 
 get_filename_component(_TARGETS_CODEGEN_DIR "${CMAKE_CURRENT_LIST_FILE}" PATH)
 get_filename_component(_TARGETS_ROOT_DIR "${_TARGETS_CODEGEN_DIR}" PATH)
@@ -164,6 +165,11 @@ function(flatbuffer_cpp_library)
     endif()
   endforeach()
 
+  _targets_schema_inputs(schema_inputs "${source_paths}" "${args_DEPENDENCIES}"
+    ${include_directories} "${args_SCHEMA_ROOT_DIR}")
+  if(NOT FLATC_TARGET)
+    set(FLATC_TARGET "${FLATC}")
+  endif()
   unset(all_generated_header_files)
   unset(all_generated_binary_files)
 
@@ -195,7 +201,7 @@ function(flatbuffer_cpp_library)
         -c "${schema}"
         ${args_FLAGS}
       DEPENDS
-        ${FLATC_TARGET}
+        ${FLATC_TARGET} ${schema_inputs}
         "${schema}"
       WORKING_DIRECTORY "${args_SCHEMA_ROOT_DIR}"
       COMMENT "Generating FlatBuffers C++ header: ${filename}_generated.h"
@@ -220,7 +226,7 @@ function(flatbuffer_cpp_library)
           ${include_params}
           "${schema}"
         DEPENDS
-          ${FLATC_TARGET}
+          ${FLATC_TARGET} ${schema_inputs}
           "${schema}"
         WORKING_DIRECTORY "${args_SCHEMA_ROOT_DIR}"
         COMMENT "Generating FlatBuffers binary schema: ${filename}.bfbs"
@@ -330,11 +336,16 @@ function(flatbuffer_cpp_library)
   endif()
 
   source_group("CMake Rules" FILES "${dummy_file}")
+  _targets_publish_schemas("${args_TARGET}" "${source_paths}")
+  _targets_input_record("${args_TARGET}")
   targets_register("${args_TARGET}" LIBRARY)
   set_target_properties(${args_TARGET} PROPERTIES
     TARGETS_ALIAS "${namespace}::${args_TARGET}"
     TARGETS_HEADER_ONLY TRUE
+    TARGETS_PUBLIC_DEPS "${args_DEPENDENCIES}"
     TARGETS_HEADER_ROOT "${generated_header_dir}"
     TARGETS_PUBLIC_HEADERS "${all_generated_header_files}"
     TARGETS_GENERATED_FILES "${all_generated_header_files};${all_generated_binary_files}")
+  get_property(generated TARGET "${args_TARGET}" PROPERTY TARGETS_GENERATED_FILES)
+  _targets_record_files("${args_TARGET}" ${generated})
 endfunction()

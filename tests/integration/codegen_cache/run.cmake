@@ -8,15 +8,16 @@ function(probe workspace option input nested expect)
   file(MAKE_DIRECTORY "${src}")
   file(COPY "${CMAKE_CURRENT_LIST_DIR}/CMakeLists.txt" "${CMAKE_CURRENT_LIST_DIR}/generator.cmake"
     DESTINATION "${src}")
+  file(WRITE "${src}/rogue.txt" "secret")
+  set(ENV{UNDECLARED} secret)
   file(WRITE "${src}/schema.txt" "${input}")
   file(WRITE "${src}/nested.txt" "${nested}")
   execute_process(COMMAND "${CMAKE_COMMAND}" -S "${src}" -B "${bin}"
     "-Drepo=${repo}" "-DTARGETS_CODEGEN_CACHE_DIR=${root}/cache" "-Doption=${option}"
     COMMAND_ERROR_IS_FATAL ANY)
   execute_process(COMMAND "${CMAKE_COMMAND}" --build "${bin}" --target generate --config Release
-    COMMAND_ERROR_IS_FATAL ANY)
-  if((expect STREQUAL "hit" AND EXISTS "${bin}/executed") OR
-     (expect STREQUAL "miss" AND NOT EXISTS "${bin}/executed"))
+    OUTPUT_VARIABLE log COMMAND_ERROR_IS_FATAL ANY)
+  if(NOT log MATCHES "cache ${expect}")
     message(FATAL_ERROR "${workspace}: expected a cache ${expect}")
   endif()
   file(READ "${bin}/generated.txt" actual)
