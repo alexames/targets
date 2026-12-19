@@ -2,6 +2,9 @@
 
 ## Maintenance tools
 
+C++ input checks and generic code generators require host Python 3.
+When vendoring Targets, keep `tools/` next to `cmake/`.
+
 Use `targets_tools_dir(path)` to locate optional Python 3.10+ standard-library scripts.
 Run from the project root. Both commands preview changes. Pass `--write` only after
 reviewing the preview on a clean checkout. Avoid generated and negative-test trees.
@@ -301,7 +304,7 @@ loads it; Targets handles both.
 #### Installing & exporting libraries
 
 By default a `cpp_library` target is build-tree-only: its public include directories are
-plain source paths and no install rules are generated, so a downstream project cannot
+staged under its build directory and no install rules are generated, so a downstream project cannot
 consume it via `find_package`. Passing **`INSTALL`** (optionally with **`EXPORT <set>`**)
 opts the target into a standard, relocatable install + export:
 
@@ -381,7 +384,7 @@ cpp_binary(
 - **Visibility**: `PRIVATE` is implied and `PUBLIC` is rejected on every list above. Nothing
   links an executable, so it has no consumer for a public entry to reach. Write the list
   bare, or spell `PRIVATE` if you prefer it. Every file resolves against `SOURCE_DIR`;
-  `HEADER_DIR` stays on the target's own include path. See
+  list private headers there as well. See
   [Access Specifiers](#access-specifiers).
 - **WORKING_DIRECTORY**: Sets the debugger working directory (Visual Studio, etc.)
 - **COMMAND_ARGUMENTS**: Sets the Visual Studio debugger's command-line (F5) arguments. This
@@ -887,8 +890,9 @@ spelling reads on both rules, so a declaration can move between them unchanged. 
 rejected is a list that opens bare and names `PRIVATE` partway through: the entries ahead of
 that keyword have no reading that keeps them.
 
-A leaf target's files all resolve against `SOURCE_DIR`; `HEADER_DIR` is still on its own
-include path, so a header under `<dir>/Include` is reachable from its sources either way.
+A leaf target resolves its private files against `SOURCE_DIR`. For example,
+list `Include/detail.h` in `SOURCES` and use `#include "Include/detail.h"`
+with the default source root. Setting `HEADER_DIR` alone grants no access.
 `HEADERS`, the deprecated spelling of `SOURCES PUBLIC`, is accepted on every rule for as long
 as it lasts.
 
@@ -914,9 +918,8 @@ cpp_library(
   (default `<dir>/Include`) and appear in the IDE's "Header Files" group.
 - **PRIVATE** entries are its implementation. They resolve against `SOURCE_DIR` (default
   the calling `CMakeLists.txt` directory) and appear in "Source Files".
-- A `.cpp` under **PUBLIC** is legal, and is how you declare a template implementation or
-  `.inl` that consumers include: what PUBLIC means is "resolved against `HEADER_DIR`, part
-  of the interface", not "not compiled".
+- Put template implementations that consumers include in a declared public header
+  such as an `.inl` file. The staged include trees omit translation units such as `.cpp` files.
 - A library is **header-only** when it has PUBLIC files and no PRIVATE
   translation unit. Private headers do not change that — there is nothing to compile.
 - This grouping is the `cpp_library` grammar. On `cpp_binary` and `cpp_test` there is one

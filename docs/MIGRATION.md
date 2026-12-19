@@ -1,14 +1,52 @@
 # Migration Guide
 
+## Upgrading from 0.13.0
+
+The development branch checks declared inputs on every build. There is no
+opt-out. For older projects, also review the [0.13.0 changes](#upgrading-from-012).
+
+1. Install Python 3 on each build host. If you vendor Targets, copy `tools/`
+   alongside `cmake/`. Provision Google Test before configuring projects that
+   use the default `cpp_test` framework. Use `FRAMEWORK none` for standalone tests.
+2. Configure a fresh build with the new Targets checkout and your usual toolchain.
+   Run `cmake --build build --target targets_audit --config Release`. Substitute
+   your build directory and configuration. The audit scans available files,
+   including inactive conditional branches. Build generated files and rerun it.
+3. Fix each reported include at its source. For an undeclared project header,
+   add it to the owning rule's `SOURCES`. Use `PUBLIC` under `HEADER_DIR` for the
+   library interface and `PRIVATE` under `SOURCE_DIR` for implementation files.
+   For private-file violations, use the owner's public API or deliberately expose
+   a shared header. Adding a search path alone cannot grant access.
+4. Declare the owner as a direct dependency. For example, if `Parser.hpp`
+   includes a header from `Tokens` and only `Parser.cpp` uses `Logging`, write
+
+   ```cmake
+   cpp_library(TARGET Parser
+     SOURCES PUBLIC Parser.hpp PRIVATE Parser.cpp ParserImpl.hpp
+     DEPENDENCIES PUBLIC Tokens PRIVATE Logging)
+   ```
+
+5. Declare imported schemas locally or through direct schema dependencies.
+   For `targets_codegen`, list scripts and data in `INPUTS` or `DEPENDENCIES`,
+   extra outputs in `BYPRODUCTS`, and required variables in `ENVIRONMENT`.
+   The temporary working tree applies even with caching disabled. See
+   [generator behavior](API.md#sharing-generated-files) before enabling `CACHEABLE`.
+6. Declare runtime test files with `DATA` on `cpp_test`. Tests now have separate
+   default working directories. Check relative paths and any custom launch scripts.
+7. Build and run tests, install to a clean prefix, and build a downstream consumer.
+   `INSTALL` now stages declared public headers and generated export headers.
+   Install additional files explicitly with `install(FILES ...)` or
+   `targets_package_files` for a package.
+
 ## Upgrading from 0.12
 
-The roadmap additions are opt-in. Keep existing project(), import_all(), INSTALL
+The 0.13.0 roadmap additions are opt-in. Keep existing project(), import_all(), INSTALL
 and EXPORT calls while upgrading. Test the current installation and a clean
 downstream consumer before adopting the new package path.
 
 | Existing contract | Upgrade path |
 | --- | --- |
-| Whole public include trees installed by INSTALL | Keep INSTALL for the same tree. To switch, enumerate public files under HEADER_DIR and use targets_package_files for additional trees. Remove INSTALL on the migrated targets. |
+| Whole public include trees installed by INSTALL | In 0.13.0 only, keep INSTALL for the same tree. To switch, enumerate public files under HEADER_DIR and use targets_package_files for additional trees. Remove INSTALL on the migrated targets. |
 | First-directory aliases emitted by older export sets | Both the correct per-directory name and the old unambiguous name work through find_package. Move clients to the build-tree spelling. |
 | TARGETS_SOURCE_DIR custom import path | Leave it alone for the original aliases. Use targets_configure(SOURCE_ROOT src) to align discovery, IDE folders and namespaces. Check downstream target names before switching. |
 | Compiled header-only libraries | No change. Select INTERFACE only for a pure usage interface with no build-only requirements. |
@@ -30,19 +68,6 @@ unset(TARGETS_LEGACY_KEYWORDS)
 
 This switch disables the new cpp rule keywords in the affected scope. A narrow
 alternative is to pass the value with a native target command after declaration.
-
-### Release sequencing
-
-1. Ship additive rules and compatibility settings together in the next minor
-   release after 0.12. Keep the CMake 3.20 minimum. No existing defaults need
-   removal to use the new functionality.
-2. Before considering removals, compare installed file manifests, inventory public
-   names and run the old and new downstream fixtures on all three operating systems.
-   Announce each intended removal and provide a deprecation period.
-3. Reserve removal of legacy aliases, directory installs, argument spellings and the
-   compatibility switch for a separately approved breaking release. At that point
-   update both vcpkg manifests, TargetsVersion.cmake, the changelog and release tag
-   together. No breaking release is scheduled by this migration.
 
 ## Migrating from Raw CMake to Targets
 

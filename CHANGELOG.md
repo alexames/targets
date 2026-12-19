@@ -11,6 +11,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - `targets_codegen(CACHEABLE)` shares outputs and byproducts across workspaces
   and coordinates simultaneous requests for the same files.
+- `targets_audit` scans available C++ inputs across the build. The
+  `targets_get_file_owner` query reports registered owners.
+
+### Breaking changes
+
+- C++ rules require declared project headers and direct dependencies with
+  appropriate visibility. `INSTALL` now publishes declared headers instead of
+  entire include trees. Schema rules validate imports.
+- C++ checks and generic code generation require host Python 3. Generic
+  generators run with staged inputs, explicit outputs and a limited environment.
+- Tests get individual default working directories. Google Test must be
+  provisioned locally. See the [upgrade checklist](docs/MIGRATION.md#upgrading-from-0130).
 
 ## [0.13.0] - 2026-12-17
 

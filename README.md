@@ -8,7 +8,11 @@
 [![Release](https://img.shields.io/github/v/tag/alexames/targets?label=release&sort=semver)](https://github.com/alexames/targets/tags)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
-Targets is a small, dependency-free set of CMake modules that give you declarative,
+**Upgrading from 0.13.0?** The development branch requires host Python 3 for
+C++ input checks and generic code generation. See the [upgrade checklist](docs/MIGRATION.md#upgrading-from-0130)
+before switching. These changes and `targets_codegen(CACHEABLE)` are unreleased.
+
+Targets is a small set of CMake modules that give you declarative,
 readable build rules — `cpp_library`, `cpp_binary`, `cpp_test`, and code-generation
 helpers — layered on top of idiomatic modern CMake. You get the ergonomics of a rule
 system like Bazel while staying fully inside the CMake ecosystem (vcpkg, `find_package`,
@@ -53,16 +57,17 @@ vcpkg registry. Add the registry to your `vcpkg-configuration.json`:
     {
       "kind": "git",
       "repository": "https://github.com/alexames/vcpkg-registry",
-      "baseline": "c357c77a9384591907fd411c4ed5d7df32017943",
+      "baseline": "333c81dd07706d4891545113f9691e230bd519fb",
       "packages": ["targets"]
     }
   ]
 }
 ```
 
-The `baseline` pins the registry commit your build resolves against; update it to the
-registry's latest commit (`git ls-remote https://github.com/alexames/vcpkg-registry HEAD`)
-to pick up new releases. Then depend on the package in `vcpkg.json`:
+The example selects Targets 0.13.0#1. The `baseline` pins the registry commit.
+To pick up new releases, update it to the
+registry's latest commit (`git ls-remote https://github.com/alexames/vcpkg-registry HEAD`).
+Then depend on the package in `vcpkg.json`:
 
 ```json
 {
@@ -83,7 +88,7 @@ development.
 
 ### Vendored (no infrastructure)
 
-Copy or submodule this repository into your project and put its `cmake/` directory on
+Keep `cmake/` and `tools/` together in the checkout. Copy or submodule this repository into your project and put its `cmake/` directory on
 the module path:
 
 ```cmake
@@ -93,7 +98,8 @@ project(MyProject)
 list(APPEND CMAKE_MODULE_PATH "${CMAKE_CURRENT_SOURCE_DIR}/third_party/targets/cmake")
 include(Targets)
 
-cpp_library(TARGET MyLib SOURCES PRIVATE src/mylib.cpp INCLUDES PUBLIC include/)
+cpp_library(TARGET MyLib HEADER_DIR include
+  SOURCES PUBLIC mylib.h PRIVATE src/mylib.cpp)
 ```
 
 This is exactly how the [`examples/`](examples/) build.
@@ -135,7 +141,7 @@ cpp_test(
 ```
 
 That is the whole declaration. `Widgets` also gets the alias `MyProject::Widgets`, an IDE
-folder, and source groups; `WidgetTest` is linked against Google Test — acquired on the first
+folder, and source groups; `WidgetTest` is linked against Google Test — located locally on the first
 `cpp_test()` call, never at include time — and registered with CTest, with a 60-second
 timeout from its size and a `ctest -L unit` label. Registration needs testing enabled at your
 top level: `cpp_test()` never calls `enable_testing()` itself, because that command is
@@ -269,8 +275,9 @@ you include, with `PUBLIC` visibility for dependencies used by public headers.
 These checks run automatically. Run `cmake --build build --target targets_audit`
 to check all configured C++ rules without compiling them.
 
-[Input checks and migration](docs/API.md#declared-build-inputs) covers generator
-working directories, test data, dependency visibility and enforcement limits.
+See [input checks](docs/API.md#declared-build-inputs) for dependency visibility
+and enforcement limits, and the [upgrade checklist](docs/MIGRATION.md#upgrading-from-0130)
+for generator working directories and test data.
 
 ## Documentation
 
