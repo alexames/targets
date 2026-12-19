@@ -2,7 +2,7 @@
 
 ## Upgrading from 0.13.0
 
-The development branch checks declared inputs on every build. There is no
+Targets 0.14.0 checks declared inputs on every build. There is no
 opt-out. For older projects, also review the [0.13.0 changes](#upgrading-from-012).
 
 1. Install Python 3 on each build host. If you vendor Targets, copy `tools/`
