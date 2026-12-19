@@ -8,9 +8,9 @@
 [![Release](https://img.shields.io/github/v/tag/alexames/targets?label=release&sort=semver)](https://github.com/alexames/targets/tags)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
-**Upgrading from 0.13.0?** The development branch requires host Python 3 for
+**Upgrading from 0.13.0?** Targets 0.14.0 requires host Python 3 for
 C++ input checks and generic code generation. See the [upgrade checklist](docs/MIGRATION.md#upgrading-from-0130)
-before switching. These changes and `targets_codegen(CACHEABLE)` are unreleased.
+before switching. This release also introduces `targets_codegen(CACHEABLE)`.
 
 Targets is a small set of CMake modules that give you declarative,
 readable build rules — `cpp_library`, `cpp_binary`, `cpp_test`, and code-generation
@@ -64,7 +64,7 @@ vcpkg registry. Add the registry to your `vcpkg-configuration.json`:
 }
 ```
 
-The example selects Targets 0.13.0#1. The `baseline` pins the registry commit.
+The example pins the older Targets 0.13.0#1. For 0.14.0, update the baseline as described below. The `baseline` pins the registry commit.
 To pick up new releases, update it to the
 registry's latest commit (`git ls-remote https://github.com/alexames/vcpkg-registry HEAD`).
 Then depend on the package in `vcpkg.json`:
