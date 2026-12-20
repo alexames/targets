@@ -1503,3 +1503,7 @@ set_tests_properties(project_rules_bad_rule PROPERTIES PASS_REGULAR_EXPRESSION "
 add_test(NAME strict_input_policy COMMAND "${CMAKE_COMMAND}"
   "-Dwork=${CMAKE_CURRENT_BINARY_DIR}/input_policy"
   -P "${CMAKE_CURRENT_LIST_DIR}/integration/input_policy/run.cmake")
+
+add_test(NAME binary_tree_outputs COMMAND "${CMAKE_COMMAND}"
+  "-Dwork=${CMAKE_CURRENT_BINARY_DIR}/output_paths"
+  -P "${CMAKE_CURRENT_LIST_DIR}/integration/output_paths/run.cmake")

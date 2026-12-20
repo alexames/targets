@@ -10,18 +10,9 @@ function(_targets_codegen_action)
       set(cache "$ENV{TARGETS_CODEGEN_CACHE_DIR}")
     endif()
     if(NOT cache)
-      if(WIN32 AND DEFINED ENV{LOCALAPPDATA})
-        set(cache "$ENV{LOCALAPPDATA}/Targets/codegen")
-      elseif(DEFINED ENV{XDG_CACHE_HOME})
-        set(cache "$ENV{XDG_CACHE_HOME}/targets/codegen")
-      elseif(DEFINED ENV{HOME})
-        set(cache "$ENV{HOME}/.cache/targets/codegen")
-      else()
-        message(FATAL_ERROR "targets_codegen: set TARGETS_CODEGEN_CACHE_DIR to a writable directory")
-      endif()
+      set(cache "${CMAKE_BINARY_DIR}/_targets/codegen-cache")
     endif()
     get_filename_component(cache "${cache}" ABSOLUTE BASE_DIR "${CMAKE_BINARY_DIR}")
-
   endif()
   # Pass data as tagged arguments, never as executable CMake source.
   set(params "source=${CMAKE_SOURCE_DIR}" "binary=${CMAKE_BINARY_DIR}"
@@ -103,6 +94,7 @@ function(_targets_codegen_action)
   file(GENERATE OUTPUT "${signature}" CONTENT "${params}\n${g_WORKING_DIRECTORY}\n")
   add_custom_command(OUTPUT ${g_OUTPUTS} BYPRODUCTS ${g_BYPRODUCTS}
     COMMAND ${command} "${CMAKE_CURRENT_BINARY_DIR}" ${params}
-    DEPENDS "${stage}" "${runner}" "${signature}" ${deps}
+    DEPENDS "${stage}" "${runner}" "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/output_paths.cmake"
+      "${signature}" ${deps}
     WORKING_DIRECTORY "${g_WORKING_DIRECTORY}" VERBATIM)
 endfunction()

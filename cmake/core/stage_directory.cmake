@@ -5,7 +5,7 @@ if(EXISTS "${manifest}")
   foreach(line IN LISTS old)
     if(line MATCHES "^([a-f0-9]+) (.+)$")
       set(hash "${CMAKE_MATCH_1}")
-      set(path "${CMAKE_MATCH_2}")
+      string(REPLACE "\\" "/" path "${CMAKE_MATCH_2}")
       if(NOT path IN_LIST files AND NOT IS_ABSOLUTE "${path}" AND NOT path MATCHES "(^|/)[.][.](/|$)"
          AND EXISTS "${dest}/${path}" AND NOT IS_DIRECTORY "${dest}/${path}")
         file(SHA256 "${dest}/${path}" current)

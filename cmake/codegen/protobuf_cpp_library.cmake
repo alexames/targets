@@ -259,7 +259,7 @@ function(_targets_protobuf_cpp_library enable_grpc)
         ${protoc_dependency} ${schema_inputs}
         ${grpc_plugin_dependency}
         "${proto}"
-      WORKING_DIRECTORY "${args_PROTO_ROOT_DIR}"
+      WORKING_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}"
       COMMENT "Generating C++ from ${proto_name}"
     )
 

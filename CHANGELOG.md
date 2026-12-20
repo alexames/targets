@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- Keep rule outputs, generator scratch files, the default codegen cache and
+  default skills deployment in the configured binary tree. Relative inventory
+  and embedding paths now resolve under the current binary directory.
+  Set `TARGETS_CODEGEN_CACHE_DIR` for cross-workspace sharing. Use an explicit
+  absolute `DESTINATION` to deploy skills into the checkout.
+- Prevent FlatBuffers schemas outside their source root from escaping the output
+  directories. Run schema generators from the build tree.
+  See [build output locations](docs/API.md#build-output-locations).
+
 ## [0.14.0] - 2026-12-18
 
 ### Added

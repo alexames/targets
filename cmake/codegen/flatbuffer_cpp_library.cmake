@@ -25,7 +25,7 @@ define_property(TARGET PROPERTY FLATBUFFERS_SCHEMA_DIR
 #   TARGET: Name of the library target to create (required).
 #   SCHEMAS: The .fbs files to compile (required). A relative entry resolves against the
 #            calling CMakeLists directory; each must exist at configure time.
-#   SCHEMA_ROOT_DIR: Root the generated output layout mirrors, and flatc's working directory
+#   SCHEMA_ROOT_DIR: Root the generated output layout mirrors and a flatc include path
 #                    (default: PROJECT_SOURCE_DIR/Source). Also published to dependents as
 #                    this target's FLATBUFFERS_SCHEMA_DIR.
 #   INCLUDE_PREFIX: Path prepended to the generated headers' location, and passed to flatc as
@@ -99,8 +99,16 @@ function(flatbuffer_cpp_library)
     endif()
   endif()
 
+  get_filename_component(args_SCHEMA_ROOT_DIR "${args_SCHEMA_ROOT_DIR}" ABSOLUTE)
+
   if(NOT args_BINARY_SCHEMAS_DIR)
     set(args_BINARY_SCHEMAS_DIR "${PROJECT_BINARY_DIR}/flatbuffers")
+  endif()
+
+  _targets_build_path(args_BINARY_SCHEMAS_DIR "${args_BINARY_SCHEMAS_DIR}"
+    "flatbuffer_cpp_library BINARY_SCHEMAS_DIR")
+  if(args_INCLUDE_PREFIX)
+    _targets_relative_destination("${args_INCLUDE_PREFIX}")
   endif()
 
   unset(source_paths)
@@ -165,6 +173,7 @@ function(flatbuffer_cpp_library)
     endif()
   endforeach()
 
+  list(APPEND include_params "-I" "${args_SCHEMA_ROOT_DIR}")
   _targets_schema_inputs(schema_inputs "${source_paths}" "${args_DEPENDENCIES}"
     ${include_directories} "${args_SCHEMA_ROOT_DIR}")
   if(NOT FLATC_TARGET)
@@ -185,12 +194,29 @@ function(flatbuffer_cpp_library)
     # schemas of the same name in different directories do not collide.
     file(RELATIVE_PATH relative_path "${args_SCHEMA_ROOT_DIR}" "${schema_directory}")
 
+    # A schema outside the root (including a build-generated schema) has
+    # no safe root-relative name. Give each external directory its own slot.
+    if(IS_ABSOLUTE "${relative_path}" OR relative_path MATCHES "^[.][.](/|$)")
+      # Keep names stable when a whole checkout or its build tree moves.
+      cmake_path(IS_PREFIX CMAKE_BINARY_DIR "${schema_directory}" NORMALIZE generated)
+      if(generated)
+        file(RELATIVE_PATH key "${CMAKE_BINARY_DIR}" "${schema_directory}")
+        set(key "binary/${key}")
+      else()
+        set(key "source/${relative_path}")
+      endif()
+      string(SHA256 slot "${key}")
+      string(SUBSTRING "${slot}" 0 12 slot)
+      set(relative_path "_external/${slot}")
+    endif()
+
     set(output_dir "${generated_header_dir}")
     if(args_INCLUDE_PREFIX)
       cmake_path(APPEND output_dir "${args_INCLUDE_PREFIX}")
     endif()
     cmake_path(APPEND output_dir "${relative_path}")
 
+    _targets_build_path(output_dir "${output_dir}" "flatbuffer_cpp_library header directory")
     set(generated_header "${output_dir}/${filename}_generated.h")
 
     _targets_generate(
@@ -203,7 +229,7 @@ function(flatbuffer_cpp_library)
       DEPENDS
         ${FLATC_TARGET} ${schema_inputs}
         "${schema}"
-      WORKING_DIRECTORY "${args_SCHEMA_ROOT_DIR}"
+      WORKING_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}"
       COMMENT "Generating FlatBuffers C++ header: ${filename}_generated.h"
     )
 
@@ -215,6 +241,7 @@ function(flatbuffer_cpp_library)
         cmake_path(APPEND binary_schema_dir "${relative_path}")
       endif()
 
+      _targets_build_path(binary_schema_dir "${binary_schema_dir}" "flatbuffer_cpp_library schema directory")
       set(binary_schema "${binary_schema_dir}/${filename}.bfbs")
 
       _targets_generate(
@@ -228,7 +255,7 @@ function(flatbuffer_cpp_library)
         DEPENDS
           ${FLATC_TARGET} ${schema_inputs}
           "${schema}"
-        WORKING_DIRECTORY "${args_SCHEMA_ROOT_DIR}"
+        WORKING_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}"
         COMMENT "Generating FlatBuffers binary schema: ${filename}.bfbs"
       )
 

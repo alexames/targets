@@ -2,6 +2,7 @@
 # add_subdirectory() that directory on demand, with circular-import detection.
 
 include_guard(GLOBAL)
+include("${CMAKE_CURRENT_LIST_DIR}/../core/output_paths.cmake")
 
 # Report in out_var the root that maps a namespaced label to a subdirectory: the source tree
 # for _targets_source_root, the matching binary tree for _targets_binary_root.
@@ -90,7 +91,7 @@ function(_targets_import_subdirectory_real target subdirectory)
     _targets_source_root(source_root)
     _targets_binary_root(binary_root)
     set(source_dir "${source_root}/${subdirectory}")
-    set(binary_dir "${binary_root}/${subdirectory}")
+    _targets_build_path(binary_dir "${binary_root}/${subdirectory}" "import_subdirectory")
 
     if(NOT EXISTS "${source_dir}")
       message(FATAL_ERROR "Targets: import_subdirectory: Target ${target}: Directory does not exist: ${source_dir}")

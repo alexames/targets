@@ -41,6 +41,8 @@ def run(root, out_dir, params):
     outputs = {}
     for path in fields["output"]:
         dest = Path(out_dir) / path
+        if Path(fields["binary"][0]).resolve() not in dest.resolve().parents:
+            sys.exit(f"targets_codegen output must stay under CMAKE_BINARY_DIR: {dest}")
         local = stage(dest)
         local.parent.mkdir(parents=True, exist_ok=True)
         if local in inputs:
@@ -76,5 +78,5 @@ def run(root, out_dir, params):
 
 
 if __name__ == "__main__":
-    with tempfile.TemporaryDirectory(prefix="targets-") as scratch:
+    with tempfile.TemporaryDirectory(prefix="targets-", dir=sys.argv[1]) as scratch:
         run(Path(scratch), sys.argv[1], sys.argv[2:])
