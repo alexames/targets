@@ -308,9 +308,8 @@ MIT — see [LICENSE](LICENSE).
 ## Project configuration and release packages
 
 For deterministic generators, add [`CACHEABLE`](docs/API.md#sharing-generated-files)
-to `targets_codegen()`. To reuse outputs across worktrees, set
-`TARGETS_CODEGEN_CACHE_DIR` to the same absolute directory for all trusted agents.
-The default cache is local to each build tree. This works independently of ccache.
+to `targets_codegen()`. Worktrees under the same user share a cache by default,
+independently of ccache. Set `TARGETS_CODEGEN_CACHE_DIR` to override the location.
 
 See [upgrading from 0.12](docs/MIGRATION.md#upgrading-from-012) for compatibility settings.
 
