@@ -11,6 +11,7 @@ file(WRITE "${src}/payload.txt" "payload")
 
 foreach(bin "${root}/Project-Build" "${src}/Build")
   execute_process(COMMAND "${CMAKE_COMMAND}" -S "${src}" -B "${bin}" "-Drepo=${repo}"
+    "-DTARGETS_CODEGEN_CACHE_DIR=${bin}/_targets/codegen-cache"
     COMMAND_ERROR_IS_FATAL ANY)
   execute_process(COMMAND "${CMAKE_COMMAND}" --build "${bin}" --config Release --target Blob
     COMMAND_ERROR_IS_FATAL ANY)

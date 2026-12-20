@@ -12,4 +12,4 @@
 # Keep this in sync with the "version" field in the root vcpkg.json and
 # ports/targets/vcpkg.json (JSON manifests cannot include CMake) and with the release
 # git tag (vX.Y.Z).
-set(TARGETS_VERSION "0.14.0")
+set(TARGETS_VERSION "0.15.0")

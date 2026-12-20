@@ -7,13 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.15.0] - 2026-12-20
+
 ### Changed
 
-- Keep rule outputs, generator scratch files, the default codegen cache and
+- Keep rule outputs, generator scratch files and
   default skills deployment in the configured binary tree. Relative inventory
   and embedding paths now resolve under the current binary directory.
-  Set `TARGETS_CODEGEN_CACHE_DIR` for cross-workspace sharing. Use an explicit
+  Use an explicit
   absolute `DESTINATION` to deploy skills into the checkout.
+- Share cacheable generator outputs across workspaces by default. On macOS the
+  cache now uses the user Library/Caches directory.
 - Prevent FlatBuffers schemas outside their source root from escaping the output
   directories. Run schema generators from the build tree.
   See [build output locations](docs/API.md#build-output-locations).
@@ -340,7 +344,8 @@ suite up to full coverage across Linux, macOS, and Windows.
 
 - Stale, private-project-specific artifacts `SUMMARY.md` and `INTEGRATION_GUIDE.md` ([#19]).
 
-[Unreleased]: https://github.com/alexames/targets/compare/v0.14.0...HEAD
+[Unreleased]: https://github.com/alexames/targets/compare/v0.15.0...HEAD
+[0.15.0]: https://github.com/alexames/targets/compare/v0.14.0...v0.15.0
 [0.14.0]: https://github.com/alexames/targets/compare/v0.13.0...v0.14.0
 [0.13.0]: https://github.com/alexames/targets/compare/v0.12.0...v0.13.0
 [0.12.0]: https://github.com/alexames/targets/compare/v0.11.0...v0.12.0

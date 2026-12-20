@@ -1280,7 +1280,7 @@ retain their source-relative semantics.
 | `embed_binary` | `_embed_binary/<target>` or `OUTPUT_DIR`. |
 | `flatbuffer_cpp_library` | Headers under `_flatbuffer_cpp_library/<target>` and schemas under `PROJECT_BINARY_DIR/flatbuffers` or `BINARY_SCHEMAS_DIR`. Inputs outside `SCHEMA_ROOT_DIR` use `_external/<directory hash>` under each output root. |
 | `protobuf_cpp_library`, `grpc_cpp_library` | Generated headers and sources under `_protobuf_cpp_library/<target>`. |
-| `targets_codegen` | Declared `OUTPUTS` and `BYPRODUCTS`, a private temporary working tree and an optional build-local cache. |
+| `targets_codegen` | Declared `OUTPUTS` and `BYPRODUCTS`, a private temporary working tree and an optional shared user cache. |
 | `targets_inventory` | JSON at `OUTPUT`. |
 | `INSTALL`, `EXPORT`, `targets_package`, `targets_distribution` | Package configuration, export metadata and CPack build products in the binary tree. Installation writes to the chosen install prefix. |
 
@@ -1363,7 +1363,10 @@ absolute filesystem access or network requests. Built-in schema generators
 run directly with their own import checks. A per-key lock serializes competing requests. A hit
 restores all files after checking their hashes. Failed runs are never published.
 
-The default cache is `${CMAKE_BINARY_DIR}/_targets/codegen-cache`.
+Cacheable generators share a user cache across checkouts by default. Windows uses
+`%LOCALAPPDATA%/Targets/codegen`, macOS uses `$HOME/Library/Caches/Targets/codegen`,
+and other hosts use `$XDG_CACHE_HOME/targets/codegen` or `$HOME/.cache/targets/codegen`.
+If no user cache location is available, the fallback is `${CMAKE_BINARY_DIR}/_targets/codegen-cache`.
 Set `TARGETS_CODEGEN_CACHE_DIR` as a CMake variable or environment variable to
 share an absolute directory between trusted agents. Relative cache paths start at
 `CMAKE_BINARY_DIR`. This cache is independent of ccache
