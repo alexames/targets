@@ -1,6 +1,7 @@
 include_guard(GLOBAL)
 
 function(_targets_relative_destination path)
+  string(REPLACE "\\" "/" path "${path}")
   if(IS_ABSOLUTE "${path}" OR path MATCHES "(^|/)[.][.](/|$)" OR path MATCHES "[$]<")
     message(FATAL_ERROR "Expected relative installation destination, got '${path}'")
   endif()

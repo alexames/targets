@@ -81,6 +81,7 @@ function(embed_binary)
   # The namespace reaches the header guard, where "::" is not spellable.
   string(REPLACE "::" "_" namespace_prefix "${args_NAMESPACE}")
 
+  _targets_build_path(args_OUTPUT_DIR "${args_OUTPUT_DIR}" "embed_binary OUTPUT_DIR")
   file(MAKE_DIRECTORY "${args_OUTPUT_DIR}")
 
   unset(generated_sources)

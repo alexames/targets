@@ -1,6 +1,7 @@
 # Build-time helper for targets_codegen(CACHEABLE). The working directory is
 # the generator's, while relative output names belong to the rule's binary dir.
 cmake_minimum_required(VERSION 3.20)
+include("${CMAKE_CURRENT_LIST_DIR}/output_paths.cmake")
 set(cache "${CMAKE_ARGV6}")
 set(out_dir "${CMAKE_ARGV7}")
 set(source "${CMAKE_ARGV8}")
@@ -36,6 +37,8 @@ foreach(i RANGE 8 ${last})
     string(APPEND key "${hash}")
   elseif(kind STREQUAL "output")
     cmake_path(ABSOLUTE_PATH value BASE_DIRECTORY "${out_dir}" NORMALIZE)
+    # A cache hit restores files without starting the Python runner.
+    _targets_check_output("${binary}" "${value}" "targets_codegen output")
     list(APPEND outputs "${value}")
   endif()
 endforeach()

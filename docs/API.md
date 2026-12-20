@@ -20,8 +20,9 @@ for a triplet directory. These tools cover cpp_library, cpp_binary, cpp_test and
 flatbuffer_cpp_library. Unrecognized rule types are outside the rewrite scope.
 
 Call `targets_deploy_claude_skills(DESTINATION path)` to copy the authoring and audit
-skills, shared model and manifest. Omit DESTINATION for the top-level .claude/skills
-directory. This explicit operation replaces the listed files. No deployment happens
+skills, shared model and manifest. The default destination is
+`${CMAKE_BINARY_DIR}/.claude/skills`. Use `DESTINATION "${CMAKE_SOURCE_DIR}/.claude/skills"`
+to deliberately update a checkout. This replaces the listed files. No deployment happens
 when loading Targets. The API reference ships under share/targets/docs.
 
 ## Requirements
@@ -1263,6 +1264,38 @@ unless WORKING_DIRECTORY is supplied. Use BYPRODUCTS for secondary outputs, list
 inputs explicitly in ARGUMENTS when needed, and use an imported host tool or emulator
 in cross builds. Link generated files through native target_sources and add_dependencies.
 
+### Build output locations
+
+`CMAKE_BINARY_DIR` is the top-level directory selected by `cmake -B`. It can be
+inside the checkout or a sibling directory. Relative output paths below start
+in `CMAKE_CURRENT_BINARY_DIR` unless a different base is shown. Source inputs
+retain their source-relative semantics.
+
+| Rule | Default writes |
+| --- | --- |
+| `targets_configure`, imports, discovery | Imported directories use `PROJECT_BINARY_DIR/Source` or `BINARY_ROOT`. Discovery skips the configured build tree. |
+| `cpp_library`, `cpp_binary`, `cpp_target` | CMake target artifacts, staged header views and check stamps in `_targets/<target>`, export headers in `<target>.export`. The shared input map lives in `CMAKE_BINARY_DIR/_targets`. |
+| `cpp_test`, `targets_test` | Default test directories under `_tests/`. Test registration and probes stay in the binary tree. |
+| `targets_resources`, `DATA`, runtime DLL staging | Files beside the target binary, with directory manifests in the binary tree. |
+| `embed_binary` | `_embed_binary/<target>` or `OUTPUT_DIR`. |
+| `flatbuffer_cpp_library` | Headers under `_flatbuffer_cpp_library/<target>` and schemas under `PROJECT_BINARY_DIR/flatbuffers` or `BINARY_SCHEMAS_DIR`. Inputs outside `SCHEMA_ROOT_DIR` use `_external/<directory hash>` under each output root. |
+| `protobuf_cpp_library`, `grpc_cpp_library` | Generated headers and sources under `_protobuf_cpp_library/<target>`. |
+| `targets_codegen` | Declared `OUTPUTS` and `BYPRODUCTS`, a private temporary working tree and an optional build-local cache. |
+| `targets_inventory` | JSON at `OUTPUT`. |
+| `INSTALL`, `EXPORT`, `targets_package`, `targets_distribution` | Package configuration, export metadata and CPack build products in the binary tree. Installation writes to the chosen install prefix. |
+
+Keep output paths under the top-level binary directory. Paths can refer to
+another subdirectory of the same build. The checks cover declared paths,
+including cache restores. On Windows, keep links and junctions out of these
+output paths below the selected build root. The checks cannot sandbox arbitrary commands, custom
+generator flags, test programs or changes to the filesystem during the build.
+
+Explicit absolute skill deployment, shared cache locations, native CMake
+output overrides and test working directories can direct writes elsewhere.
+External tools such as vcpkg and ccache manage their own caches. To keep
+an installation local too, use `cmake --install Build --prefix Build/stage`.
+Configuring with identical source and binary directories provides no separation.
+
 ### Declared build inputs
 
 Every C++ rule checks project includes automatically. For example, if
@@ -1330,10 +1363,10 @@ absolute filesystem access or network requests. Built-in schema generators
 run directly with their own import checks. A per-key lock serializes competing requests. A hit
 restores all files after checking their hashes. Failed runs are never published.
 
-Set TARGETS_CODEGEN_CACHE_DIR as a CMake variable or environment variable to
-share an absolute directory between trusted agents. Defaults are
-`%LOCALAPPDATA%/Targets/codegen` on Windows and `$XDG_CACHE_HOME/targets/codegen`
-or `~/.cache/targets/codegen` elsewhere. This cache is independent of ccache
+The default cache is `${CMAKE_BINARY_DIR}/_targets/codegen-cache`.
+Set `TARGETS_CODEGEN_CACHE_DIR` as a CMake variable or environment variable to
+share an absolute directory between trusted agents. Relative cache paths start at
+`CMAKE_BINARY_DIR`. This cache is independent of ccache
 and has no automatic eviction. Clear it while builds are idle. Configure
 with `-DTARGETS_DISABLE_CODEGEN_CACHE=ON` to bypass it. Input isolation applies with or without CACHEABLE.
 

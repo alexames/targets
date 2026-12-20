@@ -267,6 +267,14 @@ default everywhere.
   **Protocol Buffers** and **gRPC** (for `protobuf_cpp_library` / `grpc_cpp_library`),
   and **ccache** or **sccache** (for `targets_enable_compiler_cache`).
 
+## Build outputs
+
+Use `cmake -S . -B Build` or `cmake -S . -B ../Project-Build`. Targets keeps
+generated artifacts and generator scratch files under the selected binary tree
+by default. Relative rule output paths start in the current binary directory.
+See [where files are written](docs/API.md#build-output-locations) for per-rule
+locations and explicit exceptions.
+
 ## Declared build inputs
 
 Targets requires a host Python 3 interpreter. List every project header in
@@ -300,8 +308,9 @@ MIT — see [LICENSE](LICENSE).
 ## Project configuration and release packages
 
 For deterministic generators, add [`CACHEABLE`](docs/API.md#sharing-generated-files)
-to `targets_codegen()` to reuse generated files across worktrees. Identical
-concurrent builds share one generator run. This works independently of ccache.
+to `targets_codegen()`. To reuse outputs across worktrees, set
+`TARGETS_CODEGEN_CACHE_DIR` to the same absolute directory for all trusted agents.
+The default cache is local to each build tree. This works independently of ccache.
 
 See [upgrading from 0.12](docs/MIGRATION.md#upgrading-from-012) for compatibility settings.
 

@@ -9,17 +9,8 @@
 # configuration exit non-zero and skip generation. This is the same defect fixed for
 # cpp_target, re-introduced here by copy-pasted scaffolding.
 #
-# This test writes a schema into the build tree (out of SCHEMA_ROOT_DIR, which is the source
-# tree) so its generated header and binary schema also resolve out of their respective roots
-# -- exercising all three source_group(TREE ...) sites at once. flatc is never installed on
-# CI, so the flatc executable is faked with CMAKE_COMMAND (exactly as the protobuf tests fake
-# protoc); the rule builds its custom commands and target without a real toolchain and nothing
-# is ever generated. A clean configure (exit 0) proves the out-of-root files skipped
-# source_group(TREE ...) instead of failing it. With the bug present, configuration exits
-# non-zero and this test fails. There is deliberately no PASS_REGULAR_EXPRESSION: the original
-# error is a SEND_ERROR that would not stop a trailing sentinel from printing, so the exit code
-# is the only reliable signal.
-
+# Cover build-generated inputs outside the schema root. Their outputs must
+# stay under the designated directories even for a sibling build.
 cmake_minimum_required(VERSION 3.20)
 project(TestFlatbufferCppLibrary LANGUAGES CXX)
 
@@ -45,5 +36,18 @@ flatbuffer_cpp_library(
 if(NOT TARGET OutOfRootSchemas)
   message(FATAL_ERROR "flatbuffer_cpp_library did not create target OutOfRootSchemas")
 endif()
+
+get_target_property(outputs OutOfRootSchemas TARGETS_GENERATED_FILES)
+foreach(output IN LISTS outputs)
+  if(output MATCHES "[.]bfbs$")
+    set(root "${CMAKE_CURRENT_BINARY_DIR}/bfbs")
+  else()
+    set(root "${CMAKE_CURRENT_BINARY_DIR}/_flatbuffer_cpp_library/OutOfRootSchemas")
+  endif()
+  cmake_path(IS_PREFIX root "${output}" NORMALIZE inside)
+  if(NOT inside)
+    message(FATAL_ERROR "Output escaped ${root}: ${output}")
+  endif()
+endforeach()
 
 message(STATUS "flatbuffer_cpp_library source_group configure-mode test passed")
