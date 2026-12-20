@@ -2,7 +2,9 @@ cmake_minimum_required(VERSION 3.20)
 project(OutputPaths LANGUAGES NONE)
 include("${repo}/cmake/Targets.cmake")
 
-if(mode STREQUAL "inventory")
+if(mode STREQUAL "link")
+  targets_inventory(OUTPUT "jump/existing/result.json")
+elseif(mode STREQUAL "inventory")
   targets_inventory(OUTPUT "../escaped.json")
 elseif(mode STREQUAL "byproduct")
   targets_codegen(TARGET generate TOOL "${CMAKE_COMMAND}" OUTPUTS here.txt

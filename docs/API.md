@@ -1286,7 +1286,8 @@ retain their source-relative semantics.
 
 Keep output paths under the top-level binary directory. Paths can refer to
 another subdirectory of the same build. The checks cover declared paths,
-including cache restores. They cannot sandbox arbitrary commands, custom
+including cache restores. On Windows, keep links and junctions out of these
+output paths below the selected build root. The checks cannot sandbox arbitrary commands, custom
 generator flags, test programs or changes to the filesystem during the build.
 
 Explicit absolute skill deployment, shared cache locations, native CMake
