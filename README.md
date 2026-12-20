@@ -57,14 +57,14 @@ vcpkg registry. Add the registry to your `vcpkg-configuration.json`:
     {
       "kind": "git",
       "repository": "https://github.com/alexames/vcpkg-registry",
-      "baseline": "80bf0ec2bac58f5b312d9c5f95d38acca02c1e28",
+      "baseline": "a39fc22fdd8d342150ef6c08d0520c0b71f91408",
       "packages": ["targets"]
     }
   ]
 }
 ```
 
-This `baseline` selects Targets 0.14.0#1 from the registry.
+This `baseline` selects Targets 0.15.0 from the registry.
 To pick up new releases, update it to the
 registry's latest commit (`git ls-remote https://github.com/alexames/vcpkg-registry HEAD`).
 Then depend on the package in `vcpkg.json`:
