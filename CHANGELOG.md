@@ -155,8 +155,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `targets_package(DEPENDENCIES)` takes ranges of versions, such as `"fmt 10...<12 CONFIG"`.
 - Scripts in the `DIRECTORIES` of a package stay executable.
 - A library without public headers can be used from a package that has no `include` folder.
-- `LICENSE LICENSE` and `README README` work. The usage text of the port is valid again, and the test
-  suite builds the complete examples of the documentation (#170).
+- `LICENSE LICENSE` and `README README` work. The usage text for vcpkg is valid again and comes with every
+  port, and the test suite builds the complete examples of the documentation (#170).
 - `targets_validate(NO_ABSOLUTE_INSTALL_PATHS)` reports library files, too.
 - `add_subdirectory()` and FetchContent no longer add the examples, tests and installation of Targets
   to the project, and `include(Targets)` works afterwards (#172).

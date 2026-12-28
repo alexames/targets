@@ -76,8 +76,8 @@ install(
     DESTINATION share/targets
 )
 
-# The documentation links to these two files.
-install(FILES README.md CHANGELOG.md DESTINATION share/targets)
+# The documentation links to the first two files. vcpkg prints the third after an installation.
+install(FILES README.md CHANGELOG.md ports/targets/usage DESTINATION share/targets)
 install(DIRECTORY docs skills DESTINATION share/targets)
 install(DIRECTORY tools/ DESTINATION share/targets/tools
   FILES_MATCHING PATTERN "*.py" PATTERN "test_*" EXCLUDE PATTERN "__pycache__" EXCLUDE)
