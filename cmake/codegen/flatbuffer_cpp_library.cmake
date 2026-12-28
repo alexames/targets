@@ -63,6 +63,9 @@ function(flatbuffer_cpp_library)
   set(multi_value_args SCHEMAS DEPENDENCIES FLAGS BINARY_SCHEMA_FLAGS)
   cmake_parse_arguments(PARSE_ARGV 0 args
     "${options}" "${one_value_args}" "${multi_value_args}")
+  if(args_KEYWORDS_MISSING_VALUES)
+    list(REMOVE_ITEM args_KEYWORDS_MISSING_VALUES ${multi_value_args})
+  endif()
   _targets_check_args("flatbuffer_cpp_library"
     "${args_UNPARSED_ARGUMENTS}"
     "${args_KEYWORDS_MISSING_VALUES}"

@@ -719,6 +719,7 @@ cpp_library(
 
 - What stands ahead of the first keyword counts everywhere.
 - A keyword counts up to the next one, or up to the next `PUBLIC` or `PRIVATE`.
+- A list can turn out empty. A rule that runs `FOR_EACH` file of an empty list makes nothing.
 - To use one of these words as a value, write `LITERAL` ahead of it: `DEFINITIONS PUBLIC LITERAL
   WINDOWS` defines a macro of that name.
 - `PROPERTIES`, `LABELS` and the arguments of a program (`ARGS`, `ARGUMENTS`, `COMMAND`) can contain any

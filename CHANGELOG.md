@@ -63,7 +63,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The debugger of Visual Studio starts a program in its own folder, where its `DATA` is. `WORKING_DIRECTORY`
   selects another one.
 - `cpp_test` warns when testing is not enabled, since CTest would never run the test.
-- C++ rules no longer warn about an empty list, such as `DEPENDENCIES ${optional}`.
+- A list can be empty in every rule, such as `DEPENDENCIES ${optional}`. The C++ rules used to warn about
+  this, and others stopped.
 - **Breaking:** `cpp_binary` and `cpp_test` take plain lists. `PRIVATE` is now an error there, as
   `PUBLIC` already was, because nothing links an executable. Delete the keyword. Plain lists also
   work with 0.15.0 (#157).

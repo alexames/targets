@@ -169,9 +169,9 @@ endfunction()
 # Add files to a package from another place than its targets_package() call, or to another
 # component of it. The call can come before or after that one.
 function(targets_package_files)
-  cmake_parse_arguments(PARSE_ARGV 0 f "" "PACKAGE;DESTINATION;COMPONENT"
-    "FILES;DIRECTORIES;PROGRAMS;EXCLUDE")
-  _targets_check(targets_package_files f)
+  set(lists FILES DIRECTORIES PROGRAMS EXCLUDE)
+  cmake_parse_arguments(PARSE_ARGV 0 f "" "PACKAGE;DESTINATION;COMPONENT" "${lists}")
+  _targets_check(targets_package_files f ${lists})
   if(NOT f_PACKAGE OR NOT (f_FILES OR f_DIRECTORIES OR f_PROGRAMS))
     message(FATAL_ERROR "targets_package_files requires PACKAGE, and FILES, DIRECTORIES or PROGRAMS")
   endif()
@@ -218,11 +218,13 @@ function(targets_package_files)
 endfunction()
 
 function(targets_package)
+  set(lists LIBRARIES BINARIES FILES PROGRAMS DIRECTORIES EXCLUDE DEPENDENCIES ARCHIVES
+    RUNTIME_SEARCH_DIRS RUNTIME_EXCLUDE_REGEXES)
   cmake_parse_arguments(PARSE_ARGV 0 p ""
     "NAME;VERSION;COMPATIBILITY;LICENSE;README;RUNTIME_COMPONENT;DEVELOPMENT_COMPONENT;SYMBOLS_COMPONENT;RUNTIME_DEPENDENCIES"
-    "LIBRARIES;BINARIES;FILES;PROGRAMS;DIRECTORIES;EXCLUDE;DEPENDENCIES;ARCHIVES;RUNTIME_SEARCH_DIRS;RUNTIME_EXCLUDE_REGEXES")
+    "${lists}")
   _targets_accept_file_names(p "${ARGV}")
-  _targets_check(targets_package p)
+  _targets_check(targets_package p ${lists})
   if(NOT p_NAME OR NOT (p_LIBRARIES OR p_BINARIES OR p_FILES OR p_PROGRAMS OR p_DIRECTORIES))
     message(FATAL_ERROR
       "targets_package requires NAME, and LIBRARIES, BINARIES, FILES, PROGRAMS or DIRECTORIES")
@@ -456,11 +458,12 @@ function(targets_distribution)
   if(NOT PROJECT_BINARY_DIR STREQUAL CMAKE_BINARY_DIR)
     message(FATAL_ERROR "targets_distribution must run in the top-level project")
   endif()
+  set(lists COMPONENTS PACKAGES GENERATORS)
   cmake_parse_arguments(PARSE_ARGV 0 d ""
-    "NAME;VERSION;VENDOR;DESCRIPTION;LICENSE;README" "COMPONENTS;PACKAGES;GENERATORS")
+    "NAME;VERSION;VENDOR;DESCRIPTION;LICENSE;README" "${lists}")
   _targets_accept_file_names(d "${ARGV}")
-  _targets_check(targets_distribution d)
-  _targets_pick_platforms(d COMPONENTS PACKAGES GENERATORS)
+  _targets_check(targets_distribution d ${lists})
+  _targets_pick_platforms(d ${lists})
   if(NOT d_NAME)
     message(FATAL_ERROR "targets_distribution requires NAME")
   endif()

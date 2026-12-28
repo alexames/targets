@@ -6,7 +6,8 @@ if(POLICY CMP0174)
   cmake_policy(SET CMP0174 NEW)
 endif()
 
-# Stop when a rule got an argument that it does not know or a keyword without its value.
+# Stop when a rule got an argument that it does not know or a keyword without its value. ARGN has
+# the keywords whose lists can be empty, because a variable in the list can be.
 function(_targets_check rule prefix)
   if(${prefix}_UNPARSED_ARGUMENTS)
     string(REPLACE ";" ", " arguments "${${prefix}_UNPARSED_ARGUMENTS}")
@@ -14,8 +15,12 @@ function(_targets_check rule prefix)
       "${rule}: unexpected arguments: ${arguments}. This is usually a misspelled keyword, or a "
       "second value for a keyword that takes one.")
   endif()
-  if(${prefix}_KEYWORDS_MISSING_VALUES)
-    string(REPLACE ";" ", " keywords "${${prefix}_KEYWORDS_MISSING_VALUES}")
+  set(keywords "${${prefix}_KEYWORDS_MISSING_VALUES}")
+  if(keywords AND ARGN)
+    list(REMOVE_ITEM keywords ${ARGN})
+  endif()
+  if(keywords)
+    string(REPLACE ";" ", " keywords "${keywords}")
     message(FATAL_ERROR "${rule}: missing values for ${keywords}.")
   endif()
 endfunction()
@@ -95,7 +100,7 @@ function(targets_configure)
       unset(cfg_${key})
     endif()
   endforeach()
-  _targets_check(targets_configure cfg)
+  _targets_check(targets_configure cfg ${lists})
 
   if(NOT PROJECT_BINARY_DIR)
     message(FATAL_ERROR "targets_configure: call project() first, because the settings belong to one.")

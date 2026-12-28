@@ -40,6 +40,9 @@ function(embed_binary)
   set(multi_value_args FILES)
   cmake_parse_arguments(PARSE_ARGV 0 args
     "${options}" "${one_value_args}" "${multi_value_args}")
+  if(args_KEYWORDS_MISSING_VALUES)
+    list(REMOVE_ITEM args_KEYWORDS_MISSING_VALUES ${multi_value_args})
+  endif()
   _targets_check_args("embed_binary"
     "${args_UNPARSED_ARGUMENTS}"
     "${args_KEYWORDS_MISSING_VALUES}"
