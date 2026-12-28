@@ -22,6 +22,8 @@
 | calls `target_include_directories()` for a rule, and builds with Visual Studio | declare the headers that it includes from there. Only builds with Ninja and Makefiles used to report them. |
 | builds with MSVC and ccache, and removes `/Zi` from the flags for Debug | add `/Z7` there if you want debug information. It is no longer added by itself, but replaces `/Zi`. |
 | embeds another project that uses Targets | call `targets_configure()` in that project if it needs settings. It does not get yours. |
+| calls `targets_configure()` after a rule | move the call in front of the first rule. A warning names the rules that miss its settings. |
+| calls `targets_split_visibility(EXECUTABLE ...)` with `PRIVATE` | leave out the word there, too. |
 | calls `targets_deploy_claude_skills()` | call [`targets_deploy_skills()`](API.md#targets_deploy_skills), which knows more agents. |
 
 This is all that most projects need. The sections below have the details for generated files and

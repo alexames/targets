@@ -109,6 +109,11 @@ elseif(SCENARIO STREQUAL "sanitizers")
   if(NOT "${_gnu}" IN_LIST _lopts)
     message(FATAL_ERROR "sanitizers: expected '${_gnu}' in LINK_OPTIONS: ${_lopts}")
   endif()
+  # What links the library needs the runtime, too.
+  _get_opts(_lopts HygieneSan INTERFACE_LINK_OPTIONS)
+  if(NOT "${_gnu}" IN_LIST _lopts)
+    message(FATAL_ERROR "sanitizers: expected '${_gnu}' in INTERFACE_LINK_OPTIONS: ${_lopts}")
+  endif()
   # MSVC: only the address sanitizer, compile-only, and gated to non-Debug configs (Debug's
   # /RTC1 is incompatible with /fsanitize=address).
   if(NOT "$<$<AND:$<CXX_COMPILER_ID:MSVC>,$<NOT:$<CONFIG:Debug>>>:/fsanitize=address>" IN_LIST _copts)

@@ -1,0 +1,3 @@
+cpp_library(TARGET Shared SHARED
+  SOURCES PRIVATE shared.cpp "${PROJECT_BINARY_DIR}/generated/generated.h"
+  INCLUDES PRIVATE "${PROJECT_BINARY_DIR}/generated" WINDOWS_EXPORT_ALL_SYMBOLS)

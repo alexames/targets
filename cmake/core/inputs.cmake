@@ -407,6 +407,17 @@ function(_targets_input_record item)
   endwhile()
 endfunction()
 
+# Report whether the include checks run for what the calling rule makes. They leave the libraries
+# of the schema rules and embed_binary() alone, because nobody can fix generated code. This reads
+# rule of _targets_add_cpp_target().
+function(_targets_checks_includes out)
+  _targets_setting(checks INCLUDE_CHECKS ON)
+  if(NOT rule MATCHES "^cpp_")
+    set(checks OFF)
+  endif()
+  set(${out} "${checks}" PARENT_SCOPE)
+endfunction()
+
 # Check that the files item declares include only what item may include: once by reading them,
 # before item compiles, and where the generator runs a compiler launcher, again by following
 # each compile. ARGN is the targets that make some of the files.
@@ -417,7 +428,7 @@ function(_targets_check_inputs item)
   _targets_property(export TARGET "${item}" PROPERTY TARGETS_EXPORT_HEADER)
   _targets_record_files("${item}" ${headers} ${private} ${export})
   # The targets_audit target still checks on demand.
-  _targets_setting(checks INCLUDE_CHECKS ON)
+  _targets_checks_includes(checks)
   if(NOT checks)
     set_property(TARGET "${item}" PROPERTY TARGETS_CHECKED FALSE)
     return()

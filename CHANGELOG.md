@@ -20,7 +20,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `LINKOPTS`, `DEPENDENCIES`, `EDIT_AND_CONTINUE`, `SCAN_FOR_MODULES`, `INCLUDE_CHECKS`,
   `TEST_FRAMEWORK` and `CACHE_BASE_DIR` are new. Switches take an optional `ON` or `OFF`, and
   `-DTARGETS_<setting>` overrides those for compiling, and some others, for one build tree (#158).
-- `targets_configure(REPRODUCIBLE)` makes builds repeatable, also in another folder (#163).
+  `TESTING OFF` leaves out the tests of a project that another one embeds.
+- `targets_configure(REPRODUCIBLE)` makes builds repeatable, also in another folder and with a compiler
+  cache (#163).
 - `flatbuffer_cpp_library`, `protobuf_cpp_library`, `grpc_cpp_library` and `embed_binary` accept
   the names of rules that make their files (#155).
 - `flatbuffer_cpp_library(BINARY_SCHEMA_FLAGS)`, and the property `FLATBUFFERS_BINARY_SCHEMAS` with
@@ -89,7 +91,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   gets its settings without a second process (#151).
 - `CCACHE_BASEDIR` defaults to the closest directory that holds both the source and the build
   tree, so checkouts with a build tree beside the sources share entries too.
-- `targets_enable_compiler_cache()` leaves a launcher alone that the user or the project set.
+- `targets_enable_compiler_cache()` leaves a launcher alone that the user or the project set, for C and
+  C++ separately.
+- `targets_configure()` warns when it is called in a function, where its settings have no effect, and
+  when a rule comes before it.
+- `LTO` asks once whether the toolchain supports it, and not again for each target and each configure.
 - RelWithDebInfo builds under MSVC are cached. The debug format is replaced in the flags of a
   directory, so cl no longer warns about each file (D9025) (#162). With CMake 3.25 and `CMP0141 NEW`,
   the same goes for `/ZI`.
@@ -119,6 +125,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   update it when ccache moves or a setting changes (#160).
 - With MSVC and ccache 4.12.2 up to 4.14, which can mix up the headers of two checkouts, a build
   tree no longer shares its cache entries (#161).
+- Programs that link a static library with `SANITIZERS` get the option for the linker, too. They used to
+  fail to link with GCC and Clang.
+- `NO_WERROR` and `NO_LTO` win over `CMAKE_COMPILE_WARNING_AS_ERROR` and
+  `CMAKE_INTERPROCEDURAL_OPTIMIZATION`.
 - `SOVERSION` works without `VERSION`. It used to be ignored.
 - Cache variables with common names, such as `name`, no longer get into the results of the rules.
 - A library whose only `PRIVATE` files are not for the compiler, such as a `.natvis` file, configures.

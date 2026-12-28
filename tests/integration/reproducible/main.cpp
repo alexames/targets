@@ -2,6 +2,9 @@
 
 #include "library.h"
 
-int shared();
+const char* shared();
+const char* sharedIncluded();
 
-int main() { return std::printf("%s\n%s\n", library(), included()) < 0 || shared() == 0; }
+int main() {
+  std::printf("%s\n%s\n%s\n%s\n", library(), included(), shared(), sharedIncluded());
+}

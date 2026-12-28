@@ -98,7 +98,7 @@ cpp_library(
 | `STATIC`, `SHARED`, `OBJECT`, `INTERFACE` | The kind of library. Default: `STATIC`. An `INTERFACE` library has nothing to compile and no `PRIVATE` part. |
 | `SOURCES` | All files of the library, headers too. `PUBLIC` files are for others to include, `PRIVATE` ones are its own. See [files](#files-of-a-target). |
 | `DEPENDENCIES` | Libraries to link: names, [labels](#labels-and-directories) and targets of packages. `PUBLIC` for those that a `PUBLIC` header includes. |
-| `DATA` | Files, folders and [rules](GENERATED_FILES.md) that programs need when they run. They are copied beside the library and [kept up to date](#targets_resources), and do not follow the library to the programs that link it. What a program reads belongs into its own `DATA`. |
+| `DATA` | Files, folders and [rules](GENERATED_FILES.md) that programs need when they run. They are copied beside the library and [kept up to date](#targets_resources), and do not follow the library to the programs that link it, neither in the build nor in a package. What a program reads belongs into its own `DATA`. |
 
 | How to compile it | |
 | --- | --- |
@@ -498,7 +498,7 @@ Every setting is optional. A switch stands alone, or takes `ON` or `OFF`.
 
 | Building | Default | |
 | --- | --- | --- |
-| `COMPILER_CACHE` | | Calls [`targets_enable_compiler_cache()`](#targets_enable_compiler_cache). `OFF` also removes a launcher that it left in the build directory. |
+| `COMPILER_CACHE` | off | Calls [`targets_enable_compiler_cache()`](#targets_enable_compiler_cache). `OFF` also removes a launcher that it left in the build directory. |
 | `CACHE_BASE_DIR` | see there | Its `BASE_DIR`. |
 | `CODEGEN_CACHE` | a folder of the user | Where [`genrule(CACHEABLE)`](GENERATED_FILES.md#sharing-results-between-checkouts) keeps results. |
 | `INCLUDE_CHECKS` | on | See [declared build inputs](#declared-build-inputs). |
@@ -508,7 +508,7 @@ Every setting is optional. A switch stands alone, or takes `ON` or `OFF`.
 
 | Testing | Default | |
 | --- | --- | --- |
-| `TESTING` | off | Enables CTest, and tests unless `-DBUILD_TESTING=OFF` is given. |
+| `TESTING` | off | Enables CTest, and tests unless `-DBUILD_TESTING=OFF` is given. `OFF` leaves out the tests of this project in any case, as `TESTING ${PROJECT_IS_TOP_LEVEL}` does where another project embeds it (from CMake 3.21 on). |
 | `TEST_FRAMEWORK` | `gtest` | |
 | `TEST_DISCOVERY` | that of CMake | When the cases of Google Test are listed. |
 
@@ -519,12 +519,14 @@ The first of these that names a value decides:
 1. The argument of the rule. `NO_WERROR`, `NO_LTO`, `NO_PIC`, `WARNINGS default` and
    `SANITIZERS OFF` undo a setting. `NO_DEFAULT_FLAGS` skips every compiler and linker option
    that a target did not ask for itself, but keeps the standard.
-2. A `TARGETS_<setting>` variable, for one build directory and every project in it:
-   `cmake -DTARGETS_WERROR=ON -DTARGETS_SANITIZERS=address`. This works for the compiling settings
-   and `HEADER_DIR`, `INCLUDE_CHECKS`, `STAGE_RUNTIME_DLLS` and `TEST_FRAMEWORK`. Two have older
-   names, `TARGETS_MSVC_EDIT_AND_CONTINUE` and `TARGETS_TESTING_FRAMEWORK`.
+2. `TARGETS_<setting>` in the cache, for one build directory and every project in it:
+   `cmake -DTARGETS_WERROR=ON -DTARGETS_SANITIZERS=address`, or `cacheVariables` of a preset. This
+   works for the compiling settings and for `COMPILER_CACHE`, `CODEGEN_CACHE`, `HEADER_DIR`,
+   `INCLUDE_CHECKS`, `STAGE_RUNTIME_DLLS` and `TEST_FRAMEWORK`. Two have older names,
+   `TARGETS_MSVC_EDIT_AND_CONTINUE` and `TARGETS_TESTING_FRAMEWORK`.
 3. `targets_configure()` of the enclosing `project()`. A project that you embed keeps its own
-   settings and does not see yours.
+   settings and does not see yours. The call has to be in the `CMakeLists.txt` or in a macro, because
+   its settings end with a function.
 4. A `TARGETS_DEFAULT_<setting>` variable, then the default above.
 
 ### Labels and directories
@@ -598,9 +600,12 @@ before 4.8. Two checkouts share entries when each has its build directory in the
 to its sources, such as `build/` inside each. A debug build served from the cache can name the
 directory of the compile that filled it.
 
-**When compiles are not cached**, a warning says so, and `TARGETS_COMPILER_CACHE` stays undefined.
+**When compiles are not cached**, a warning says so, and the variable `TARGETS_COMPILER_CACHE` is empty.
 Otherwise it holds the path of the program. This happens when no program is found, and with Visual
 Studio and Xcode, which ignore compiler launchers. Use Ninja there.
+
+`cmake -DTARGETS_COMPILER_CACHE=OFF` compiles without the cache in one build directory, whatever the
+project asks for. `AUTO` and `REQUIRED` turn it on.
 
 **When entries are not shared**, another warning says why:
 
@@ -609,7 +614,12 @@ Studio and Xcode, which ignore compiler launchers. Use Ninja there.
 - ccache 4.12.2 up to 4.14 can give a checkout an object that was compiled from the headers of
   another, under MSVC. Each build directory then keeps its entries to itself.
 
-**Existing launchers.** A launcher that you set yourself is left alone. One that an earlier
+Two arguments of the rules get in the way without a warning. ccache does not cache compiles with
+`PRECOMPILE_HEADERS`, unless [its settings](https://ccache.dev/manual/latest.html#_precompiled_headers)
+allow it. And the files that CMake writes for `UNITY_BUILD` name the sources by their full paths, so
+checkouts do not share them. From CMake 4.0 on, `PROPERTIES UNITY_BUILD_RELOCATABLE ON` changes that.
+
+**Existing launchers.** A launcher that you set yourself for C or C++ is left alone. One that an earlier
 configure got from this function is brought up to date, for example after an upgrade moved ccache.
 
 ### `targets_test()`
@@ -821,7 +831,10 @@ arguments for one target, or for all of a project with [`targets_configure()`](#
 | `LTO` | `/GL` and `/LTCG` | `-flto` |
 
 - MSVC has only the address sanitizer. It does not work with the runtime checks of Debug builds, so
-  use RelWithDebInfo. Other sanitizers are left out with a warning.
+  use RelWithDebInfo. Such a program needs a DLL of the compiler, so start it from a developer command
+  prompt. Other sanitizers are left out with a warning.
+- With GCC and Clang, a library with `SANITIZERS` gives the option for the linker to everything that
+  links it.
 - `LTO` is left out with a warning if the compiler does not support it.
 - What the schema rules and `embed_binary()` generate gets no warnings, because nobody can fix it. A
   library with files of a `genrule()` is like any other. Give it `WARNINGS default` if they need that.
@@ -860,22 +873,33 @@ works as CMake documents it.
 ### Reproducible builds
 
 With `targets_configure(REPRODUCIBLE)`, the same sources and the same compiler give the same
-objects, libraries and programs: when you build again, and when somebody else builds in another
-folder. This covers every configuration except Debug.
+objects, libraries and programs: when you build again, when somebody else builds in another
+folder, and with a [compiler cache](#targets_enable_compiler_cache) as well as without one. This covers
+every configuration except Debug.
 
 - MSVC compiles with `/experimental:deterministic` and `/pathmap`, puts debug information in the
   objects (`/Z7`), and archives and links with `/Brepro`, without incremental linking.
 - GCC and Clang compile with `-ffile-prefix-map` and warn about `__DATE__` and `__TIME__`, as MSVC
   does. Archives carry no times or user ids, and build-tree run paths are relative.
-- `__FILE__` and debug information name `./src/a.cpp`, and `./_build/...` for the build directory. Tell
-  a debugger where the sources are, for example with `set substitute-path . /path/to/checkout` in
-  gdb.
 
-Still different from build to build: `.pdb` files, and with LTO under GCC and Clang the objects,
-although not the programs. A header outside both trees, for example of an installed package,
-keeps its path in `__FILE__`.
+`__FILE__` and debug information have short paths: `./src/a.cpp` for a file of the source tree, and
+`generated/a.h` for one of the build tree, or `.\_build\generated\a.h` with MSVC. Start a debugger at the
+top of the source tree, or tell it where that is. In gdb, this is `set substitute-path . /path/to/checkout`,
+and in lldb `settings set target.source-map . /path/to/checkout`. On macOS, programs also name their
+objects relative to the build directory. `dsymutil --oso-prepend-path <build-dir> <program>` collects the
+debug information from there.
 
-The compiler cache works as before, also across checkouts.
+These files still depend on the folder, or on the time:
+
+| With | |
+| --- | --- |
+| `LTO` | Objects and static libraries, and with Clang also programs. With GCC, the debug information of a program, if a compiler cache has objects of another checkout for it. |
+| `SANITIZERS address` | Everything, with GCC and Clang. |
+| `PRECOMPILE_HEADERS` | The precompiled header, and with MSVC also objects and static libraries. |
+| `UNITY_BUILD`, before CMake 4.0 | Objects and static libraries with MSVC. Debug information with Clang. |
+| MSVC | `.pdb` files. Everything, if the path of the source folder begins with that of the build folder, such as `engine-src` and `engine`. |
+
+A header outside both trees, for example of an installed package, keeps its path in `__FILE__`.
 
 ### Build output locations
 
@@ -1216,6 +1240,7 @@ These need a newer version of CMake, and are left out below it:
 | Feature | CMake |
 | --- | --- |
 | DLLs beside programs, `RUNTIME_DEPENDENCIES AUTO` | 3.21 |
+| Finding the package of an imported target that is not named after it, for an installed library that links it | 3.21 |
 | Checking each compile with the Ninja Multi-Config generator, besides the scan | 3.25 |
 
 A copy of Targets in your repository needs its folder `tools` next to `cmake`.

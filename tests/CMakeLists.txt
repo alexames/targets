@@ -1407,7 +1407,11 @@ foreach(mode ON OFF)
     -P "${CMAKE_CURRENT_LIST_DIR}/integration/roadmap/run.cmake")
 endforeach()
 
-foreach(scenario on off)
+set(scenarios on off)
+if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang" AND NOT WIN32)
+  list(APPEND scenarios sanitizers)
+endif()
+foreach(scenario IN LISTS scenarios)
   add_test(NAME configure_${scenario} COMMAND "${CMAKE_CTEST_COMMAND}"
     --build-and-test "${CMAKE_CURRENT_LIST_DIR}/integration/configure"
     "${CMAKE_CURRENT_BINARY_DIR}/configure_${scenario}"
@@ -1433,11 +1437,15 @@ endfunction()
 add_error_test(configure before_project "call project[(][)] first")
 add_error_test(configure bad_switch "WERROR is 'sometimes'")
 add_error_test(configure bad_choice "Use one of: PRE_TEST, POST_BUILD")
+add_error_test(configure bad_cache_mode
+  "TARGETS_COMPILER_CACHE is 'ccache' in the cache. Use one of: AUTO, REQUIRED, OFF")
 add_error_test(configure unknown "unexpected arguments: CXX_STANDRD, 20")
 add_error_test(configure missing_value "missing values for CXX_STANDARD")
 add_error_test(configure late_dependency "declares no target Late. Declare it above Early")
 add_error_test(configure late_target_of_parent "declares no target Late. Declare it before the directories")
 add_error_test(configure unknown_dependency "known/CMakeLists.txt declares no target Missing. Check the name")
+# Only a warning, at the end of the directory.
+add_error_test(configure in_function "does not have the settings of the call, because that is inside of a function")
 
 add_test(NAME genrule COMMAND "${CMAKE_COMMAND}" "-Drepo=${PROJECT_SOURCE_DIR}"
   "-Dwork=${CMAKE_CURRENT_BINARY_DIR}/genrule"

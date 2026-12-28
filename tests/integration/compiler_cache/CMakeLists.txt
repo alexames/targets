@@ -186,15 +186,16 @@ elseif(SCENARIO STREQUAL "modes")
   # A later configure of the same build tree starts with the cache entries of the previous
   # one and none of its variables.
   macro(configure_again)
-    foreach(variable TARGETS_COMPILER_CACHE CMAKE_C_COMPILER_LAUNCHER CMAKE_CXX_COMPILER_LAUNCHER)
+    foreach(variable TARGETS_COMPILER_CACHE CMAKE_C_COMPILER_LAUNCHER CMAKE_CXX_COMPILER_LAUNCHER
+        _targets_cache_program)
       unset(${variable})
     endforeach()
-    targets_configure(COMPILER_CACHE ${ARGN})
+    targets_configure(${ARGN})
   endmacro()
 
   # This scenario leaves cache entries behind, which a second run must not start with.
   foreach(variable TARGETS_COMPILER_CACHE CMAKE_C_COMPILER_LAUNCHER CMAKE_CXX_COMPILER_LAUNCHER
-      _targets_compiler_cache_ccache_sccache)
+      _targets_compiler_cache_ccache_sccache _targets_cache_program)
     unset(${variable} CACHE)
   endforeach()
   # find_program() takes no script for a program on Windows, so these are empty files.
@@ -207,30 +208,68 @@ elseif(SCENARIO STREQUAL "modes")
     file(CHMOD "${${dir}}" PERMISSIONS OWNER_READ OWNER_WRITE OWNER_EXECUTE)
   endforeach()
   set(ENV{PATH} "${CMAKE_CURRENT_BINARY_DIR}/old")
-  configure_again(AUTO)
+  configure_again(COMPILER_CACHE AUTO)
   assert_launcher("AUTO" "${old}" "${default_base_dir}")
 
   # An upgrade in another directory: the remembered program is gone.
   file(REMOVE "${old}")
   set(ENV{PATH} "${CMAKE_CURRENT_BINARY_DIR}/new")
   foreach(mode REQUIRED AUTO)
-    configure_again(${mode})
+    configure_again(COMPILER_CACHE ${mode})
     assert_launcher("${mode} after a move" "${new}" "${default_base_dir}")
   endforeach()
 
-  configure_again(OFF)
+  configure_again(COMPILER_CACHE OFF)
   assert_no_launcher("OFF after AUTO")
   targets_configure(COMPILER_CACHE AUTO)
   targets_configure(COMPILER_CACHE OFF)
   assert_no_launcher("OFF after AUTO in one configure")
 
-  # A changed setting reaches a launcher that an earlier configure installed.
-  set(TARGETS_COMPILER_CACHE "${new}" CACHE FILEPATH "")
+  # The command line decides for a build tree, whatever the project asks for, and stays there.
+  foreach(mode no AUTO off REQUIRED)
+    set(TARGETS_COMPILER_CACHE "${mode}" CACHE STRING "" FORCE)
+    foreach(arguments "COMPILER_CACHE;AUTO" "COMPILER_CACHE;OFF" "IDE_FOLDERS;ON")
+      configure_again(${arguments})
+      if(mode MATCHES "^(no|off)$")
+        foreach(variable TARGETS_COMPILER_CACHE CMAKE_C_COMPILER_LAUNCHER CMAKE_CXX_COMPILER_LAUNCHER)
+          if(${variable})
+            message(FATAL_ERROR "${mode} for ${arguments}: ${variable} is '${${variable}}'")
+          endif()
+        endforeach()
+      else()
+        assert_launcher("${mode} for ${arguments}" "${new}" "${default_base_dir}")
+      endif()
+      if(NOT "$CACHE{TARGETS_COMPILER_CACHE}" STREQUAL mode)
+        message(FATAL_ERROR "${mode} for ${arguments} became '$CACHE{TARGETS_COMPILER_CACHE}'")
+      endif()
+    endforeach()
+  endforeach()
+  unset(TARGETS_COMPILER_CACHE CACHE)
+  configure_again(COMPILER_CACHE OFF)
+  assert_no_launcher("OFF after REQUIRED")
+
+  # Each language has a launcher of its own.
+  foreach(mode AUTO OFF)
+    set(CMAKE_C_COMPILER_LAUNCHER distcc CACHE STRING "" FORCE)
+    configure_again(COMPILER_CACHE ${mode})
+    set(cached "${CMAKE_CXX_COMPILER_LAUNCHER}")
+    if(NOT CMAKE_C_COMPILER_LAUNCHER STREQUAL "distcc" OR (mode STREQUAL "OFF" AND cached)
+       OR (mode STREQUAL "AUTO" AND NOT new IN_LIST cached))
+      message(FATAL_ERROR
+        "${mode} with a launcher for C: ${CMAKE_C_COMPILER_LAUNCHER}, and '${cached}' for C++")
+    endif()
+  endforeach()
+  unset(CMAKE_C_COMPILER_LAUNCHER)
+  unset(CMAKE_C_COMPILER_LAUNCHER CACHE)
+
+  # A changed setting reaches a launcher that an earlier configure installed, also one of 0.15,
+  # which had the program in the cache under this name.
+  set(TARGETS_COMPILER_CACHE "${new}" CACHE FILEPATH "" FORCE)
   foreach(language C CXX)
     set(CMAKE_${language}_COMPILER_LAUNCHER "${CMAKE_COMMAND}" -E env "CCACHE_BASEDIR=/elsewhere"
       "CCACHE_NOHASHDIR=1" "${new}" CACHE STRING "")
   endforeach()
-  configure_again(AUTO)
+  configure_again(COMPILER_CACHE AUTO)
   assert_launcher("AUTO with another base directory" "${new}" "${default_base_dir}")
 
   # The launcher of a user survives every mode, even one that runs the same program.
@@ -239,7 +278,7 @@ elseif(SCENARIO STREQUAL "modes")
       set(CMAKE_${language}_COMPILER_LAUNCHER "${launcher}" CACHE STRING "" FORCE)
     endforeach()
     foreach(mode AUTO REQUIRED OFF)
-      configure_again(${mode})
+      configure_again(COMPILER_CACHE ${mode})
       assert_exact_launcher("${mode} with a user's launcher" "${launcher}")
     endforeach()
   endforeach()

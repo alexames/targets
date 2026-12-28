@@ -70,12 +70,15 @@ The `baseline` decides which version you get. This one selects 0.15.0. For the n
 commit of the registry: `git ls-remote https://github.com/alexames/vcpkg-registry HEAD`.
 
 **As a copy.** Put this repository into your project, for example as a submodule, and use these lines
-instead of `find_package(Targets)`. FetchContent works, too.
+instead of `find_package(Targets)`:
 
 ```cmake
 add_subdirectory(third_party/targets)
 include(Targets)
 ```
+
+After `FetchContent_MakeAvailable(targets)`, write `include("${targets_SOURCE_DIR}/cmake/Targets.cmake")`.
+This also works if another project in the build has fetched Targets before.
 
 ## Set up a project
 

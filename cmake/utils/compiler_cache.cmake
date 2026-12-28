@@ -7,15 +7,34 @@ get_filename_component(_TARGETS_UTILS_DIR "${CMAKE_CURRENT_LIST_FILE}" PATH)
 get_filename_component(_TARGETS_ROOT_DIR "${_TARGETS_UTILS_DIR}" PATH)
 include("${_TARGETS_ROOT_DIR}/core/cpp_target.cmake")
 
+# Report the mode that cmake -DTARGETS_COMPILER_CACHE=<mode> asks for, or nothing. The rule itself
+# gives the path of the program to a variable of this name, and up to 0.15 it kept that in the
+# cache.
+function(_targets_cache_choice out)
+  set(choice "$CACHE{TARGETS_COMPILER_CACHE}")
+  _targets_is_off(disabled "${choice}")
+  if(disabled)
+    set(choice OFF)
+  elseif(IS_ABSOLUTE "${choice}")
+    set(choice "")
+  elseif(NOT choice MATCHES "^(AUTO|REQUIRED)?$")
+    message(FATAL_ERROR
+      "TARGETS_COMPILER_CACHE is '${choice}' in the cache. Use one of: AUTO, REQUIRED, OFF.")
+  endif()
+  set(${out} "${choice}" PARENT_SCOPE)
+endfunction()
+
 # Report whether this rule installed a compiler launcher, in this configure or an earlier one of
 # the same build tree. The launcher then runs the program that the rule recorded, with a setting
 # that nobody would pass by accident.
 function(_targets_owns_launcher out launcher)
   set(${out} FALSE PARENT_SCOPE)
-  if(TARGETS_COMPILER_CACHE AND TARGETS_COMPILER_CACHE IN_LIST launcher
-     AND launcher MATCHES "(CCACHE_NOHASHDIR=1|hash_dir=false)")
-    set(${out} TRUE PARENT_SCOPE)
-  endif()
+  foreach(program "${_targets_cache_program}" "$CACHE{TARGETS_COMPILER_CACHE}")
+    if(program AND program IN_LIST launcher
+       AND launcher MATCHES "(CCACHE_NOHASHDIR=1|hash_dir=false)")
+      set(${out} TRUE PARENT_SCOPE)
+    endif()
+  endforeach()
 endfunction()
 
 # Remove the launchers that this rule installed. They are cache entries, so otherwise they stay
@@ -24,13 +43,19 @@ endfunction()
 # also how an embedded project does without the launcher of its parent.
 macro(_targets_forget_compiler_cache)
   _targets_is_top_level(_targets_top)
-  set(_targets_forget TARGETS_COMPILER_CACHE)
+  _targets_cache_choice(_targets_choice)
+  set(_targets_forget _targets_cache_program)
   foreach(language C CXX)
     _targets_owns_launcher(ours "${CMAKE_${language}_COMPILER_LAUNCHER}")
     if(ours)
       list(APPEND _targets_forget CMAKE_${language}_COMPILER_LAUNCHER)
     endif()
   endforeach()
+  if(_targets_choice STREQUAL "")
+    list(APPEND _targets_forget TARGETS_COMPILER_CACHE)
+  else()
+    set(TARGETS_COMPILER_CACHE "")  # Hides the mode in the cache.
+  endif()
   foreach(variable IN LISTS _targets_forget)
     if(_targets_top)
       unset(${variable})
@@ -43,7 +68,8 @@ endmacro()
 
 # Hand the launcher variables of a function on to its caller.
 macro(_targets_return_compiler_cache)
-  foreach(variable TARGETS_COMPILER_CACHE CMAKE_C_COMPILER_LAUNCHER CMAKE_CXX_COMPILER_LAUNCHER)
+  foreach(variable TARGETS_COMPILER_CACHE CMAKE_C_COMPILER_LAUNCHER CMAKE_CXX_COMPILER_LAUNCHER
+      _targets_cache_program)
     if(DEFINED ${variable})
       set(${variable} "${${variable}}" PARENT_SCOPE)
     else()
@@ -85,9 +111,12 @@ endfunction()
 #             source and the build tree). A relative path starts at CMAKE_CURRENT_SOURCE_DIR.
 #   REQUIRED: Fail when no cache program is found, instead of warning.
 #
-# On success TARGETS_COMPILER_CACHE is the path of the program. It is undefined when compiles
-# are not cached, which always comes with a warning: a build that caches nothing looks exactly
-# like one that does.
+# On success TARGETS_COMPILER_CACHE is the path of the program. It is empty or undefined when
+# compiles are not cached, which always comes with a warning: a build that caches nothing looks
+# exactly like one that does.
+#
+# cmake -DTARGETS_COMPILER_CACHE=<AUTO|REQUIRED|OFF> decides for a build tree whether to look for a
+# program and whether to fail without one.
 #
 # A launcher that the user or the project set is left alone. A launcher that an earlier configure
 # got from this rule is brought up to date, or removed when caching is no longer possible.
@@ -112,9 +141,27 @@ function(targets_enable_compiler_cache)
     ${options} ${one_value_args} ${multi_value_args})
 
   _targets_forget_compiler_cache()
-  if(CMAKE_C_COMPILER_LAUNCHER OR CMAKE_CXX_COMPILER_LAUNCHER)
-    message(STATUS "targets_enable_compiler_cache: keeping the compiler launcher already set "
-      "(${CMAKE_CXX_COMPILER_LAUNCHER})")
+  if(_targets_choice STREQUAL "OFF")
+    message(STATUS "targets_enable_compiler_cache: off, because of TARGETS_COMPILER_CACHE")
+    _targets_return_compiler_cache()
+    return()
+  elseif(NOT _targets_choice STREQUAL "")
+    set(args_REQUIRED FALSE)
+    if(_targets_choice STREQUAL "REQUIRED")
+      set(args_REQUIRED TRUE)
+    endif()
+  endif()
+  set(languages "")
+  foreach(language C CXX)
+    if(CMAKE_${language}_COMPILER_LAUNCHER)
+      string(REPLACE ";" " " launcher "${CMAKE_${language}_COMPILER_LAUNCHER}")
+      message(STATUS "targets_enable_compiler_cache: keeping the compiler launcher already set "
+        "for ${language}: ${launcher}")
+    else()
+      list(APPEND languages ${language})
+    endif()
+  endforeach()
+  if(NOT languages)
     _targets_return_compiler_cache()
     return()
   endif()
@@ -190,14 +237,14 @@ function(targets_enable_compiler_cache)
   endif()
 
   # The options that map paths for REPRODUCIBLE name the directories that they take out of the
-  # result, so they must not tell two checkouts apart.
+  # result, so they must not tell two checkouts apart. Those of the project itself count. ccache
+  # splits the list at spaces, and takes a star for the rest of an option.
   _targets_setting(reproducible REPRODUCIBLE OFF)
   set(ignored "")
   if(reproducible)
-    set(ignored "-ffile-prefix-map=*")
-    if(CMAKE_CXX_COMPILER_ID STREQUAL "MSVC")
-      set(ignored "/pathmap:*")
-    endif()
+    _targets_path_maps(maps)
+    list(TRANSFORM maps REPLACE " .*" "*")
+    list(JOIN maps " " ignored)
   endif()
 
   # hash_dir keeps the working directory out of the hash. ccache otherwise adds it whenever a
@@ -225,18 +272,25 @@ function(targets_enable_compiler_cache)
     list(APPEND launcher "ignore_options=${ignored}")
   endif()
 
-  # The cache entries show what is in use. An embedded project does not decide that for the
-  # whole build tree.
+  # The cache entries show what is in use, and tell a later configure what to replace. An embedded
+  # project does not decide that for the whole build tree.
   set(TARGETS_COMPILER_CACHE "${program}")
-  foreach(language C CXX)
+  set(_targets_cache_program "${program}")
+  set(entries _targets_cache_program)
+  if(_targets_choice STREQUAL "")
+    list(APPEND entries TARGETS_COMPILER_CACHE)
+  endif()
+  foreach(language IN LISTS languages)
     set(CMAKE_${language}_COMPILER_LAUNCHER "${launcher}")
+    list(APPEND entries CMAKE_${language}_COMPILER_LAUNCHER)
   endforeach()
   if(_targets_top)
-    foreach(variable TARGETS_COMPILER_CACHE CMAKE_C_COMPILER_LAUNCHER CMAKE_CXX_COMPILER_LAUNCHER)
+    foreach(variable IN LISTS entries)
       set(value "${${variable}}")
       set(${variable} "${value}" CACHE STRING "Set by targets_enable_compiler_cache()" FORCE)
       set(${variable} "${value}")
     endforeach()
+    mark_as_advanced(_targets_cache_program)
   endif()
   _targets_return_compiler_cache()
   string(REPLACE ";" " " launcher "${launcher}")

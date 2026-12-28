@@ -22,7 +22,8 @@ targets_import_all()
 `targets_import_all()` adds each directory below `SOURCE_ROOT` that has a `CMakeLists.txt`.
 
 If Targets is a folder of the repository, `add_subdirectory(third_party/targets)` and `include(Targets)` take
-the place of `find_package(Targets)`.
+the place of `find_package(Targets)`. After `FetchContent_MakeAvailable(targets)`, it is
+`include("${targets_SOURCE_DIR}/cmake/Targets.cmake")`.
 
 ## Settings
 
@@ -39,9 +40,9 @@ A switch stands alone, or takes `ON` or `OFF`. All are optional.
 | `WERROR` | off | |
 | `SANITIZERS <name>...`, `LTO` | off | |
 | `REPRODUCIBLE` | off | Same sources, same bytes, in any folder |
-| `COMPILER_CACHE <OFF\|AUTO\|REQUIRED>` | | ccache or sccache. Needs Ninja or Makefiles. |
+| `COMPILER_CACHE <OFF\|AUTO\|REQUIRED>` | off | ccache or sccache. Needs Ninja or Makefiles. |
 | `CODEGEN_CACHE <dir\|OFF>` | a folder of the user | For `genrule(CACHEABLE)` |
-| `TESTING` | off | Needed for `cpp_test()`. `-DBUILD_TESTING=OFF` leaves out the tests. |
+| `TESTING` | off | Needed for `cpp_test()`. `-DBUILD_TESTING=OFF` leaves out the tests. `TESTING ${PROJECT_IS_TOP_LEVEL}` leaves them out where another project embeds this one. |
 | `TEST_FRAMEWORK <gtest\|catch2\|doctest\|none>` | `gtest` | |
 | `INCLUDE_CHECKS` | on | Leave it on |
 | `STAGE_RUNTIME_DLLS`, `IDE_FOLDERS`, `EDIT_AND_CONTINUE` | on | |
@@ -51,7 +52,10 @@ A switch stands alone, or takes `ON` or `OFF`. All are optional.
   `WARNINGS default`, `SANITIZERS OFF`, or `NO_DEFAULT_FLAGS` for all options.
 - `cmake -DTARGETS_<SETTING>=<value>` overrides it for one build directory, for example
   `-DTARGETS_SANITIZERS=address`. Prefer this to a change of the file for an experiment. It works for the
-  compiling settings, `HEADER_DIR`, `INCLUDE_CHECKS` and `STAGE_RUNTIME_DLLS`.
+  compiling settings, `COMPILER_CACHE`, `CODEGEN_CACHE`, `HEADER_DIR`, `INCLUDE_CHECKS`,
+  `STAGE_RUNTIME_DLLS` and `TEST_FRAMEWORK`. `set()` in a `CMakeLists.txt` does not do the same, because
+  only the cache counts.
+- The call belongs into the `CMakeLists.txt`, not into a function, and in front of the first rule.
 - A project that is embedded in another one keeps its own settings.
 - All lists accept platform keywords.
 

@@ -2,6 +2,7 @@ include_guard(GLOBAL)
 include("${CMAKE_CURRENT_LIST_DIR}/output_paths.cmake")
 include("${CMAKE_CURRENT_LIST_DIR}/package_config.cmake")
 include("${CMAKE_CURRENT_LIST_DIR}/properties.cmake")
+include("${CMAKE_CURRENT_LIST_DIR}/../utils/compiler_cache.cmake")
 
 # An empty value turns a setting off. Without this, CMake would drop it with a warning.
 if(POLICY CMP0174)
@@ -45,41 +46,73 @@ function(_targets_is_off out value)
   endif()
 endfunction()
 
-# Report what the enclosing project uses for a setting of targets_configure(). A variable named
-# TARGETS_<key>, normally from the command line, wins over the call. ARGN is the default.
+# Report what the enclosing project uses for a setting of targets_configure(). -DTARGETS_<key> on
+# the command line wins over the call. ARGN is the default.
+#
+# The project can have a variable of that name for something else, so only the cache counts. Some
+# settings were variables up to 0.15, and still are.
 #
 # Variables reach subdirectories, and so projects that are embedded there. The settings of a
 # call carry the build directory of its project to keep them apart.
 function(_targets_setting out key)
-  set(variable "TARGETS_${key}")
+  set(former "")
   if(key STREQUAL "EDIT_AND_CONTINUE")
-    set(variable TARGETS_MSVC_EDIT_AND_CONTINUE)
+    set(former TARGETS_MSVC_EDIT_AND_CONTINUE)
   elseif(key STREQUAL "TEST_FRAMEWORK")
-    set(variable TARGETS_TESTING_FRAMEWORK)
+    set(former TARGETS_TESTING_FRAMEWORK)
+  elseif(key MATCHES "^(STAGE_RUNTIME_DLLS|SCAN_FOR_MODULES)$")
+    set(former "TARGETS_${key}")
   endif()
   set(value "${ARGN}")
-  foreach(name "${variable}" "_targets_${PROJECT_BINARY_DIR}_${key}" "TARGETS_DEFAULT_${key}")
-    if(DEFINED ${name})
-      set(value "${${name}}")
-      break()
-    endif()
-  endforeach()
+  if(former AND DEFINED ${former})
+    set(value "${${former}}")
+  elseif(NOT former AND DEFINED CACHE{TARGETS_${key}})
+    set(value "$CACHE{TARGETS_${key}}")
+  elseif(DEFINED "_targets_${PROJECT_BINARY_DIR}_${key}")
+    set(value "${_targets_${PROJECT_BINARY_DIR}_${key}}")
+  elseif(DEFINED TARGETS_DEFAULT_${key})
+    set(value "${TARGETS_DEFAULT_${key}}")
+  endif()
   set(${out} "${value}" PARENT_SCOPE)
 endfunction()
 
 # Up to 0.15, option() wrote these defaults into the cache of a build tree, where they would now
 # pass for a choice of the user and win over targets_configure().
-foreach(entry "TARGETS_MSVC_EDIT_AND_CONTINUE;ON;^Inject MSVC /ZI"
-    "TARGETS_STAGE_RUNTIME_DLLS;ON;^Copy dependency runtime DLLs"
-    "TARGETS_SCAN_FOR_MODULES;OFF;^Leave module-import scanning")
-  list(POP_FRONT entry variable default help)
-  if(DEFINED CACHE{${variable}} AND "$CACHE{${variable}}" STREQUAL default)
-    _targets_property(description CACHE ${variable} PROPERTY HELPSTRING)
-    if(description MATCHES "${help}")
-      unset(${variable} CACHE)
+function(_targets_forget_former_defaults)
+  foreach(entry "TARGETS_MSVC_EDIT_AND_CONTINUE;ON;^Inject MSVC /ZI"
+      "TARGETS_STAGE_RUNTIME_DLLS;ON;^Copy dependency runtime DLLs"
+      "TARGETS_SCAN_FOR_MODULES;OFF;^Leave module-import scanning")
+    list(POP_FRONT entry variable default help)
+    if(DEFINED CACHE{${variable}} AND "$CACHE{${variable}}" STREQUAL default)
+      _targets_property(description CACHE ${variable} PROPERTY HELPSTRING)
+      if(description MATCHES "${help}")
+        unset(${variable} CACHE)
+      endif()
     endif()
+  endforeach()
+endfunction()
+_targets_forget_former_defaults()
+
+# Turn on the folders of targets, which the IDE generators ignore otherwise. This counts for the
+# whole build, so a project that is embedded in another one leaves the choice to the parent.
+function(_targets_use_ide_folders)
+  _targets_is_top_level(top)
+  _targets_property(done GLOBAL PROPERTY _targets_ide_folders)
+  if(top AND NOT done)
+    set_property(GLOBAL PROPERTY _targets_ide_folders TRUE)
+    set_property(GLOBAL PROPERTY USE_FOLDERS ON)
   endif()
-endforeach()
+endfunction()
+
+# Warn at the end of a directory if the settings of a targets_configure() call did not reach it.
+# They are variables, which are gone when a function around the call returns.
+function(_targets_check_settings variable)
+  if(NOT DEFINED "${variable}")
+    message(WARNING
+      "targets_configure: this directory does not have the settings of the call, because that is "
+      "inside of a function. Move it to the CMakeLists.txt, or make the function a macro.")
+  endif()
+endfunction()
 
 # Set the defaults of the enclosing project: once, after project() and before its first rule.
 # docs/API.md describes the settings.
@@ -168,6 +201,10 @@ function(targets_configure)
     endif()
   endforeach()
 
+  set(name "_targets_${PROJECT_BINARY_DIR}_CONFIGURED")
+  set("${name}" TRUE PARENT_SCOPE)
+  cmake_language(EVAL CODE "cmake_language(DEFER CALL _targets_check_settings [==[${name}]==])")
+
   # The property counts for the whole build, so an embedded project leaves it to the parent.
   _targets_is_top_level(top)
   if(DEFINED cfg_IDE_FOLDERS AND top)
@@ -176,23 +213,24 @@ function(targets_configure)
   if(DEFINED cfg_COMPILE_COMMANDS AND "${CMAKE_EXPORT_COMPILE_COMMANDS}" STREQUAL "")
     set(CMAKE_EXPORT_COMPILE_COMMANDS "${cfg_COMPILE_COMMANDS}" PARENT_SCOPE)
   endif()
-  if(DEFINED cfg_TESTING)
-    option(BUILD_TESTING "Build tests" "${cfg_TESTING}")
+  if(cfg_TESTING)
+    option(BUILD_TESTING "Build tests" ON)
     if(BUILD_TESTING)
       enable_testing()
       # The command turns testing on with a variable, which has to reach the directory.
       set(CMAKE_TESTING_ENABLED ON PARENT_SCOPE)
     endif()
+  elseif(DEFINED cfg_TESTING)
+    # In the cache, this would count for the other projects of the build and for later calls.
+    set(BUILD_TESTING OFF PARENT_SCOPE)
   endif()
   if(DEFINED cfg_TEST_DISCOVERY AND NOT DEFINED CMAKE_GTEST_DISCOVER_TESTS_DISCOVERY_MODE)
     set(CMAKE_GTEST_DISCOVER_TESTS_DISCOVERY_MODE "${cfg_TEST_DISCOVERY}" PARENT_SCOPE)
   endif()
-  _targets_setting(reproducible REPRODUCIBLE OFF)
-  if(reproducible)
-    _targets_reproducible_archives(variables)
-    foreach(variable IN LISTS variables)
-      set(${variable} "${${variable}}" PARENT_SCOPE)
-    endforeach()
+  # The command line decides for the project that CMake runs for, and for others that use a cache.
+  _targets_cache_choice(choice)
+  if(NOT choice STREQUAL "" AND (top OR DEFINED cfg_COMPILER_CACHE))
+    set(cfg_COMPILER_CACHE "${choice}")
   endif()
   if(cfg_COMPILER_CACHE STREQUAL "OFF")
     _targets_forget_compiler_cache()
@@ -233,14 +271,15 @@ function(targets_configure)
       endforeach()
     endforeach()
     get_directory_property(_targets_names VARIABLES)
-    foreach(name IN LISTS _targets_names)
-      if(name MATCHES "^(_targets_|CMAKE_MATCH_)"
-         OR (DEFINED "_targets_before_${name}"
-             AND "${${name}}" STREQUAL "${_targets_before_${name}}")
-         OR (DEFINED CACHE{${name}} AND "${${name}}" STREQUAL "$CACHE{${name}}"))
+    foreach(_targets_name IN LISTS _targets_names)
+      if(_targets_name MATCHES "^(_targets_|CMAKE_MATCH_)"
+         OR (DEFINED "_targets_before_${_targets_name}"
+             AND "${${_targets_name}}" STREQUAL "${_targets_before_${_targets_name}}")
+         OR (DEFINED CACHE{${_targets_name}}
+             AND "${${_targets_name}}" STREQUAL "$CACHE{${_targets_name}}"))
         continue()
       endif()
-      set("${name}" "${${name}}" PARENT_SCOPE)
+      set("${_targets_name}" "${${_targets_name}}" PARENT_SCOPE)
     endforeach()
   endif()
 endfunction()

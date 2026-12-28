@@ -8,11 +8,46 @@ if(scenario STREQUAL "before_project")
 endif()
 
 set(languages NONE)
-if(scenario MATCHES "^(on|off|order)$")
+if(scenario MATCHES "^(on|off|order|sanitizers)$")
   set(languages CXX)
 endif()
 project(Configure LANGUAGES ${languages})
+
+# Stop if a call changes the variables of the project around it, or adds one that does not say
+# where it comes from. ARGN is a pattern for further ones.
+set(names arguments cfg choice default entry help key kind language launcher list name program
+  reproducible top type value variable variables version)
+foreach(_name IN LISTS names)
+  set("${_name}" "mine")
+endforeach()
+function(remember_variables)
+  get_directory_property(known VARIABLES)
+  set(known "${known}" PARENT_SCOPE)
+endfunction()
+function(expect_same_variables call)
+  get_directory_property(now VARIABLES)
+  list(REMOVE_ITEM now ${known} known call)
+  list(FILTER now EXCLUDE REGEX "^(_?TARGETS_|_targets_|CMAKE_|ARG[CNV]|BUILD_TESTING$|${ARGN})")
+  foreach(_name IN LISTS names)
+    if(NOT "${${_name}}" STREQUAL "mine")
+      list(APPEND now ${_name})
+    endif()
+  endforeach()
+  if(now)
+    message(SEND_ERROR "${call} changes these variables of the project: ${now}")
+  endif()
+endfunction()
+
+if(scenario STREQUAL "on")
+  add_subdirectory(embedded/first)
+  get_property(folders GLOBAL PROPERTY USE_FOLDERS)
+  if("${folders}" STREQUAL "ON")
+    message(SEND_ERROR "An embedded project turned USE_FOLDERS on")
+  endif()
+endif()
+remember_variables()
 include("${targets}")
+expect_same_variables("include(Targets)" "Python")
 
 function(expect target property expected)
   get_property(actual TARGET ${target} PROPERTY ${property})
@@ -49,6 +84,11 @@ if(scenario STREQUAL "on")
     set(elsewhere WINDOWS)
   endif()
 
+  # The rules win over these.
+  set(CMAKE_COMPILE_WARNING_AS_ERROR ON)
+  set(CMAKE_INTERPROCEDURAL_OPTIMIZATION_RELEASE ON)
+
+  remember_variables()
   targets_configure(
     SOURCE_ROOT src
     BINARY_ROOT out
@@ -73,6 +113,7 @@ if(scenario STREQUAL "on")
     TEST_DISCOVERY PRE_TEST
     COMPILER_CACHE OFF
     DEPENDENCIES "First 1.2 CONFIG" ${elsewhere} Missing)
+  expect_same_variables(targets_configure "First")
 
   if(NOT TARGET First::first OR NOT First_FOUND OR NOT First_VERSION STREQUAL "1.3"
      OR NOT First_NOTE STREQUAL "a\\b;c" OR NOT "first/modules" IN_LIST CMAKE_MODULE_PATH)
@@ -107,7 +148,9 @@ if(scenario STREQUAL "on")
   expect_option(Bare "/WX|/W4" 0)
   expect(Alone CXX_STANDARD 23)
   expect(Alone POSITION_INDEPENDENT_CODE OFF)
-  expect(Alone INTERPROCEDURAL_OPTIMIZATION "")
+  expect(Alone INTERPROCEDURAL_OPTIMIZATION OFF)
+  expect(Alone INTERPROCEDURAL_OPTIMIZATION_RELEASE OFF)
+  expect(Alone COMPILE_WARNING_AS_ERROR OFF)
   expect(Alone COMPILE_DEFINITIONS "EVERYWHERE=1")
   expect_option(Alone "/WX" 0)
   expect_option(Alone "/W0" 1)
@@ -127,6 +170,8 @@ if(scenario STREQUAL "on")
   endif()
 
 elseif(scenario STREQUAL "off")
+  # Another project of the build has tests.
+  set(BUILD_TESTING ON CACHE BOOL "" FORCE)
   # The variables are the defaults of a project that does not say otherwise.
   foreach(key WERROR LTO POSITION_INDEPENDENT_CODE SCAN_FOR_MODULES EDIT_AND_CONTINUE
       STAGE_RUNTIME_DLLS REPRODUCIBLE INCLUDE_CHECKS)
@@ -142,7 +187,7 @@ elseif(scenario STREQUAL "off")
   cpp_test(TARGET Skipped SOURCES missing.cpp)
   expect(Part CXX_STANDARD 23)
   expect(Part POSITION_INDEPENDENT_CODE OFF)
-  expect(Part INTERPROCEDURAL_OPTIMIZATION "")
+  expect(Part INTERPROCEDURAL_OPTIMIZATION OFF)
   expect_option(Part "/WX|/ZI|pathmap|prefix-map" 0)
   if(CMAKE_VERSION VERSION_GREATER_EQUAL 3.28)
     expect(Part CXX_SCAN_FOR_MODULES OFF)
@@ -151,6 +196,9 @@ elseif(scenario STREQUAL "off")
   if(folders OR CMAKE_EXPORT_COMPILE_COMMANDS OR BUILD_TESTING OR CMAKE_TESTING_ENABLED
      OR TARGET Skipped OR TARGET _check_inputs_Part)
     message(SEND_ERROR "A setting is still on")
+  endif()
+  if(NOT "$CACHE{BUILD_TESTING}")
+    message(SEND_ERROR "TESTING OFF turned the tests of the whole build off")
   endif()
 
 elseif(scenario STREQUAL "order")
@@ -162,8 +210,10 @@ elseif(scenario STREQUAL "order")
   set(TARGETS_DEFAULT_CXX_STANDARD 20)
   cpp_library(TARGET Default SOURCES PRIVATE "${sources}/part.cpp")
   targets_configure(CXX_STANDARD 14)
+  set(TARGETS_CXX_STANDARD 11)  # A variable of the project itself has no meaning here.
   cpp_library(TARGET Configured SOURCES PRIVATE "${sources}/part.cpp")
-  set(TARGETS_CXX_STANDARD 11)
+  unset(TARGETS_CXX_STANDARD)
+  set(TARGETS_CXX_STANDARD 11 CACHE STRING "" FORCE)
   cpp_library(TARGET CommandLine SOURCES PRIVATE "${sources}/part.cpp")
   cpp_library(TARGET Rule SOURCES PRIVATE "${sources}/part.cpp" CXX_STANDARD 23)
   foreach(pair Fallback=23 Native=17 Default=20 Configured=14 CommandLine=11 Rule=23)
@@ -176,10 +226,31 @@ elseif(scenario STREQUAL "order")
   expect(Native CXX_EXTENSIONS ON)
   expect(Native CXX_STANDARD_REQUIRED ON)
   # A project that is embedded here inherits the native variable, as it does without Targets.
-  unset(TARGETS_CXX_STANDARD)
+  unset(TARGETS_CXX_STANDARD CACHE)
   unset(TARGETS_DEFAULT_CXX_STANDARD)
   add_subdirectory(embedded)
   expect(Embedded CXX_STANDARD 17)
+
+elseif(scenario STREQUAL "sanitizers")
+  # A program that links a library with a sanitizer needs its runtime.
+  enable_testing()
+  foreach(kind STATIC SHARED)
+    cpp_library(TARGET Checked${kind} ${kind} SOURCES PRIVATE "${sources}/part.cpp"
+      SANITIZERS address)
+    cpp_binary(TARGET Use${kind} SOURCES "${sources}/main.cpp" DEPENDENCIES Checked${kind})
+    add_test(NAME Use${kind} COMMAND Use${kind})
+  endforeach()
+
+elseif(scenario STREQUAL "bad_cache_mode")
+  set(TARGETS_COMPILER_CACHE ccache CACHE STRING "")
+  targets_configure(CXX_STANDARD 20)
+  message(FATAL_ERROR "ACCEPTED")
+
+elseif(scenario STREQUAL "in_function")
+  function(set_up)
+    targets_configure(CXX_STANDARD 20)
+  endfunction()
+  set_up()
 
 else()
   if(scenario STREQUAL "bad_switch")
