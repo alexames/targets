@@ -195,7 +195,7 @@ endfunction()
 
 # Check that the files item declares include only what item may include: once by reading them,
 # before item compiles, and where the generator runs a compiler launcher, again by following
-# each compile.
+# each compile. ARGN is the targets that make some of the files.
 function(_targets_check_inputs item)
   _targets_input_record("${item}")
   get_property(headers TARGET "${item}" PROPERTY TARGETS_PUBLIC_HEADERS)
@@ -244,6 +244,9 @@ function(_targets_check_inputs item)
   add_custom_target("_check_inputs_${item}" DEPENDS "${policy}")
   _targets_helper("_check_inputs_${item}")
   add_dependencies("${item}" "_check_inputs_${item}")
+  if(ARGN)
+    add_dependencies("_check_inputs_${item}" ${ARGN})
+  endif()
 
   # Wrap (rather than replace) ccache and other compiler launchers. Ninja
   # already requests /showIncludes on MSVC and consumes the original output.

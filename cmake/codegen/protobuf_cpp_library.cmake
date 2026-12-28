@@ -252,7 +252,7 @@ function(_targets_protobuf_cpp_library enable_grpc)
     endif()
 
     get_filename_component(proto_name "${proto}" NAME)
-    _targets_generate(
+    add_custom_command(
       OUTPUT ${outputs}
       COMMAND ${protoc} ${protoc_args} ${args_FLAGS} "${proto}"
       DEPENDS
@@ -261,6 +261,7 @@ function(_targets_protobuf_cpp_library enable_grpc)
         "${proto}"
       WORKING_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}"
       COMMENT "Generating C++ from ${proto_name}"
+      VERBATIM
     )
 
     list(APPEND all_generated_headers "${pb_header}")

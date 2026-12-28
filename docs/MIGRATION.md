@@ -1,5 +1,21 @@
 # Migration Guide
 
+## Upgrading from 0.15
+
+### Generated files
+
+`targets_codegen()` still works. [`genrule()`](GENERATED_FILES.md) is the new name, and does more.
+
+- An argument that contains a generator expression is split at semicolons, and left out if it is
+  empty.
+- Words such as `<INPUT>` in `ARGUMENTS`, `OUTPUTS` and `ENVIRONMENT` are placeholders.
+- Paths in `ENVIRONMENT` lead to the private folder of the tool, as those in `ARGUMENTS` did
+  already. They are relative there.
+- An input that is a folder, or that neither exists nor is made by an earlier rule, is an error
+  when CMake runs.
+- The property `TARGETS_GENERATED_FILES` holds full paths.
+- Results in the old cache folder are not used again. You can delete the folder.
+
 ## Upgrading from 0.13.0
 
 Targets 0.14.0 checks declared inputs on every build. There is no
@@ -27,10 +43,11 @@ opt-out. For older projects, also review the [0.13.0 changes](#upgrading-from-01
    ```
 
 5. Declare imported schemas locally or through direct schema dependencies.
-   For `targets_codegen`, list scripts and data in `INPUTS` or `DEPENDENCIES`,
+   For `genrule`, list scripts and data in `INPUTS`,
    extra outputs in `BYPRODUCTS`, and required variables in `ENVIRONMENT`.
    The temporary working tree applies even with caching disabled. See
-   [generator behavior](API.md#sharing-generated-files) before enabling `CACHEABLE`.
+   [generator behavior](GENERATED_FILES.md#sharing-results-between-checkouts) before enabling
+   `CACHEABLE`.
 6. Declare runtime test files with `DATA` on `cpp_test`. Tests now have separate
    default working directories. Check relative paths and any custom launch scripts.
 7. Build and run tests, install to a clean prefix, and build a downstream consumer.

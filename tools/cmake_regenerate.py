@@ -30,7 +30,10 @@ from cmake_parser import (
     names_unknown_keyword,
     parse,
     parse_cpp_target,
+    GeneratedFiles,
+    names_rule,
     parse_flatbuffer_cpp_library,
+    parse_genrule,
     find_value_tokens,
     strip_quotes,
 )
@@ -99,6 +102,8 @@ class TargetRegistry:
     header_to_target: Dict[str, 'CppTarget'] = field(default_factory=dict)
     # Map from target name to target
     targets: Dict[str, 'CppTarget'] = field(default_factory=dict)
+    # Map from the name of a rule to the files that it makes
+    rules: Dict[str, GeneratedFiles] = field(default_factory=dict)
     # Root source directory
     source_root: Path = field(default_factory=lambda: Path("."))
     namespace: str = ""
@@ -132,6 +137,23 @@ class TargetRegistry:
             return headers
         else:
             return target.headers
+
+    def rule(self, entry: str) -> Optional[GeneratedFiles]:
+        """The rule that an entry of a file list names, if it names one."""
+        return self.rules.get(entry.split("::")[-1]) if names_rule(entry) else None
+
+    def split_generated(self, entries: List[str]) -> Tuple[List[str], List[str]]:
+        """Split a file list into its files, and the files that the rules in it make."""
+        files = [entry for entry in entries if not self.rule(entry)]
+        made = [path for entry in entries if self.rule(entry) for path in self.rule(entry).outputs]
+        return files, made
+
+    def register_generated_headers(self) -> None:
+        """Map what rules make to the targets that offer it, once every rule is known."""
+        for target in self.targets.values():
+            if isinstance(target, CppTarget) and not target.third_party:
+                for header in self.split_generated(target.headers)[1]:
+                    self.header_to_target.setdefault(header, target)
 
     def find_target_for_header(self, header: str) -> Optional[Union[CppTarget, FlatbuffersCppTarget]]:
         """Find which target provides a given header."""
@@ -246,14 +268,17 @@ def analyze_target_dependencies(
             for inc in parse_fbs_includes(schema_path):
                 header_includes.append((str(schema_path), inc))
     else:
-        header_includes = list_includes(
-            target.header_directory(source_root), target.headers)
+        headers, generated = registry.split_generated(target.headers)
+        header_includes = list_includes(target.header_directory(source_root), headers)
 
     # Analyze sources (determine private dependencies)
     source_includes: List[Tuple[str, str]] = []
     if isinstance(target, CppTarget):
-        source_includes = list_includes(
-            target.source_directory(source_root), target.sources)
+        sources, made = registry.split_generated(target.sources)
+        generated = set(generated + made)
+        source_includes = list_includes(target.source_directory(source_root), sources)
+        header_includes = [entry for entry in header_includes if entry[1] not in generated]
+        source_includes = [entry for entry in source_includes if entry[1] not in generated]
 
     # Resolve header includes to public dependencies
     target_sources = target.sources if isinstance(target, CppTarget) else []
@@ -723,6 +748,9 @@ def parse_cmake_directory(
             target = parse_flatbuffer_cpp_library(relative_path, statement)
             targets.append(target)
             registry.register_target(target)
+        elif statement.name.value in ('genrule', 'targets_codegen'):
+            rule = parse_genrule(statement)
+            registry.rules[rule.target] = rule
 
     return script.tokens, targets
 
@@ -872,6 +900,7 @@ Examples:
         tokens, targets = parse_cmake_directory(cmake_path, args.source_dir, registry)
         if tokens:
             cmake_data[cmake_path] = (tokens, targets)
+    registry.register_generated_headers()
 
     print(f"Parsed {len(registry.targets)} targets")
     print(f"Registered {len(registry.header_to_target)} header mappings")

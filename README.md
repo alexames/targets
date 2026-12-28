@@ -10,7 +10,7 @@
 
 **Upgrading from 0.13.0?** Targets 0.14.0 requires host Python 3 for
 C++ input checks and generic code generation. See the [upgrade checklist](docs/MIGRATION.md#upgrading-from-0130)
-before switching. This release also introduces `targets_codegen(CACHEABLE)`.
+before switching.
 
 Targets is a small set of CMake modules that give you declarative,
 readable build rules — `cpp_library`, `cpp_binary`, `cpp_test`, and code-generation
@@ -181,43 +181,34 @@ not on `PATH` is reported the same way, and wires nothing either. A `BASE_DIR` t
 not sit under is warned about but still wired: caching works, only sharing across checkouts
 is lost.
 
-### Code generation as an ordinary target
+### Generated files without the wiring
 
-Schema compilers produce libraries, not build steps to wire up by hand:
+[`genrule()`](docs/GENERATED_FILES.md) runs any tool to make files, and its name stands for them
+wherever files are listed:
 
 ```cmake
-flatbuffer_cpp_library(
-    TARGET GameSchemas
-    SCHEMAS schemas/player.fbs schemas/world.fbs
-    SCHEMA_ROOT_DIR "${CMAKE_CURRENT_SOURCE_DIR}"
+genrule(
+    TARGET Enums
+    TOOL make_enum.py
+    FOR_EACH color.txt shape.txt
+    OUTPUTS <STEM>.h <STEM>.cpp
+    ARGUMENTS <INPUT> <OUTPUTS>
 )
 
-cpp_binary(
-    TARGET Game
-    SOURCES src/main.cpp
-    DEPENDENCIES GameSchemas
+cpp_library(
+    TARGET Names
+    SOURCES PUBLIC Enums
 )
 ```
 
-The generated headers land on the include path of whatever links `GameSchemas`, so `Game`
-says `DEPENDENCIES` and nothing else — no include directory to add, no custom-command
-ordering to get right, and no separate target to remember to build first.
-[`protobuf_cpp_library` and
-`grpc_cpp_library`](docs/API.md#protobuf_cpp_library--grpc_cpp_library) do the same for
-`.proto` files.
+`Names` compiles the generated sources, and whatever depends on it can include `color.h`. There is
+no include directory to add and no build order to set up. The tool runs in a folder that holds
+only what the rule declares, so a forgotten input fails at once instead of on another machine.
 
-### Room to add your own
-
-Those two rules are also the worked examples for wrapping any generator that turns
-declarations into sources. A new one has to do three things: produce its outputs with a
-custom command that depends on both the tool and the inputs, create a library target from
-them, and put the generated directory on that target's `PUBLIC` include path so consumers
-inherit it. [`cmake/codegen/`](cmake/codegen/) is two rules doing exactly that, with the
-namespace-alias, IDE-folder, and source-group conventions the core rules use.
-
-Today that is copy-the-pattern, not a supported extension point: the scaffolding those rules
-lean on is private (`_targets_*`) with no stable contract.
-[Issue #38](https://github.com/alexames/targets/issues/38) tracks turning it into one.
+[`flatbuffer_cpp_library`](docs/API.md#flatbuffer_cpp_library),
+[`protobuf_cpp_library` and `grpc_cpp_library`](docs/API.md#protobuf_cpp_library--grpc_cpp_library)
+turn schemas into a library in one call, and [`embed_binary`](docs/API.md#embed_binary) does so for
+the contents of files.
 
 ---
 
@@ -230,9 +221,8 @@ definition, dependency, option and data lists,
 SHARED libraries on Windows, opt-in
 [`WARNINGS` / `WERROR` / `SANITIZERS` / `LTO`](docs/API.md#toolchain-hygiene-opt-in) (on
 MSVC, `LTO` costs that target edit-and-continue debug info in Debug, which `/GL` cannot
-coexist with), runtime [`DATA`](docs/API.md#cpp_library) staging, and the
-[`embed_binary`](docs/API.md#embed_binary) and
-[`set_folder_for_targets`](docs/API.md#set_folder_for_targets) utilities — is in the
+coexist with), runtime [`DATA`](docs/API.md#cpp_library) staging, and
+[`set_folder_for_targets`](docs/API.md#set_folder_for_targets) — is in the
 [API reference](docs/API.md).
 
 C++ modules are the one thing the rules deliberately switch off: every target they create
@@ -288,6 +278,8 @@ for generator working directories and test data.
 ## Documentation
 
 - [**API reference**](docs/API.md) — every rule, argument, and behavior in full detail.
+- [**Generating files**](docs/GENERATED_FILES.md) — `genrule()`, from a first script to caching and
+  rules of your own.
 - [**Migration guide**](docs/MIGRATION.md) — translating raw `add_library` /
   `target_*` CMake into Targets rules.
 - [**Examples**](examples/) — small runnable projects for each feature, built (and run)
@@ -304,10 +296,6 @@ and test commands, branch naming, and coding conventions, and
 MIT — see [LICENSE](LICENSE).
 
 ## Project configuration and release packages
-
-For deterministic generators, add [`CACHEABLE`](docs/API.md#sharing-generated-files)
-to `targets_codegen()`. Worktrees under the same user share a cache by default,
-independently of ccache. Set `TARGETS_CODEGEN_CACHE_DIR` to override the location.
 
 See [upgrading from 0.12](docs/MIGRATION.md#upgrading-from-012) for compatibility settings.
 

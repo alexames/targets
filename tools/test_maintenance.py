@@ -5,7 +5,12 @@ from pathlib import Path
 
 from cmake_file_sync import GitStatus, sync_cmake_file
 from cmake_parser import CppTest
-from cmake_regenerate import TargetRegistry, parse_cmake_directory
+from cmake_regenerate import (
+    TargetRegistry,
+    analyze_target_dependencies,
+    find_cmake_lists,
+    parse_cmake_directory,
+)
 
 
 class MaintenanceTest(unittest.TestCase):
@@ -24,3 +29,43 @@ class MaintenanceTest(unittest.TestCase):
             self.assertEqual(path.read_bytes(), before)
             sync_cmake_file(path, status, dry_run=False)
             self.assertEqual(path.read_bytes(), before.replace(b"old.cpp", b"new.cpp"))
+
+    def test_rules_that_make_files(self):
+        files = {
+            "app/CMakeLists.txt": """
+cpp_binary(TARGET App SOURCES main.cpp App::names::Version DEPENDENCIES App::names::Names)
+""",
+            "app/main.cpp": '#include "deep/color.h"\n#include "version.h"\n',
+            "names/CMakeLists.txt": """
+genrule(TARGET Enums TOOL make_enum.py FOR_EACH deep/color.txt "${other}"
+  OUTPUTS <DIRECTORY>/<STEM>.h <DIRECTORY>/<STEM>.cpp ARGUMENTS <INPUT> <OUTPUTS>)
+targets_codegen(TARGET Version TOOL make_version.py
+  OUTPUTS "${CMAKE_CURRENT_BINARY_DIR}/version.h" ARGUMENTS version.h)
+cpp_library(TARGET Names SOURCES PUBLIC Enums names.h PRIVATE
+  gone.cpp
+  names.cpp)
+""",
+            "names/Include/names.h": '#include "deep/color.h"\n',
+            "names/names.cpp": '#include "names.h"\n',
+        }
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            for name, text in files.items():
+                (root / name).parent.mkdir(parents=True, exist_ok=True)
+                (root / name).write_text(text, encoding="utf-8")
+            registry = TargetRegistry(source_root=root, namespace="App")
+            for path in find_cmake_lists(root):
+                parse_cmake_directory(path, root, registry)
+            registry.register_generated_headers()
+            self.assertEqual(registry.rules["Enums"].outputs, ["deep/color.h", "deep/color.cpp"])
+            # The program makes version.h itself, and gets color.h from the library.
+            self.assertEqual(analyze_target_dependencies(registry.targets["App"], registry),
+                             (set(), {"Names"}, set()))
+            names = registry.targets["Names"]
+            names.sources.remove("gone.cpp")
+            self.assertEqual(analyze_target_dependencies(names, registry), (set(), set(), set()))
+
+            path = root / "names/CMakeLists.txt"
+            sync_cmake_file(path, GitStatus(renames={}), dry_run=False)
+            self.assertEqual(path.read_text(encoding="utf-8"),
+                             files["names/CMakeLists.txt"].replace("  gone.cpp\n", ""))

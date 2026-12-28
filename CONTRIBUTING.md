@@ -22,6 +22,7 @@ targets/
 │   │   ├── cpp_library.cmake       # cpp_library wrapper
 │   │   ├── cpp_binary.cmake        # cpp_binary wrapper
 │   │   ├── cpp_test.cmake          # cpp_test wrapper (+ GTest integration)
+│   │   ├── genrule.cmake           # genrule: files that a tool makes
 │   │   ├── install_export.cmake    # install/export rules (INSTALL/EXPORT)
 │   │   ├── toolchain_hygiene.cmake # WARNINGS/WERROR/SANITIZERS/LTO translation
 │   │   └── platform_parser.cmake   # platform-conditional argument filtering

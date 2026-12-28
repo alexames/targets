@@ -164,6 +164,13 @@ function(_targets_make_reproducible TARGET)
     check_cxx_compiler_flag(-ffile-prefix-map=/from=/to TARGETS_HAS_FILE_PREFIX_MAP)
     set(flags -Wdate-time)
     if(TARGETS_HAS_FILE_PREFIX_MAP)
+      if(CMAKE_VERSION VERSION_LESS 3.21)
+        # With Ninja, the paths of sources around the build tree used to be relative.
+        file(RELATIVE_PATH up "${CMAKE_BINARY_DIR}" "${CMAKE_SOURCE_DIR}")
+        if(up MATCHES "^[./]+$")
+          list(APPEND flags "-ffile-prefix-map=${up}=./")
+        endif()
+      endif()
       list(APPEND flags
         "-ffile-prefix-map=${CMAKE_SOURCE_DIR}=." "-ffile-prefix-map=${CMAKE_BINARY_DIR}=./_build")
     endif()

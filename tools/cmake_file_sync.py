@@ -40,6 +40,7 @@ from cmake_parser import (
     CMakeParseError,
     Token,
     find_value_tokens,
+    names_rule,
     parse,
     parse_targets,
     read_as_spelled,
@@ -480,9 +481,10 @@ def compute_target_changes(
         spelling (`My\\ File.cpp` is `My File.cpp`), and one holding a `;`
         names a list of files (`A.cpp;B.cpp`). A tool that cannot read an
         entry as CMake does must never conclude the file behind it is gone --
-        deleting the entry would drop a whole platform's source list.
+        deleting the entry would drop a whole platform's source list. Neither
+        is one that can be the name of a rule, whose files the build makes.
         """
-        if entry in exempt:
+        if entry in exempt or names_rule(entry):
             return False
         return read_as_spelled(entry)
 

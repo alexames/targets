@@ -17,7 +17,8 @@ python "$tools/cmake_regenerate.py" --source-dir Source --namespace MyProject --
 
 The synchronizer reads git renames. The dependency tool accepts --vcpkg-installed
 for a triplet directory. These tools cover cpp_library, cpp_binary, cpp_test and
-flatbuffer_cpp_library. Unrecognized rule types are outside the rewrite scope.
+flatbuffer_cpp_library, and follow the name of a genrule() under SOURCES to the headers
+that it makes. Unrecognized rule types are outside the rewrite scope.
 
 Call `targets_deploy_claude_skills(DESTINATION path)` to copy the authoring and audit
 skills, shared model and manifest. The default destination is
@@ -491,6 +492,46 @@ cpp_test(
 
 The GTest entry point (`GTest::gtest_main`) is linked automatically; you do not add it to
 `DEPENDENCIES`.
+
+---
+
+### `genrule()`
+
+Run a tool during the build to make files. [Generating files](GENERATED_FILES.md) is the guide,
+with the placeholders and an explanation of each argument.
+
+```cmake
+genrule(
+    TARGET <name>
+    TOOL <tool> [<script>]
+    [INPUTS <file-or-rule>...]
+    [FOR_EACH <file-or-rule>...]
+    [OUTPUTS <file>...]
+    [OUTPUT_DIRECTORIES <dir>...]
+    [BYPRODUCTS <file>...]
+    [ARGUMENTS <argument>...]
+    [ENVIRONMENT <NAME=value>...]
+    [WORKING_DIRECTORY <dir>]
+    [CACHEABLE]
+    [LOCAL]
+    [DEPFILE]
+    [ALL]
+)
+```
+
+- **TOOL** (required): A `.py` or `.cmake` script, a program that the project builds or imports, a
+  program of the computer, or an interpreter and its script.
+- **INPUTS**: What every run reads. The tool finds only these files.
+- **FOR_EACH**: Run the tool once for each file, with `<INPUT>` for the file, and `<STEM>`,
+  `<NAME>` and `<DIRECTORY>` to name the outputs after it.
+- **OUTPUTS**, **OUTPUT_DIRECTORIES** (one is required): What a run makes, below
+  `CMAKE_CURRENT_BINARY_DIR`. Use the second for folders whose files only the tool knows.
+
+The name of the rule stands for its files under `SOURCES` and `DATA` of the C++ rules, `FILES` of
+`targets_resources()`, and `INPUTS` and `FOR_EACH` of other rules.
+
+`targets_codegen()` is the older name. It takes `DEPENDENCIES` as another word for `INPUTS`, and
+has no `FOR_EACH`, `OUTPUT_DIRECTORIES`, `LOCAL`, `DEPFILE` and `ALL`.
 
 ---
 
@@ -1208,6 +1249,7 @@ Every setting is optional. A switch stands alone, or takes `ON` or `OFF`.
 |---|---|---|
 | `COMPILER_CACHE OFF\|AUTO\|REQUIRED` | none | Calls [`targets_enable_compiler_cache()`](#targets_enable_compiler_cache). `OFF` also removes a launcher that it left in the build tree. |
 | `CACHE_BASE_DIR <dir>` | See there | Its `BASE_DIR`. |
+| `CODEGEN_CACHE <dir>\|OFF` | A folder of the user | Where [`genrule(CACHEABLE)`](GENERATED_FILES.md#sharing-results-between-checkouts) keeps results. |
 | `INCLUDE_CHECKS` | on | [Declared build inputs](#declared-build-inputs). `targets_audit` still checks on demand when this is off. |
 | `STAGE_RUNTIME_DLLS` | on | [DLLs beside each program](#shared-libraries-on-windows). |
 | `IDE_FOLDERS` | on | |
@@ -1266,14 +1308,12 @@ no compilation unit of its own.
 Set `TARGETS_LEGACY_KEYWORDS` to ON to keep the 0.12 cpp rule grammar for legacy value lists. See
 [migration](MIGRATION.md) for reserved names.
 
-### Testing, resources and generation
+### Testing and resources
 
 ```cmake
 targets_test(NAME check COMMAND runner --verify DEPENDENCIES runner
   WORKING_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}" LABELS smoke TIMEOUT 10)
 targets_resources(TARGET runner FILES settings.json DIRECTORIES assets DESTINATION data)
-targets_codegen(TARGET generate TOOL generator INPUTS types.txt OUTPUTS types.cpp
-  ARGUMENTS --output types.cpp DEPENDENCIES generator)
 ```
 
 targets_test also accepts ENVIRONMENT, RESOURCE_LOCK, FIXTURES_SETUP, FIXTURES_REQUIRED,
@@ -1286,10 +1326,8 @@ Resources keep their basenames under a relative destination. DATA uses the same
 staging machinery. A build removes the copy of a file that is gone, unless something else has
 changed the copy since. An unchanged build runs nothing for files. Directories are looked
 through in every build, by size and time, except with Ninja on Linux and macOS.
-Declare generated files as FILES. Code generators run in the current binary directory
-unless WORKING_DIRECTORY is supplied. Use BYPRODUCTS for secondary outputs, list
-inputs explicitly in ARGUMENTS when needed, and use an imported host tool or emulator
-in cross builds. Link generated files through native target_sources and add_dependencies.
+The name of a [genrule()](#genrule) under FILES stands for everything that it makes, which keeps
+its folders. Declare other generated files as FILES, by their full path.
 
 ### Build output locations
 
@@ -1307,7 +1345,7 @@ retain their source-relative semantics.
 | `embed_binary` | `_embed_binary/<target>` or `OUTPUT_DIR`. |
 | `flatbuffer_cpp_library` | Headers under `_flatbuffer_cpp_library/<target>` and schemas under `PROJECT_BINARY_DIR/flatbuffers` or `BINARY_SCHEMAS_DIR`. Inputs outside `SCHEMA_ROOT_DIR` use `_external/<directory hash>` under each output root. |
 | `protobuf_cpp_library`, `grpc_cpp_library` | Generated headers and sources under `_protobuf_cpp_library/<target>`. |
-| `targets_codegen` | Declared `OUTPUTS` and `BYPRODUCTS`, a private temporary working tree and an optional shared user cache. |
+| `genrule` | What it declares, notes in `_targets/<rule>`, a private folder in `CMAKE_BINARY_DIR/_targets/run` while a tool runs, and with `CACHEABLE` a cache in the folder of the user. |
 | `targets_inventory` | JSON at `OUTPUT`. |
 | `INSTALL`, `EXPORT`, `targets_package`, `targets_distribution` | Package configuration, export metadata and CPack build products in the binary tree. Installation writes to the chosen install prefix. |
 
@@ -1363,52 +1401,6 @@ prevent mistakes and do not sandbox arbitrary tools.
 
 Declare imported schemas on the same rule or a direct schema dependency.
 FlatBuffers and protobuf rules track the declared import closure for rebuilds.
-
-### Sharing generated files
-
-```cmake
-targets_codegen(
-  TARGET MaterialSchemas
-  TOOL flatbuffers::flatc
-  INPUTS Material.fbs
-  DEPENDENCIES Common.fbs
-  OUTPUTS Material_generated.h
-  ARGUMENTS --cpp -o "${CMAKE_CURRENT_BINARY_DIR}" "${CMAKE_CURRENT_SOURCE_DIR}/Material.fbs"
-  CACHEABLE
-)
-```
-
-Use CACHEABLE for deterministic, relocatable generated files. Declare **every**
-input, including transitively imported schemas, scripts and plugins. Targets
-does not scan arbitrary generator imports. List secondary files in BYPRODUCTS.
-Avoid caching generators that embed checkout paths, use undeclared environment
-settings, or require side effects beyond the declared files. For cross builds
-use a host executable or imported host tool.
-
-At build time the rule hashes the tool, input and dependency contents, argument
-sequence, output names, working directory, configuration and target platform.
-Source and build roots are normalized across checkouts. Relative file inputs
-resolve under the current source directory and outputs under the current binary
-directory. Use absolute paths for generated inputs. Every generic generator runs in a temporary tree populated
-from declared inputs. Targets rewrites source and build paths in arguments,
-checks for unexpected files and copies back declared outputs and byproducts.
-Use `ENVIRONMENT NAME=value ...` for extra variables. These values participate
-in the cache key and are visible in build files. Keep secrets out of them.
-The default environment supplies system loader settings, a minimal search
-path, temporary directories, C locale and UTC. This isolation does not block
-absolute filesystem access or network requests. Built-in schema generators
-run directly with their own import checks. A per-key lock serializes competing requests. A hit
-restores all files after checking their hashes. Failed runs are never published.
-
-Cacheable generators share a user cache across checkouts by default. Windows uses
-`%LOCALAPPDATA%/Targets/codegen`, macOS uses `$HOME/Library/Caches/Targets/codegen`,
-and other hosts use `$XDG_CACHE_HOME/targets/codegen` or `$HOME/.cache/targets/codegen`.
-If no user cache location is available, the fallback is `${CMAKE_BINARY_DIR}/_targets/codegen-cache`.
-Set `TARGETS_CODEGEN_CACHE_DIR` as a CMake variable or environment variable to
-share an absolute directory between trusted agents. Relative cache paths start at
-`CMAKE_BINARY_DIR`. This cache is independent of ccache
-and has no automatic eviction. Clear it while builds are idle. Configure
-with `-DTARGETS_DISABLE_CODEGEN_CACHE=ON` to bypass it. Input isolation applies with or without CACHEABLE.
 
 ### Installation and distribution
 

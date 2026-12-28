@@ -11,6 +11,9 @@
 
 cmake_minimum_required(VERSION 3.20)
 project(TestVisibility LANGUAGES NONE)
+if(CMAKE_VERSION VERSION_LESS 3.28 AND SCENARIO STREQUAL "accepted")
+  enable_language(CXX) # Or older versions accept no COMPILE_FEATURES.
+endif()
 
 list(APPEND CMAKE_MODULE_PATH "${CMAKE_CURRENT_LIST_DIR}/../../../cmake")
 include(Targets)

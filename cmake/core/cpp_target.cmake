@@ -21,6 +21,7 @@ include("${_TARGETS_MODULE_DIR}/project.cmake")
 include("${_TARGETS_MODULE_DIR}/inputs.cmake")
 include("${_TARGETS_MODULE_DIR}/resources.cmake")
 include("${_TARGETS_MODULE_DIR}/rules.cmake")
+include("${_TARGETS_MODULE_DIR}/genrule.cmake")
 include("${_TARGETS_MODULE_DIR}/install_export.cmake")
 include("${_TARGETS_MODULE_DIR}/toolchain_hygiene.cmake")
 
@@ -149,8 +150,7 @@ endfunction()
 # marker arrive mixed in with the file names. None of those carries an extension, so requiring
 # one is what keeps them out.
 #
-# Requiring an extension also means a source file named without one is not counted. That is
-# the trade: the alternative reads every grammar token as a file.
+# A name without one can also be a genrule(), which may well make something to compile.
 #
 # OUT_VAR names the variable to set in the caller's scope, TRUE or FALSE.
 function(_targets_any_declared_translation_unit OUT_VAR)
@@ -158,7 +158,11 @@ function(_targets_any_declared_translation_unit OUT_VAR)
   foreach(entry IN LISTS ARGN)
     get_filename_component(extension "${entry}" LAST_EXT)
     if(extension STREQUAL "")
-      continue()
+      if(entry MATCHES "^(PUBLIC|PRIVATE|LITERAL|WINDOWS|LINUX|MACOS|ANDROID|EMSCRIPTEN|DEFAULT)?$")
+        continue()
+      endif()
+      set(${OUT_VAR} TRUE PARENT_SCOPE)
+      return()
     endif()
     string(TOLOWER "${extension}" extension)
     string(REGEX REPLACE "^\\." "" extension "${extension}")
@@ -270,24 +274,30 @@ endfunction()
 # run time. DATA entries are runtime dependencies -- data files a binary or test reads while
 # running -- mirroring Bazel's `data` attribute. Each entry is resolved relative to SOURCE_DIR
 # (absolute paths are kept as-is); a directory is mirrored recursively into the output dir. A
-# prerequisite does the work, so it also runs when only assets change. TARGET is the target to
-# stage for, SOURCE_DIR resolves relative entries, and the entries are the trailing arguments;
-# an empty entry list is a no-op.
-function(_targets_stage_data TARGET SOURCE_DIR)
+# prerequisite does the work, so it also runs when only assets change. CONTEXT opens a message,
+# TARGET is the target to stage for, SOURCE_DIR resolves relative entries, and the entries are
+# the trailing arguments; an empty entry list is a no-op.
+function(_targets_stage_data CONTEXT TARGET SOURCE_DIR)
   set(files "")
   set(dirs "")
-  foreach(entry IN LISTS ARGN)
-    if(IS_ABSOLUTE "${entry}")
-      set(entry_abs "${entry}")
+  _targets_split_generators(paths generators
+    "${CONTEXT}" DATA "${TARGET}" "${SOURCE_DIR}" ${ARGN})
+  foreach(generator IN LISTS generators)
+    get_property(folders TARGET "${generator}" PROPERTY TARGETS_GENERATED_DIRECTORIES)
+    if(folders)
+      list(APPEND dirs "${generator}")
     else()
-      set(entry_abs "${SOURCE_DIR}/${entry}")
+      list(APPEND files "${generator}")
     endif()
+  endforeach()
+  _targets_absolute_files(paths "${SOURCE_DIR}" ${paths})
+  foreach(path IN LISTS paths)
     # A directory is classified only when it exists at configure time; a not-yet-generated
     # entry is treated as a file and copied at build time (when it should exist).
-    if(IS_DIRECTORY "${entry_abs}")
-      list(APPEND dirs "${entry_abs}")
+    if(IS_DIRECTORY "${path}")
+      list(APPEND dirs "${path}")
     else()
-      list(APPEND files "${entry_abs}")
+      list(APPEND files "${path}")
     endif()
   endforeach()
 
@@ -693,7 +703,17 @@ function(cpp_target)
   # branch alongside DEFINITIONS.
   _targets_parse_platforms(args_DATA ${args_DATA})
 
+  # A genrule() can stand for the files that it makes. Its headers are as visible as its entry.
+  # The rest is compiled here whatever the visibility, and so private.
+  _targets_split_generators(PUBLIC_SOURCES public_rules
+    "${context}" SOURCES "${args_TARGET}" "${args_HEADER_DIR}" ${PUBLIC_SOURCES})
+  _targets_split_generators(PRIVATE_SOURCES private_rules
+    "${context}" SOURCES "${args_TARGET}" "${args_SOURCE_DIR}" ${PRIVATE_SOURCES})
+  _targets_generated_sources(PUBLIC_MADE "${context}" ${public_rules})
+  _targets_generated_sources(PRIVATE_MADE "${context}" ${private_rules})
+
   _targets_absolute_files(private_files "${args_SOURCE_DIR}" ${PRIVATE_SOURCES})
+  list(APPEND private_files ${PUBLIC_MADE_SOURCES} ${PRIVATE_MADE_SOURCES} ${PRIVATE_MADE_HEADERS})
 
   # Create source groups for IDE organization. source_group(TREE ...) hard-errors on any file
   # outside the tree root, so out-of-root files (generated files in an out-of-source build tree,
@@ -713,6 +733,7 @@ function(cpp_target)
   endif()
 
   _targets_absolute_files(public_files "${args_HEADER_DIR}" ${PUBLIC_SOURCES})
+  list(APPEND public_files ${PUBLIC_MADE_HEADERS})
 
   # Create public source groups. Out-of-root public files get the same flat "Generated
   # Files" grouping as private ones so a generated header never aborts configuration.
@@ -830,6 +851,9 @@ function(cpp_target)
   else()
     message(FATAL_ERROR "cpp_target: Invalid TYPE '${args_TYPE}'. Must be LIBRARY or EXECUTABLE")
   endif()
+  if(public_rules OR private_rules)
+    add_dependencies(${args_TARGET} ${public_rules} ${private_rules})
+  endif()
 
   if(EXISTS "${args_NAMESPACE_ROOT}")
     file(RELATIVE_PATH relative_path_from_root "${args_NAMESPACE_ROOT}" "${CMAKE_CURRENT_LIST_DIR}")
@@ -903,6 +927,9 @@ function(cpp_target)
   if(serves_public)
     list(APPEND _public_include_entries "$<BUILD_INTERFACE:${args_HEADER_DIR}>")
   endif()
+  foreach(dir IN LISTS PUBLIC_MADE_ROOTS)
+    list(APPEND _public_include_entries "$<BUILD_INTERFACE:${dir}>")
+  endforeach()
   foreach(dir IN LISTS PUBLIC_INCLUDES)
     if(dir MATCHES "[$]<")
       list(APPEND _public_include_entries "${dir}")
@@ -928,7 +955,7 @@ function(cpp_target)
     if(serves_private)
       target_include_directories(${args_TARGET} PRIVATE "${args_SOURCE_DIR}")
     endif()
-    target_include_directories(${args_TARGET} PRIVATE ${PRIVATE_INCLUDES})
+    target_include_directories(${args_TARGET} PRIVATE ${PRIVATE_MADE_ROOTS} ${PRIVATE_INCLUDES})
   endif()
   _targets_parse_access_specifier("${context}" "${args_TYPE}" COMPILE_FEATURES ${args_COMPILE_FEATURES})
   foreach(access PUBLIC PRIVATE)
@@ -1021,6 +1048,14 @@ function(cpp_target)
   _targets_parse_platforms(PRIVATE_DEPENDENCIES ${PRIVATE_DEPENDENCIES})
   import_dependencies(${args_TARGET} "${PUBLIC_DEPENDENCIES}")
   import_dependencies(${args_TARGET} "${PRIVATE_DEPENDENCIES}")
+  foreach(dep IN LISTS PUBLIC_DEPENDENCIES PRIVATE_DEPENDENCIES)
+    _targets_find_generator(generator "${args_TARGET}" "${dep}" "")
+    if(generator)
+      message(FATAL_ERROR
+        "${context} lists ${dep} under DEPENDENCIES, which makes files and no library. Put it "
+        "under SOURCES to compile and include them, or under DATA to have them at run time.")
+    endif()
+  endforeach()
   if(args_INTERFACE)
     foreach(key INCLUDES DEFINITIONS COMPILE_FEATURES COPTS LINKOPTS DEPENDENCIES)
       if(PRIVATE_${key})
@@ -1090,7 +1125,7 @@ function(cpp_target)
 
   # Refresh platform-filtered DATA even when the executable does not relink.
   if(args_DATA)
-    _targets_stage_data(${args_TARGET} "${args_SOURCE_DIR}" ${args_DATA})
+    _targets_stage_data("${context}" ${args_TARGET} "${args_SOURCE_DIR}" ${args_DATA})
   endif()
 
   if(args_PRECOMPILE_HEADERS)
@@ -1165,7 +1200,7 @@ function(cpp_target)
     TARGETS_OTHER_PUBLIC "${other_public}"
     TARGETS_OTHER_PRIVATE "${other_private}"
     TARGETS_OTHER_DEPS "${PUBLIC_DEPENDENCIES_OTHER};${PRIVATE_DEPENDENCIES_OTHER}")
-  _targets_check_inputs("${args_TARGET}")
+  _targets_check_inputs("${args_TARGET}" ${public_rules} ${private_rules})
 
   # Generate install/export rules when requested. The public-include wrapping above already made
   # the target export-safe and collected its header directories; this installs the artifact and

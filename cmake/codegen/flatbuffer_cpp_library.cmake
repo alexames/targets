@@ -219,7 +219,7 @@ function(flatbuffer_cpp_library)
     _targets_build_path(output_dir "${output_dir}" "flatbuffer_cpp_library header directory")
     set(generated_header "${output_dir}/${filename}_generated.h")
 
-    _targets_generate(
+    add_custom_command(
       OUTPUT "${generated_header}"
       COMMAND ${FLATC}
         -o "${output_dir}"
@@ -231,6 +231,7 @@ function(flatbuffer_cpp_library)
         "${schema}"
       WORKING_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}"
       COMMENT "Generating FlatBuffers C++ header: ${filename}_generated.h"
+      VERBATIM
     )
 
     list(APPEND all_generated_header_files "${generated_header}")
@@ -244,7 +245,7 @@ function(flatbuffer_cpp_library)
       _targets_build_path(binary_schema_dir "${binary_schema_dir}" "flatbuffer_cpp_library schema directory")
       set(binary_schema "${binary_schema_dir}/${filename}.bfbs")
 
-      _targets_generate(
+      add_custom_command(
         OUTPUT "${binary_schema}"
         COMMAND ${FLATC}
           -b
@@ -257,6 +258,7 @@ function(flatbuffer_cpp_library)
           "${schema}"
         WORKING_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}"
         COMMENT "Generating FlatBuffers binary schema: ${filename}.bfbs"
+        VERBATIM
       )
 
       list(APPEND all_generated_binary_files "${binary_schema}")

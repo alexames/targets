@@ -1447,19 +1447,53 @@ add_test(NAME configure_order COMMAND "${CMAKE_COMMAND}" -Dscenario=order
 set_tests_properties(configure_order PROPERTIES
   PASS_REGULAR_EXPRESSION "'Fallback'[ \t\r\n]+is[ \t\r\n]+declared[ \t\r\n]+already"
   FAIL_REGULAR_EXPRESSION "CMake[ \t\r\n]+Error")
-function(add_configure_error scenario message)
-  add_test(NAME configure_${scenario} COMMAND "${CMAKE_COMMAND}" -Dscenario=${scenario}
-    -S "${CMAKE_CURRENT_LIST_DIR}/integration/configure"
-    -B "${CMAKE_CURRENT_BINARY_DIR}/configure_${scenario}")
+# A scenario of a project in integration/ that has to stop with these words.
+function(add_error_test project scenario message)
+  add_test(NAME ${project}_${scenario} COMMAND "${CMAKE_COMMAND}" -Dscenario=${scenario}
+    "-Drepo=${PROJECT_SOURCE_DIR}" -S "${CMAKE_CURRENT_LIST_DIR}/integration/${project}"
+    -B "${CMAKE_CURRENT_BINARY_DIR}/${project}_${scenario}")
   string(REPLACE " " "[ \t\r\n]+" message "${message}")
-  set_tests_properties(configure_${scenario} PROPERTIES
+  set_tests_properties(${project}_${scenario} PROPERTIES
     PASS_REGULAR_EXPRESSION "${message}" FAIL_REGULAR_EXPRESSION "ACCEPTED")
 endfunction()
-add_configure_error(before_project "call project[(][)] first")
-add_configure_error(bad_switch "WERROR is 'sometimes'")
-add_configure_error(bad_choice "Use one of: PRE_TEST, POST_BUILD")
-add_configure_error(unknown "unexpected arguments: CXX_STANDRD, 20")
-add_configure_error(missing_value "missing values for CXX_STANDARD")
+add_error_test(configure before_project "call project[(][)] first")
+add_error_test(configure bad_switch "WERROR is 'sometimes'")
+add_error_test(configure bad_choice "Use one of: PRE_TEST, POST_BUILD")
+add_error_test(configure unknown "unexpected arguments: CXX_STANDRD, 20")
+add_error_test(configure missing_value "missing values for CXX_STANDARD")
+
+add_test(NAME genrule COMMAND "${CMAKE_COMMAND}" "-Drepo=${PROJECT_SOURCE_DIR}"
+  "-Dwork=${CMAKE_CURRENT_BINARY_DIR}/genrule"
+  -P "${CMAKE_CURRENT_LIST_DIR}/integration/genrule/run.cmake")
+add_error_test(genrule_errors placeholder "unknown placeholder <OUTPU> under ARGUMENTS")
+add_error_test(genrule_errors one_input "needs FOR_EACH, or exactly one file under INPUTS")
+add_error_test(genrule_errors one_output "needs exactly one file under OUTPUTS")
+add_error_test(genrule_errors stem "<STEM> under OUTPUTS, which needs FOR_EACH")
+add_error_test(genrule_errors directory "files below the directory of the rule")
+add_error_test(genrule_errors missing_input "nowhere.txt does not exist")
+add_error_test(genrule_errors missing_script "nowhere.py does not exist")
+add_error_test(genrule_errors folder_input "lists the folder")
+add_error_test(genrule_errors library_input "Library under INPUTS, which makes no file")
+add_error_test(genrule_errors same_output "CMakeLists.h, and so does genrule: 'X' for")
+add_error_test(genrule_errors made_twice "header.h, and so does genrule: 'Header'")
+add_error_test(genrule_errors in_folder "another rule makes all of the folder")
+add_error_test(genrule_errors around_file "makes all of the folder [^,]+, but another rule makes")
+add_error_test(genrule_errors folder_each "OUTPUT_DIRECTORIES under FOR_EACH")
+add_error_test(genrule_errors depfile_apart "uses DEPFILE without LOCAL")
+add_error_test(genrule_errors depfile_untold "does not tell the tool where <DEPFILE> is")
+add_error_test(genrule_errors local_cached "both LOCAL and CACHEABLE")
+add_error_test(genrule_errors no_tool "cannot find its TOOL no-such-program")
+add_error_test(genrule_errors library_tool "Library as its TOOL, which is no program")
+add_error_test(genrule_errors long_tool "3 values under TOOL")
+add_error_test(genrule_errors foreign_tool "needs a host tool or an emulator")
+add_error_test(genrule_errors no_output "genrule requires TARGET, TOOL, and OUTPUTS")
+add_error_test(genrule_errors environment "'NAME' under ENVIRONMENT")
+add_error_test(genrule_errors ambiguous "write ./folder for the file")
+add_error_test(genrule_errors dependency "Header under DEPENDENCIES, which makes files")
+add_error_test(genrule_errors unknown_source "Headers under SOURCES, but there is no file")
+add_error_test(genrule_errors unknown_data "Headers under DATA, but there is no file")
+add_error_test(genrule_errors library_source "Library under SOURCES, which makes no files")
+add_error_test(genrule_errors folder_source "Folder under SOURCES, which has OUTPUT_DIRECTORIES")
 
 add_test(NAME data_staging COMMAND "${CMAKE_COMMAND}" "-Drepo=${PROJECT_SOURCE_DIR}"
   "-Dwork=${CMAKE_CURRENT_BINARY_DIR}/staging"

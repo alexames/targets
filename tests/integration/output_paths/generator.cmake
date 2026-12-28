@@ -1,10 +1,4 @@
+# Say where the tool runs and where it puts its temporary files.
 cmake_minimum_required(VERSION 3.20)
-set(boundary "$ENV{BOUNDARY}")
-foreach(path "${CMAKE_CURRENT_BINARY_DIR}" "$ENV{TMPDIR}")
-  file(TO_CMAKE_PATH "${path}" path)
-  cmake_path(IS_PREFIX boundary "${path}" NORMALIZE inside)
-  if(NOT inside)
-    message(FATAL_ERROR "Generator scratch escaped: ${path}")
-  endif()
-endforeach()
-file(WRITE result.txt "ok")
+file(TO_CMAKE_PATH "$ENV{TMPDIR}" temporary)
+file(WRITE result.txt "${CMAKE_CURRENT_BINARY_DIR}\n${temporary}\n")

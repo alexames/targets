@@ -22,7 +22,6 @@ else()
   targets_inventory(OUTPUT reports/inventory.json)
   targets_codegen(TARGET generate TOOL "${CMAKE_COMMAND}" CACHEABLE
     INPUTS generator.cmake OUTPUTS result.txt
-    ENVIRONMENT "BOUNDARY=${CMAKE_BINARY_DIR}"
     ARGUMENTS -P "${CMAKE_CURRENT_SOURCE_DIR}/generator.cmake")
   add_dependencies(Blob generate)
 endif()

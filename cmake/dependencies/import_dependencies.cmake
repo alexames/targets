@@ -134,7 +134,8 @@ endfunction()
 # exist.
 function(import_dependencies target dependencies)
   foreach(dependency ${dependencies})
-    if(NOT TARGET ${dependency})
+    get_property(label GLOBAL PROPERTY "_targets_label_${dependency}")
+    if(NOT TARGET ${dependency} AND NOT label)
       # "MyProject::Core::Math" -> ["MyProject", "Core", "Math"], of which the middle
       # components are the path and the last is the target name.
       string(REPLACE "::" ";" namespace_list "${dependency}")
@@ -149,7 +150,8 @@ function(import_dependencies target dependencies)
 
         _targets_import_subdirectory_real("${target}" "${relative_dir}")
 
-        if(NOT TARGET ${dependency})
+        get_property(label GLOBAL PROPERTY "_targets_label_${dependency}")
+        if(NOT TARGET ${dependency} AND NOT label)
           message(FATAL_ERROR "Targets: import_dependencies: Target ${target}: Failed to import ${dependency} from ${relative_dir}")
         endif()
       endif()

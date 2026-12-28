@@ -7,13 +7,8 @@ function(_targets_build_path out path label)
     message(FATAL_ERROR "${label} requires a nonempty output path")
   endif()
   get_filename_component(absolute "${path}" ABSOLUTE BASE_DIR "${CMAKE_CURRENT_BINARY_DIR}")
-  _targets_check_output("${CMAKE_BINARY_DIR}" "${absolute}" "${label}")
   set(${out} "${absolute}" PARENT_SCOPE)
-endfunction()
-
-# The cache restore runs in script mode, where CMAKE_BINARY_DIR is the
-# working directory. Pass the configured top-level binary tree explicitly.
-function(_targets_check_output binary absolute label)
+  set(binary "${CMAKE_BINARY_DIR}")
   cmake_path(IS_PREFIX binary "${absolute}" NORMALIZE inside)
   if(NOT inside)
     message(FATAL_ERROR "${label} must stay under CMAKE_BINARY_DIR: ${absolute}")
@@ -46,4 +41,13 @@ function(_targets_check_output binary absolute label)
   if(NOT inside)
     message(FATAL_ERROR "${label} resolves outside CMAKE_BINARY_DIR: ${resolved}")
   endif()
+endfunction()
+
+# Prepare a path for the DEPFILE of a custom command. CMake 3.20 does not evaluate generator
+# expressions there. Without a build type the file is not found, and the command runs in every build.
+function(_targets_depfile OUT_VAR PATH)
+  if(CMAKE_VERSION VERSION_LESS 3.21)
+    string(REPLACE "$<CONFIG>" "${CMAKE_BUILD_TYPE}" PATH "${PATH}")
+  endif()
+  set(${OUT_VAR} "${PATH}" PARENT_SCOPE)
 endfunction()

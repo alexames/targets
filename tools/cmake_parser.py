@@ -191,6 +191,13 @@ class FlatbuffersCppTarget:
 
 
 @dataclasses.dataclass
+class GeneratedFiles:
+    """What a genrule() or targets_codegen() makes, under the names that other files include."""
+    target: str
+    outputs: List[str]
+
+
+@dataclasses.dataclass
 class CMakeScript:
     """Represents a parsed CMake script."""
     tokens: List[Token]
@@ -801,6 +808,15 @@ def read_as_spelled(value: str) -> bool:
     return not any(character in value for character in '$\\;')
 
 
+def names_rule(entry: str) -> bool:
+    """Whether an entry of a file list can be the name of a rule that makes files.
+
+    The rules take an entry without an extension and without a folder for one, unless a file has
+    that name, and so they do with a label such as `MyProject::Shaders::Compiled`.
+    """
+    return "::" in entry or not any(character in entry for character in "./\\<>")
+
+
 # Variables that name the directory of the CMakeLists.txt they are written in.
 # CMAKE_CURRENT_SOURCE_DIR does so only in a file add_subdirectory reached,
 # not in one include() pulled in; every CMakeLists.txt is the former.
@@ -1069,6 +1085,47 @@ def parse_flatbuffer_cpp_library(
         statement=statement,
         unknown_keywords=[tok.value for tok in unknown] if isinstance(unknown, list) else []
     )
+
+
+GENRULE_FLAGS = ["LOCAL", "DEPFILE", "CACHEABLE", "ALL"]
+GENRULE_SINGLE_VALUE = ["TARGET", "WORKING_DIRECTORY"]
+GENRULE_MULTI_VALUE = [
+    "TOOL", "INPUTS", "FOR_EACH", "OUTPUTS", "OUTPUT_DIRECTORIES", "BYPRODUCTS", "ARGUMENTS",
+    "ENVIRONMENT", "DEPENDENCIES",
+]
+
+
+def parse_genrule(statement: Statement) -> GeneratedFiles:
+    """Parse a genrule() or targets_codegen() statement.
+
+    An output that only CMake can name is left out: one that holds a reference, and one that is
+    named after a file under FOR_EACH that is one.
+
+    Raises:
+        CMakeParseError: when TARGET is absent.
+    """
+    args = parse_arguments(statement.arguments, GENRULE_FLAGS, GENRULE_SINGLE_VALUE,
+                           GENRULE_MULTI_VALUE, strict=False)
+
+    def values(keyword: str) -> List[str]:
+        return [strip_quotes(token.value) for token in args.get(keyword) or []]
+
+    if not values("TARGET"):
+        raise CMakeParseError(
+            f"Missing TARGET in {statement.name.value} at line {statement.name.line + 1}")
+    outputs = []
+    for item in values("FOR_EACH") or [None]:
+        for output in values("OUTPUTS") + values("BYPRODUCTS"):
+            if item is not None:
+                folder, _, name = item.rpartition("/")
+                for word, value in (("NAME", name), ("STEM", name.rpartition(".")[0] or name),
+                                    ("DIRECTORY", folder)):
+                    output = output.replace(f"<{word}>", value)
+            if output.startswith("${CMAKE_CURRENT_BINARY_DIR}/"):
+                output = output[len("${CMAKE_CURRENT_BINARY_DIR}/"):]
+            if read_as_spelled(output):
+                outputs.append(output.lstrip("/"))
+    return GeneratedFiles(values("TARGET")[0], outputs)
 
 
 # Every keyword the rules above define. In a value list a token matching one of

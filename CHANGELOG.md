@@ -9,6 +9,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `genrule()` runs a tool to make files, as in Bazel: once, or once for each file of a list, with
+  names of outputs that follow the inputs. The tool can be a Python or CMake script, a program of
+  the project or an interpreter with its script. Rules can make folders whose files only the tool
+  knows, and use dependency files. See [Generating files](docs/GENERATED_FILES.md) (#153).
+- The name of a rule that makes files can stand among `SOURCES` and `DATA`, in
+  `targets_resources`, and among the inputs of another rule. Labels such as
+  `MyProject::Shaders::Compiled` import the directory (#154).
 - `targets_configure` covers every project setting: `HEADER_DIR`, `DEFINITIONS`, `COPTS`,
   `LINKOPTS`, `DEPENDENCIES`, `EDIT_AND_CONTINUE`, `SCAN_FOR_MODULES`, `INCLUDE_CHECKS`,
   `TEST_FRAMEWORK` and `CACHE_BASE_DIR` are new. Switches take an optional `ON` or `OFF`, and
@@ -17,6 +24,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- `targets_codegen` shares its implementation with `genrule()`. It leaves results alone that are
+  equal to the previous ones, so Ninja does not rebuild what uses them, and messages of the tool
+  name the real files.
+- Results of `CACHEABLE` rules count for every configuration. Entries that no build has used for
+  30 days are removed, and the shared libraries of a tool are part of the key.
+  `targets_configure(CODEGEN_CACHE)` selects the folder or turns the cache off (#156).
 - **Breaking:** rules use `CMAKE_CXX_STANDARD` when neither the rule nor `targets_configure` names
   a standard. They used to ignore it and compile as C++23. `CMAKE_CXX_EXTENSIONS` and
   `CMAKE_CXX_STANDARD_REQUIRED` count too (#159).
