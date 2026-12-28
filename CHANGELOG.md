@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- Adding Targets with `add_subdirectory` or `FetchContent` no longer
+  enables its examples and test suite by default, and now makes
+  `cmake/` available on the including project's `CMAKE_MODULE_PATH` so
+  `include(Targets)` works after embedding.
+
 ## [0.15.0] - 2026-12-20
 
 ### Changed

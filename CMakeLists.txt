@@ -13,8 +13,16 @@ project(Targets
 # This CMakeLists.txt is for testing and building examples
 # The library itself is header-only CMake modules
 
-option(TARGETS_BUILD_EXAMPLES "Build example projects" ON)
-option(TARGETS_BUILD_TESTS "Build integration tests" ON)
+if(CMAKE_CURRENT_SOURCE_DIR STREQUAL CMAKE_SOURCE_DIR)
+    set(_targets_top_level ON)
+else()
+    set(_targets_top_level OFF)
+    list(APPEND CMAKE_MODULE_PATH "${CMAKE_CURRENT_SOURCE_DIR}/cmake")
+    set(CMAKE_MODULE_PATH "${CMAKE_MODULE_PATH}" PARENT_SCOPE)
+endif()
+
+option(TARGETS_BUILD_EXAMPLES "Build example projects" ${_targets_top_level})
+option(TARGETS_BUILD_TESTS "Build integration tests" ${_targets_top_level})
 
 # Install CMake modules
 install(
