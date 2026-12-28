@@ -1,5 +1,6 @@
 include_guard(GLOBAL)
 include("${CMAKE_CURRENT_LIST_DIR}/output_paths.cmake")
+include("${CMAKE_CURRENT_LIST_DIR}/package_config.cmake")
 include("${CMAKE_CURRENT_LIST_DIR}/properties.cmake")
 
 # An empty value turns a setting off. Without this, CMake would drop it with a warning.
@@ -218,13 +219,17 @@ function(targets_configure)
     # A package that installs a library has to name the packages that its consumers need, so
     # remember which one an imported target comes from.
     foreach(_targets_entry IN LISTS cfg_DEPENDENCIES)
+      _targets_check_dependency(targets_configure "${_targets_entry}")
+    endforeach()
+    foreach(_targets_entry IN LISTS cfg_DEPENDENCIES)
       get_directory_property(_targets_known IMPORTED_TARGETS)
       separate_arguments(_targets_words UNIX_COMMAND "${_targets_entry}")
       find_package(${_targets_words} REQUIRED)
       get_directory_property(_targets_found IMPORTED_TARGETS)
-      list(REMOVE_ITEM _targets_found ${_targets_known})
+      list(REMOVE_ITEM _targets_found "" ${_targets_known})
+      _targets_portable_dependency(_targets_spec "${_targets_entry}")
       foreach(_targets_item IN LISTS _targets_found)
-        set_property(GLOBAL PROPERTY "_targets_provider_${_targets_item}" "${_targets_entry}")
+        set_property(GLOBAL PROPERTY "_targets_provider_${_targets_item}" "${_targets_spec}")
       endforeach()
     endforeach()
     get_directory_property(_targets_names VARIABLES)

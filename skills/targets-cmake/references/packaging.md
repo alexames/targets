@@ -34,7 +34,7 @@ cd build && cpack -C Release
 | `VERSION`, `COMPATIBILITY` | Default: the version of the project, and `SameMajorVersion`, or `SameMinorVersion` before 1.0 |
 | `LICENSE`, `README` | Files, to `share/<NAME>` |
 | `ARCHIVES` | Generators of CPack: `ZIP`, `TGZ`, `DEB`, `RPM`, `NSIS` |
-| `RUNTIME_DEPENDENCIES AUTO` | Also install shared libraries of other packages that the programs need |
+| `RUNTIME_DEPENDENCIES AUTO` | Also install the shared libraries of other packages that the programs need, and the runtime library of Visual C++ |
 
 - Everything for running a program has the component `Runtime`, and headers, import libraries and the
   config `Development`: `cmake --install build --component Runtime`.
@@ -43,10 +43,10 @@ cd build && cpack -C Release
 - `targets_distribution()` describes archives with several packages, or an installer with a vendor and a
   description. Call it last, in the top-level file.
 - `INSTALL` in `cpp_library()` or `cpp_binary()` is the short form for a project with few libraries. It
-  installs the target into a package that is named after the project. A target that is in a
-  `targets_package()` must not have it.
+  puts the target into a package that is named after the project. `targets_package()` with that `NAME` adds
+  to it. A library with `INSTALL` cannot be in a package of another name.
 - For anything else, add a native `install()` beside it, with a relative `DESTINATION` and one of the two
-  components.
+  components. Archives leave out what has none.
 
 Another project does not need Targets to use the libraries. The first part of the label is the name of
 the package:

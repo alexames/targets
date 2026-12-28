@@ -53,9 +53,10 @@ The build checks each `#include` of a project file, see `INCLUDE_CHECKS` in
 | Message | What to do |
 | --- | --- |
 | `which requires unexported target` ... | An installed library links a library of the project that is not installed. Add it to `LIBRARIES`. |
-| `but it is not known which package that comes from` | Name the package under `DEPENDENCIES` of `targets_package()`, as in `"fmt CONFIG"`. |
+| `but it is not known which package that comes from` | Find the package with `targets_configure(DEPENDENCIES "fmt CONFIG")`, or name it under `DEPENDENCIES` of `targets_package()`. |
 | `but no PUBLIC include directory of the library holds it` | A public header is outside of `HEADER_DIR`. Move it, or add its directory to `INCLUDES PUBLIC`. |
-| `which has INSTALL or EXPORT and so is installed already` | Remove `INSTALL` or `EXPORT` from the rule. The package installs the target. |
+| `which has INSTALL or EXPORT and so belongs to the package` ... | Remove `INSTALL` or `EXPORT` from the rule, or give `targets_package()` the `NAME` of the project. |
+| `has two files for` ... | Two programs have different `DATA` files of one name. Give each a folder with `INTO` in `targets_package()`. |
 | `but no targets_package() has that NAME` | Check the spelling of `PACKAGE` in `targets_package_files()`. |
 
 ## Builds that are not cached

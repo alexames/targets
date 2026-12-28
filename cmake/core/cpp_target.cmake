@@ -1286,6 +1286,6 @@ function(_targets_add_cpp_target rule)
   _targets_check_inputs("${args_TARGET}" ${rules})
 
   if(_do_install)
-    _targets_plan_install("${args_TARGET}" "${_export_set}")
+    _targets_install_rule("${args_TARGET}" "${_export_set}")
   endif()
 endfunction()

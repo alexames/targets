@@ -30,7 +30,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `embed_binary` did not know them.
 - `targets_package` describes a whole package: `FILES`, `DIRECTORIES` and the files of rules,
   `INTO <folder>` for where they go, `EXCLUDE` for what to leave out, and `ARCHIVES` for `cpack`.
-  `BINARIES` also takes plugins and programs of other packages (#166).
+  `BINARIES` also takes plugins and programs of other packages. A call can add to the package that the
+  rules with `INSTALL` make (#166).
+- `targets_distribution(CONTACT)`, which `DEB` packages need.
 - A skill for coding agents, [`targets-cmake`](skills/targets-cmake/SKILL.md), which covers rules,
   generated files, configuration, packages and errors. It is available as a plugin of Claude Code, with
   `gh skill install`, and through `targets_deploy_skills()`, which keeps it up to date in `.claude/skills`
@@ -48,6 +50,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `INSTALL` and `EXPORT` install the same files as `targets_package`. Programs bring their `DATA` and
   the shared libraries of the build, everything has the component `Runtime` or `Development`, and
   installed programs find their libraries (#167).
+- `EXPORT_NAME` is all that follows the name of the package. The former names still work.
+- Archives hold every component that `targets_package_files` adds to their packages.
 - `targets_package_files` can come before `targets_package`. A package that nothing declares is an
   error, and so is a file that does not exist (#168).
 - `targets_codegen` shares its implementation with `genrule()`. It leaves results alone that are
@@ -130,12 +134,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - MSVC builds under a path with non-ASCII characters no longer fail the include check.
 - The include check accepts a file by another case where the file system does, also on Windows drives
   in WSL.
-- A public header outside `HEADER_DIR` is installed under each name that `INCLUDES PUBLIC`
-  gives it. One that no public directory holds is an error. It used to be left out silently.
+- Users of a package can include a public header by each name that `HEADER_DIR` and `INCLUDES PUBLIC`
+  give it. A header that no public directory holds is an error. It used to be left out silently.
 - The config of a package finds the external packages that its libraries need. Without them,
-  `find_package` failed in projects that did not find them first (#165).
+  `find_package` failed in projects that did not find them first (#165). This includes the package behind a
+  shared library that only another shared library uses, because the linker on Linux asks for it.
 - `targets_package(RUNTIME_DEPENDENCIES AUTO)` no longer ships `kernel32.dll` and other DLLs of
-  Windows.
+  Windows, and takes the runtime library of Visual C++ from the folder that Visual Studio has for it. It no
+  longer stops if several programs use the same DLL of another package.
+- `targets_package(DEPENDENCIES)` takes ranges of versions, such as `"fmt 10...<12 CONFIG"`.
+- Scripts in the `DIRECTORIES` of a package stay executable.
+- A library without public headers can be used from a package that has no `include` folder.
 - `LICENSE LICENSE` and `README README` work. The usage text of the port is valid again, and the test
   suite builds the complete examples of the documentation (#170).
 - `targets_validate(NO_ABSOLUTE_INSTALL_PATHS)` reports library files, too.

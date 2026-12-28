@@ -16,7 +16,7 @@
 | has `PRIVATE` in a `cpp_binary()` or `cpp_test()` | delete the word. These lists are [plain](API.md#public-and-private). This works with 0.15.0, too. |
 | sets `CMAKE_CXX_STANDARD` | check that it is the one you want. The rules used to ignore it and to compile as C++23. |
 | installs data or shared libraries of a program itself | remove those `install()` rules if the program has `INSTALL`. See [packages](#packages). |
-| installs the component `Unspecified` | install `Runtime` and `Development` instead. |
+| installs the component `Unspecified` | install `Runtime` and `Development` instead, or set `CMAKE_INSTALL_DEFAULT_COMPONENT_NAME`. |
 | uses targets named `_headers_...`, or a folder of that name | use the headers themselves. They are no longer copied into the build directory. |
 | has a file next to its headers with the name of a standard header, such as `VERSION` | move one of them. The folder of the headers is on the include path now, and Windows and macOS ignore case. |
 | calls `target_include_directories()` for a rule, and builds with Visual Studio | declare the headers that it includes from there. Only builds with Ninja and Makefiles used to report them. |
@@ -66,11 +66,22 @@ The schema rules and `embed_binary()` work the same way now:
 
 - Before 1.0, a package satisfies only requests for the same minor version: 1.2 for 1.0, but not 0.2 for
   0.1. `COMPATIBILITY SameMajorVersion` in `targets_package()` keeps the former rule.
-- `INSTALL` on a program also installs its `DATA` and the shared libraries that it needs.
-- What `INSTALL` and `EXPORT` install has the components `Runtime` and `Development`. It had none.
+- `INSTALL` on a program also installs its `DATA` and the shared libraries that it needs. Programs with
+  different files of one name cannot share `bin`. Remove `INSTALL` there, and give each a folder with
+  `targets_package(BINARIES INTO <folder> <program> ...)`.
+- What `INSTALL` and `EXPORT` install has the components `Runtime` and `Development`, unless the project
+  sets `CMAKE_INSTALL_DEFAULT_COMPONENT_NAME`.
 - The config finds external packages by itself. Remove `find_dependency()` calls that you added, or
   keep them in `DEPENDENCIES` if they ask for a version.
+- A slash at the end of a folder counts: `targets_package_files(DIRECTORIES Templates/)` installs the files
+  in it. Without the slash, it installs the folder.
 - `targets_package_files()` stops if the package does not exist, or a file.
+- Archives hold every component of their packages, also one that only `targets_package_files(COMPONENT)`
+  names.
+- `EXPORT_NAME` is all that follows the name of the package, as in `Engine::mixer`. It used to replace the
+  last part of the label. The former names still work.
+- `RUNTIME_DEPENDENCIES AUTO` takes the runtime library of Visual C++ from the folder that Visual Studio
+  has for it, and nothing else from the folder of Windows.
 
 ## Upgrading from 0.13.0
 

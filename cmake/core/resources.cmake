@@ -14,13 +14,14 @@ function(_targets_relative_destination path)
 endfunction()
 
 # Stop if two different files get the same place. key says which set of places path belongs to.
+# ARGN can add advice.
 function(_targets_claim key path source)
   string(SHA256 slot "${key}/${path}")
   _targets_property(previous GLOBAL PROPERTY "_targets_path_${slot}")
   if(previous AND NOT previous STREQUAL source)
     message(FATAL_ERROR
       "${context} has two files for ${path}: ${previous} and ${source}. Give one of them another "
-      "name or folder.")
+      "name or folder. ${ARGN}")
   endif()
   set_property(GLOBAL PROPERTY "_targets_path_${slot}" "${source}")
 endfunction()
@@ -100,6 +101,7 @@ function(targets_resources)
   if(NOT count)
     set(count 0)
   endif()
+  math(EXPR first "${count}+1")
   foreach(name list files folders stamps generators)
     set(${name} "")
   endforeach()
@@ -136,6 +138,7 @@ function(targets_resources)
       _targets_add_resource(${kind} "${src}" "${name}")
     endforeach()
   endforeach()
+  _targets_install_later_data("${item}" ${first})
 
   # The name does not depend on the entries, so that a build finds the copies of the last one.
   _targets_property(call TARGET "${item}" PROPERTY TARGETS_RESOURCE_CALLS)

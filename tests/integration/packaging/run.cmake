@@ -16,6 +16,7 @@ endfunction()
 # The names that a platform gives to what a target builds.
 if(CMAKE_HOST_WIN32)
   set(app bin/App.exe)
+  set(viewer bin/Viewer.exe)
   set(packer tools/Packer.exe tools/gluer.exe)
   set(core lib/Core.lib)
   set(math bin/Math.dll lib/Math.lib)
@@ -30,6 +31,7 @@ else()
     set(suffix .dylib)
   endif()
   set(app bin/App)
+  set(viewer bin/Viewer)
   set(packer tools/Packer tools/gluer)
   set(core lib/libCore.a)
   set(math lib/libMath${suffix})
@@ -48,7 +50,7 @@ set(basic ${app} bin/greeting.txt bin/sines.txt bin/tables/de.txt bin/tables/en.
   include/math_export.h include/traits/traits.h lib/cmake/Engine/EngineConfig.cmake
   lib/cmake/Engine/EngineConfigVersion.cmake lib/cmake/Engine/EngineTargets-release.cmake
   lib/cmake/Engine/EngineTargets.cmake)
-set(runtime ${app} ${packer} ${secret} ${plugin} ${tool_libraries} ${system}
+set(runtime ${app} ${viewer} ${packer} ${secret} ${plugin} ${tool_libraries} ${system}
   bin/greeting.txt bin/run.sh bin/sines.txt bin/tables/de.txt bin/tables/en.txt
   share/Engine/LICENSE share/Engine/README share/Engine/news.txt
   share/extra/assets/a.png share/extra/assets/deep/b.png
@@ -60,6 +62,13 @@ function(expect title prefix)
   file(GLOB_RECURSE found LIST_DIRECTORIES FALSE RELATIVE "${prefix}" "${prefix}/*")
   set(wanted ${ARGN})
   list(REMOVE_DUPLICATES wanted)
+  # Which parts the runtime library of a compiler has depends on its version.
+  set(compiler ${found})
+  list(FILTER compiler INCLUDE REGEX "/(msvcp|vcruntime|concrt|vcomp)[0-9][^/]*[.]dll$")
+  if(compiler)
+    list(REMOVE_ITEM found ${compiler})
+  endif()
+  set(compiler "${compiler}" PARENT_SCOPE)
   set(missing ${wanted})
   list(REMOVE_ITEM missing ${found})
   set(surplus ${found})
@@ -142,8 +151,13 @@ else()
   list(APPEND runtime ${math})
 endif()
 expect("runtime" "${root}/runtime" ${runtime})
+# Windows comes without the runtime library of MSVC, so RUNTIME_DEPENDENCIES AUTO adds it.
+file(STRINGS "${build}/CMakeCache.txt" msvc REGEX "^CMAKE_LINKER:.*[/\\]link[.]exe$")
+if(msvc AND NOT compiler MATCHES "bin/vcruntime")
+  message(FATAL_ERROR "The package has no runtime library: ${compiler}")
+endif()
 file(RENAME "${root}/runtime" "${root}/moved-runtime")
-foreach(program IN LISTS app packer)
+foreach(program IN LISTS app viewer packer)
   start("${root}/moved-runtime" ${program})
 endforeach()
 consume("${root}/full" 1.2 0.5 1.4 2.0)

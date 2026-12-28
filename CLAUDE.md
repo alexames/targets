@@ -47,9 +47,11 @@ call.
   and `tools/compile_checked.py` (a launcher per compile).
 - `cmake/core/rules.cmake` contains targets_test, validation and helpers for custom rules.
 - `cmake/dependencies/` implements same-project import and discovery.
-- `cmake/core/resources.cmake` handles data staging. `install_export.cmake` installs targets
-  for INSTALL and EXPORT and for `targets_package`, which lives in package.cmake together with
-  archives. The work happens at the end of a directory.
+- `cmake/core/resources.cmake` handles data staging.
+- `cmake/core/install_export.cmake` installs targets for INSTALL and EXPORT and for
+  `targets_package`, which lives in package.cmake together with archives. Each installs at the
+  call. What needs the whole project happens at its end: package_config.cmake describes the
+  packages and writes one config for each. `install_dlls.cmake` runs during the installation.
 - `cmake/utils/` contains binary embedding, compiler caching and maintenance helpers.
 - `tools/` contains the scripts of the build and optional ones for maintenance. Check keyword
   coverage in cmake_parser.py on API changes.
@@ -72,7 +74,8 @@ python -B -m unittest discover -s tools
 ```
 
 CI covers Windows (Visual Studio and Ninja), Linux, macOS, the minimum versions of CMake and
-Python, and real schema compilers and Google Test. Guard newer features. Preserve native CMake behavior and existing rule defaults.
+Python, and real schema compilers and Google Test. Guard newer features. Preserve native CMake
+behavior and existing rule defaults.
 
 ## Conventions
 

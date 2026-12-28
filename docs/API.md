@@ -932,19 +932,26 @@ install a target in the same way:
 | --- | --- | --- |
 | Programs and DLLs | `bin` | `Runtime` |
 | Other shared libraries | `lib` | `Runtime` |
-| `DATA` | `bin` | `Runtime` |
+| `DATA` of what is installed | `bin` | `Runtime` |
 | Static libraries and import libraries | `lib` | `Development` |
 | `PUBLIC` headers, by the name that they are included by | `include` | `Development` |
 | `MyProjectConfig.cmake`, its version file and the exported targets | `lib/cmake/MyProject` | `Development` |
 
-- The folders are those of `GNUInstallDirs`, such as `CMAKE_INSTALL_BINDIR`.
-- A program brings the shared libraries of the build that it needs. It finds them wherever the
-  folder is moved.
-- The config finds the packages that provide the external libraries, so consumers do not have to.
+- The folders are those of `GNUInstallDirs`, such as `CMAKE_INSTALL_BINDIR`, with their values at the
+  rule. `CMAKE_INSTALL_DEFAULT_COMPONENT_NAME` replaces both components if the project sets it.
+- A program brings the shared libraries of the build that it links, and finds them wherever the folder is
+  moved. List one that only a generator expression names under `BINARIES` of
+  [`targets_package()`](#targets_package).
+- The config finds the packages that provide the external libraries, so consumers do not have to. CMake
+  warns if it cannot tell which package that is.
 - **`EXPORT <set>`** implies `INSTALL` and names the export set. It is `<Project>Targets` by default.
   A project has one config for all of its sets. A program is only exported with `EXPORT`.
-- The rules take effect at the end of the `CMakeLists.txt`, so what `target_*` commands add to the
-  library there counts too.
+- A rule counts from its call on, like `install()` itself: an `install(CODE)` after it finds the file. What
+  `target_*` commands and `targets_resources()` add to the target later is part of the package, too.
+- An embedded project installs its package along with yours. `add_subdirectory(engine EXCLUDE_FROM_ALL)`
+  leaves it out, except for the shared libraries that your programs need.
+- Two programs whose `DATA` has different files of the same name cannot share `bin`. `INTO` in
+  `targets_package()` gives each its own folder.
 
 ### Describing a package
 
@@ -1006,22 +1013,28 @@ targets_package(
 | Argument | |
 | --- | --- |
 | `NAME` | The name for `find_package()`. It also replaces the first part of the labels: `MyProject::Audio::Mixer` in the package `Engine` is `Engine::Audio::Mixer`. Required. |
-| `LIBRARIES` | Libraries for other projects to link, with their `PUBLIC` headers. What consumers need to link them has to be in this list or in another package. CMake stops if something is missing. |
+| `LIBRARIES` | Libraries for other projects to link, with their `PUBLIC` headers. What consumers need to link them has to be in this list or in another package. CMake stops if something is missing. The headers of an `add_library()` belong under `FILES`, and a library with a `FILE_SET`, such as C++ modules, needs an `install(TARGETS)` of its own. |
 | `BINARIES` | Programs, with their `DATA` and the shared libraries of the build that they need. A shared library under `BINARIES` is a plugin: it comes without headers. Programs can also come from a package, such as `flatbuffers::flatc`. |
-| `FILES`, `DIRECTORIES`, `PROGRAMS` | Anything else. `PROGRAMS` are files to run, such as shell scripts. The name of a [rule](GENERATED_FILES.md) stands for what it makes, which keeps its folders. A directory keeps its name. With a slash at the end, as in `Assets/`, only its contents are installed. |
+| `FILES`, `DIRECTORIES`, `PROGRAMS` | Anything else. `PROGRAMS` are files to run, such as shell scripts. The name of a [rule](GENERATED_FILES.md) stands for what it makes, which keeps its folders. A directory keeps its name. With a slash at the end, as in `Assets/`, only its contents are installed. A file that is called like an argument needs a path, as in `./LICENSE`. |
 | `INTO` | The folder of the package for the entries after it. At first it is `bin` for `BINARIES` and `PROGRAMS`, and `share/<NAME>` for `FILES` and `DIRECTORIES`. |
 | `EXCLUDE` | Files and folders to leave out of `DIRECTORIES`, such as `"*.psd"`. |
-| `DEPENDENCIES` | Packages for the config to find first, each in quotes, such as `"fmt 10 CONFIG"`. The config finds the packages behind the exported libraries by itself, without a version. List one to set the version or components, or when CMake cannot tell which package provides a target, which stops with a message. |
+| `DEPENDENCIES` | Packages for the config to find first, each in quotes, such as `"fmt 10 CONFIG"`. The config finds the packages behind the exported libraries by itself, without a version. List one to set the version or components, or when CMake cannot tell which package provides a target, which stops with a message. If only your build needs a library, write `$<BUILD_INTERFACE:Some::library>` in the rule instead. |
 | `VERSION` | Default: the version of the project. |
 | `COMPATIBILITY` | The requests that the version satisfies, as for CMake's `write_basic_package_version_file()`. Default: `SameMinorVersion` before 1.0, when a minor version may break its users, and `SameMajorVersion` from then on. |
 | `LICENSE`, `README` | Go to `share/<NAME>`, and into the archives. |
-| `ARCHIVES` | The [CPack generators](https://cmake.org/cmake/help/latest/manual/cpack-generators.7.html) that `cpack` uses, such as `ZIP`, `TGZ`, `DEB` or `NSIS`. One package of a build can have it. Without effect if another project embeds this one. |
-| `RUNTIME_DEPENDENCIES AUTO` | Also install the shared libraries of other packages that the programs need, except for those of the system. This needs CMake 3.21 and a build for the same system. `RUNTIME_SEARCH_DIRS` helps to find them, and `RUNTIME_EXCLUDE_REGEXES` leaves some out by their path. Check that you may redistribute them. |
+| `ARCHIVES` | The [CPack generators](https://cmake.org/cmake/help/latest/manual/cpack-generators.7.html) that `cpack` uses, such as `ZIP`, `TGZ`, `DEB` or `NSIS`. One package of a build can have it. Without effect if another project embeds this one. `DEB` needs `CPACK_PACKAGE_CONTACT`, the person who maintains the package. |
+| `RUNTIME_DEPENDENCIES AUTO` | Also install the shared libraries of other packages that the programs need, except for those of the system. On Windows, this includes the runtime library of Visual C++, which not every computer has. It needs CMake 3.21 and a build for the same system. `RUNTIME_SEARCH_DIRS` helps to find the files, and `RUNTIME_EXCLUDE_REGEXES` leaves some out by their name or path. Check that you may redistribute them. |
 | `RUNTIME_COMPONENT`, `DEVELOPMENT_COMPONENT` | Other names for the components `Runtime` and `Development`. `cmake --install build --component Runtime` leaves out what only developers need. |
 | `SYMBOLS_COMPONENT` | A component for the `.pdb` files of MSVC, which are left out otherwise. |
 
-All lists accept [platform keywords](#platform-conditional-entries). Everything is an ordinary
-`install()` rule, so further ones can stand beside it.
+All lists accept [platform keywords](#platform-conditional-entries). Scripts stay executable on Linux and
+macOS.
+
+Several calls with one `NAME` describe a package together, and so do rules with `INSTALL` or `EXPORT` in the
+project of that name. For example, the libraries can have `INSTALL`, and a call adds data and archives.
+
+Everything is an ordinary `install()` rule, so further ones can stand beside it. Give them one of the
+components, because an archive holds only what has a component of its package.
 
 ### `targets_package_files()`
 
@@ -1058,6 +1071,7 @@ targets_distribution(
     [GENERATORS <generator>...]
     [VERSION <version>]
     [VENDOR <name>]
+    [CONTACT <name-and-address>]
     [DESCRIPTION <text>]
     [LICENSE <file>]
     [README <file>]
@@ -1069,10 +1083,11 @@ targets_distribution(
 | `PACKAGES` | The packages to include, with all of their components but the symbols. Default: everything that the build installs. |
 | `COMPONENTS` | A choice of components instead. Packages that share the name of a component travel together. |
 | `GENERATORS` | As `ARCHIVES` above. CMake stops if the tool for `NSIS`, `DEB` or `RPM` is missing. |
+| `CONTACT` | The person who maintains the package, such as `"Jane Doe <jane@example.com>"`. `DEB` needs one. |
 
-`CPACK_*` variables that are set before the call take precedence. Archives have no folder around
-their files. `set(CPACK_COMPONENT_INCLUDE_TOPLEVEL_DIRECTORY ON)` adds one, which does not work for
-`DEB` and `RPM`.
+`CPACK_*` variables that are set before the call take precedence. The call includes CPack, so the project
+must not do that itself. An archive of `PACKAGES` or `COMPONENTS` has no folder around its files.
+`set(CPACK_COMPONENT_INCLUDE_TOPLEVEL_DIRECTORY ON)` adds one, which does not work for `DEB` and `RPM`.
 
 ## Inspection
 

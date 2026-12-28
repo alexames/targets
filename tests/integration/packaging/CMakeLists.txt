@@ -40,6 +40,7 @@ else()
     LIBRARIES Engine::Core::Core Engine::Math::Math Engine::Traits::Traits
     BINARIES
       Engine::App::App
+      Engine::Viewer::Viewer
       INTO tools Engine::Packer::Packer glue::gluer
       INTO lib/plugins Engine::Plugin::Plugin
     ${scan}

@@ -1505,11 +1505,14 @@ add_test(NAME packaging COMMAND "${CMAKE_COMMAND}" "-Drepo=${PROJECT_SOURCE_DIR}
   "-Dwork=${CMAKE_CURRENT_BINARY_DIR}/packaging"
   -P "${CMAKE_CURRENT_LIST_DIR}/integration/packaging/run.cmake")
 add_error_test(packaging_errors nothing "requires NAME, and LIBRARIES, BINARIES, FILES")
-add_error_test(packaging_errors unknown_provider "Name that package, as in DEPENDENCIES \"Strange")
-add_error_test(packaging_errors unknown_provider_short "users need Strange::thing, but it is not")
+add_error_test(packaging_errors unknown_provider "Name the package under DEPENDENCIES, as in \"<package>")
 add_error_test(packaging_errors bad_dependency "invalid entry 'a[)]message[(]b' under DEPENDENCIES")
 add_error_test(packaging_errors unknown_package "The packages of this build: Engine")
-add_error_test(packaging_errors twice "Engine is declared twice")
+add_error_test(packaging_errors name "so it cannot contain /")
+add_error_test(packaging_errors two_versions "has VERSION 2.1, but 2.0 in an earlier call")
+add_error_test(packaging_errors two_projects "another project of this build, in .*, exports a")
+add_error_test(packaging_errors split_dependency "has the entry '10' under DEPENDENCIES")
+add_error_test(packaging_errors split_requirement "targets_configure has the entry '10' under")
 add_error_test(packaging_errors both_ways "Core, which has INSTALL or EXPORT")
 add_error_test(packaging_errors same_place "Engine has two files for share/Engine/core.cpp")
 add_error_test(packaging_errors missing_file "nowhere.txt does not exist")
@@ -1517,6 +1520,7 @@ add_error_test(packaging_errors folder_as_file "It belongs under DIRECTORIES")
 add_error_test(packaging_errors file_as_folder "It belongs under FILES")
 add_error_test(packaging_errors target_as_file "Programs belong under BINARIES")
 add_error_test(packaging_errors into_nothing "INTO without a folder under FILES")
+add_error_test(packaging_errors into_empty "INTO without a folder under FILES. INTO [.] is the top")
 add_error_test(packaging_errors into_outside "Name a folder inside the package")
 add_error_test(packaging_errors into_libraries "INTO under LIBRARIES")
 add_error_test(packaging_errors unknown_target "there is no target of that name so far")
@@ -1529,6 +1533,7 @@ add_error_test(packaging_errors left_out "requires unexported target Base")
 add_error_test(packaging_errors component "which is a keyword of install[(]TARGETS[)]")
 add_error_test(packaging_errors scan "The only value is AUTO")
 add_error_test(packaging_errors two_archives "targets_distribution[(]PACKAGES Engine Tools[)]")
+add_error_test(packaging_errors own_cpack "calls include[(]CPack[)] itself")
 add_error_test(packaging_errors two_distributions "is the second distribution of this build")
 add_error_test(packaging_errors unknown_distribution "The packages so far: Engine")
 add_error_test(packaging_errors absolute_library "other.lib among its libraries")
@@ -1538,6 +1543,10 @@ add_test(NAME target_creation COMMAND "${CMAKE_COMMAND}"
 add_test(NAME platform_lists COMMAND "${CMAKE_COMMAND}" "-Drepo=${PROJECT_SOURCE_DIR}"
   "-Dwork=${CMAKE_CURRENT_BINARY_DIR}/platform_lists"
   -P "${CMAKE_CURRENT_LIST_DIR}/integration/platform_lists/run.cmake")
+
+add_test(NAME install_rules COMMAND "${CMAKE_COMMAND}" "-Drepo=${PROJECT_SOURCE_DIR}"
+  "-Dwork=${CMAKE_CURRENT_BINARY_DIR}/install_rules"
+  -P "${CMAKE_CURRENT_LIST_DIR}/integration/install_rules/run.cmake")
 
 add_test(NAME cache_names COMMAND "${CMAKE_COMMAND}" "-Drepo=${PROJECT_SOURCE_DIR}"
   "-Dwork=${CMAKE_CURRENT_BINARY_DIR}/cache_names"

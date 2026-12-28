@@ -103,8 +103,8 @@ function(targets_validate)
     "NO_CYCLES;NO_TEST_DEPENDENCIES;NO_UNRESOLVED_DEPENDENCIES;NO_ABSOLUTE_INSTALL_PATHS" "" "")
   _targets_check(targets_validate check)
   if(check_NO_ABSOLUTE_INSTALL_PATHS)
-    # INSTALL and EXPORT take effect at the end of a directory.
-    cmake_language(DEFER CALL _targets_validate_install_paths)
+    # INSTALL and EXPORT complete the include directories at the end of the project.
+    _targets_at_end_of_project(_targets_validate_install_paths)
   endif()
   targets_get_targets(OUTPUT items)
   foreach(item IN LISTS items)
