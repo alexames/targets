@@ -118,6 +118,9 @@ endfunction()
 # Resolve a path among the inputs of a rule. A relative one is a file of the source directory, or
 # what an earlier rule of this directory makes.
 function(_targets_input_path OUT_VAR CONTEXT KEYWORD ENTRY)
+  if(ENTRY MATCHES "^~" AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/${ENTRY}")
+    set(ENTRY "./${ENTRY}")  # CMake takes this for a home directory.
+  endif()
   get_filename_component(path "${ENTRY}" ABSOLUTE)
   if(NOT IS_ABSOLUTE "${ENTRY}" AND NOT EXISTS "${path}")
     get_filename_component(made "${ENTRY}" ABSOLUTE BASE_DIR "${CMAKE_CURRENT_BINARY_DIR}")
@@ -765,7 +768,7 @@ function(_targets_declared_files FILES_VAR RULES_VAR CONTEXT KEYWORD ITEM PATTER
     _targets_split_generators(path rule "${CONTEXT}" ${KEYWORD} "${ITEM}" "${root}" "${entry}")
     list(APPEND rules ${rule})
     if(path)
-      if(NOT IS_ABSOLUTE "${path}" AND EXISTS "${root}/${path}")
+      if(EXISTS "${root}/${path}")
         set(path "${root}/${path}")
       endif()
       _targets_input_path(path "${CONTEXT}" ${KEYWORD} "${path}")

@@ -62,6 +62,9 @@ function(embed_binary)
   endif()
   # The namespace reaches the header guard, where "::" is not spellable.
   string(REPLACE "::" "_" guard "${args_NAMESPACE}")
+  # One declaration of nested namespaces needs C++17.
+  string(REPLACE "::" " { namespace " opening "${args_NAMESPACE}")
+  string(REGEX REPLACE "[^:]+(::)?" "}" closing "${args_NAMESPACE}")
 
   set(context "embed_binary: '${args_TARGET}'")
   _targets_build_path(output "${args_OUTPUT_DIR}" "embed_binary OUTPUT_DIR")
@@ -96,12 +99,12 @@ function(embed_binary)
 
 #include <cstddef>
 
-namespace ${args_NAMESPACE} {
+namespace ${opening} {
 
 extern const unsigned char ${identifier}_data[];
 extern const std::size_t ${identifier}_size;
 
-} // namespace ${args_NAMESPACE}
+${closing} // namespace ${args_NAMESPACE}
 
 #endif // ${guard}_${identifier}_H
 ")

@@ -295,7 +295,6 @@ flatbuffer_cpp_library(
         schemas/player.fbs
         schemas/world.fbs
     SCHEMA_ROOT_DIR schemas
-    INCLUDE_PREFIX game
     DEPENDENCIES Engine::Core::CoreSchemas
 )
 ```
@@ -304,7 +303,7 @@ flatbuffer_cpp_library(
 | --- | --- |
 | `SCHEMAS` | The `.fbs` files, and rules that make some. Required. |
 | `SCHEMA_ROOT_DIR` | Where the names in `include` statements start. A schema `Game/Player.fbs` in there becomes `#include "Game/Player_generated.h"`. Default: `SOURCE_ROOT` of the project. |
-| `INCLUDE_PREFIX` | A folder in front of these names, as in `#include "game/player_generated.h"`. |
+| `INCLUDE_PREFIX` | A folder in front of these names. With `game`, C++ files say `#include "game/player_generated.h"`. `flatc` puts it in front of every schema that these ones include, so the libraries under `DEPENDENCIES` have to have the same one. |
 | `DEPENDENCIES` | The libraries whose schemas these ones include. Linked `PUBLIC`. |
 | `FLAGS` | Flags for `flatc`, instead of `--scoped-enums --gen-object-api --keep-prefix`. |
 | `BINARY_SCHEMAS_DIR` | Where the binary schemas (`.bfbs`) go. Default: `flatbuffers` in the build directory of the project. The property `FLATBUFFERS_BINARY_SCHEMAS` of the target lists them. |
@@ -353,7 +352,7 @@ grpc_cpp_library(
 | --- | --- |
 | `PROTOS` | The `.proto` files, and rules that make some. Required. |
 | `PROTO_ROOT_DIR` | Where the names in `import` statements start. It has to hold all of the files. A schema `people/person.proto` in there becomes `#include "people/person.pb.h"`. Default: the directory of the `CMakeLists.txt`. |
-| `IMPORT_DIRS` | Further folders to look for imports in. |
+| `IMPORT_DIRS` | Further folders to look for imports in, for schemas that no library here is made from. |
 | `DEPENDENCIES` | The libraries whose schemas these ones import. Linked `PUBLIC`. |
 | `FLAGS` | Additional flags for `protoc`. |
 | `NAMESPACE_ROOT` | As for `cpp_library()`. |

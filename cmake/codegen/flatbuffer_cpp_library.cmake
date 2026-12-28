@@ -153,17 +153,22 @@ function(flatbuffer_cpp_library)
     list(APPEND files_${directory} "${schema}")
   endforeach()
 
-  # The dependencies publish the directories that their schemas are named from.
+  # The dependencies publish the directories that their schemas are named from, and those of
+  # their own dependencies, whose schemas flatc reads as well.
   set(roots "")
+  set(indirect "")
   foreach(dependency IN LISTS args_DEPENDENCIES)
     if(TARGET "${dependency}")
       get_property(published TARGET "${dependency}" PROPERTY FLATBUFFERS_SCHEMA_DIR)
       list(APPEND roots ${published})
+      get_property(published TARGET "${dependency}" PROPERTY TARGETS_SCHEMA_ROOTS)
+      list(APPEND indirect ${published})
     endif()
   endforeach()
-  list(APPEND roots ${own_roots})
+  list(APPEND roots ${own_roots} ${indirect})
   list(REMOVE_DUPLICATES roots)
-  _targets_schema_inputs(inputs "${context}" "${schemas}" "${args_DEPENDENCIES}" ${roots})
+  _targets_schema_inputs(inputs "${context}" "${schemas}" "${args_DEPENDENCIES}" "" "${outside}"
+    ${roots})
   _targets_option_inputs(named ${args_FLAGS} ${args_BINARY_SCHEMA_FLAGS})
   set(search "")
   foreach(directory IN LISTS roots)
@@ -217,6 +222,7 @@ function(flatbuffer_cpp_library)
   _targets_record_files("${args_TARGET}" ${binaries})
   set_target_properties("${args_TARGET}" PROPERTIES
     FLATBUFFERS_SCHEMA_DIR "${own_roots}"
+    TARGETS_SCHEMA_ROOTS "${roots}"
     FLATBUFFERS_BINARY_SCHEMAS "${binaries}"
     TARGETS_GENERATED_FILES "${headers};${binaries}")
 endfunction()

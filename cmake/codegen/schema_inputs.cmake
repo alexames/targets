@@ -56,11 +56,12 @@ endfunction()
 # The compilers run in CMAKE_BINARY_DIR. There, all paths into the source tree start alike, and
 # protoc takes a schema only if its path starts like that of a folder that it searches.
 
-# Set OUT_VAR to the schemas that a compiler may read for FILES: those and all that the
-# dependencies are made from. It runs in a folder with nothing else, so an undeclared import
-# cannot go unnoticed. ARGN lists the directories that it searches. Looking for the imports here
-# as well says which declaration is missing, and does so before the build.
-function(_targets_schema_inputs OUT_VAR CONTEXT FILES DEPENDENCIES)
+# Set OUT_VAR to the schemas that a compiler may read for FILES: those, all that the dependencies
+# are made from, and what they import from IMPORT_DIRS. It runs in a folder with nothing else, so
+# an undeclared import cannot go unnoticed. ARGN lists the directories that it searches. Looking
+# for the imports here as well says which declaration is missing, and does so before the build.
+# OUTSIDE lists those of the FILES whose code no schema from another directory can include.
+function(_targets_schema_inputs OUT_VAR CONTEXT FILES DEPENDENCIES IMPORT_DIRS OUTSIDE)
   set(allowed ${FILES})
   set(closure ${FILES})
   foreach(dep IN LISTS DEPENDENCIES)
@@ -69,10 +70,16 @@ function(_targets_schema_inputs OUT_VAR CONTEXT FILES DEPENDENCIES)
       get_property(all TARGET "${dep}" PROPERTY TARGETS_SCHEMA_INPUTS)
       list(APPEND allowed ${direct})
       list(APPEND closure ${all})
+      if(OUTSIDE AND direct)
+        list(REMOVE_ITEM OUTSIDE ${direct})
+      endif()
     endif()
   endforeach()
   list(REMOVE_DUPLICATES closure)
-  set(${OUT_VAR} "${closure}" PARENT_SCOPE)
+  if(IMPORT_DIRS)
+    # Which files the compiler needs from there depends on the text of the schemas.
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${FILES})
+  endif()
 
   # A link can give a file two names.
   set(real "")
@@ -82,7 +89,9 @@ function(_targets_schema_inputs OUT_VAR CONTEXT FILES DEPENDENCIES)
       list(APPEND real "${path}")
     endif()
   endforeach()
-  foreach(path IN LISTS FILES)
+  set(pending ${FILES})
+  while(pending)
+    list(POP_FRONT pending path)
     # What is in the build tree now can be out of date.
     cmake_path(IS_PREFIX CMAKE_BINARY_DIR "${path}" NORMALIZE generated)
     if(generated)
@@ -94,12 +103,9 @@ function(_targets_schema_inputs OUT_VAR CONTEXT FILES DEPENDENCIES)
     string(REGEX MATCHALL "(include|import) +((public|weak) +)?\"[^\"]+\"" lines "${text}")
     foreach(line IN LISTS lines)
       string(REGEX REPLACE "^.*\"([^\"]+)\"$" "\\1" name "${line}")
-      if(name MATCHES "^google/protobuf/")
-        continue()  # protoc brings these.
-      endif()
       set(roots ${ARGN})
+      get_filename_component(parent "${path}" DIRECTORY)
       if(path MATCHES "[.]fbs$")
-        get_filename_component(parent "${path}" DIRECTORY)
         list(PREPEND roots "${parent}")
       endif()
       set(found "")
@@ -110,7 +116,12 @@ function(_targets_schema_inputs OUT_VAR CONTEXT FILES DEPENDENCIES)
           break()
         elseif(EXISTS "${candidate}")
           file(REAL_PATH "${candidate}" found)
-          if(NOT found IN_LIST real)
+          if(NOT found IN_LIST real AND root IN_LIST IMPORT_DIRS)
+            if(NOT candidate IN_LIST closure)
+              list(APPEND closure "${candidate}")
+              list(APPEND pending "${candidate}")
+            endif()
+          elseif(NOT found IN_LIST real)
             set(advice "Declare it, or list the target that does under DEPENDENCIES.")
             targets_get_file_owner(FILE "${candidate}" OUTPUT owners)
             if(owners)
@@ -122,12 +133,19 @@ function(_targets_schema_inputs OUT_VAR CONTEXT FILES DEPENDENCIES)
           break()
         endif()
       endforeach()
-      if(NOT found)
+      get_filename_component(folder "${found}" DIRECTORY)
+      if(found IN_LIST OUTSIDE AND NOT folder STREQUAL parent)
+        message(FATAL_ERROR
+          "${CONTEXT}: ${path} includes ${found}, which is outside of SCHEMA_ROOT_DIR. Choose one "
+          "that holds both, or make a library of its own from ${found}.")
+      endif()
+      if(NOT found AND NOT name MATCHES "^google/protobuf/")  # protoc brings these.
         string(REPLACE ";" ", " roots "${roots}")
         message(FATAL_ERROR "${CONTEXT}: ${path} imports ${name}, which is in none of ${roots}.")
       endif()
     endforeach()
-  endforeach()
+  endwhile()
+  set(${OUT_VAR} "${closure}" PARENT_SCOPE)
 endfunction()
 
 # Record the schemas FILES of the library ITEM for the libraries that depend on it. INPUTS is

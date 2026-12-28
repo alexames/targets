@@ -4,6 +4,7 @@
 #include "Game/player.pb.h"
 #include "Game/v2/Player_generated.h"
 #include "MOTD.h"
+#include "Top_generated.h"
 #include "all_bin.h"
 #include "empty_txt.h"
 #include "levels/Level_generated.h"
@@ -17,6 +18,7 @@ int main() {
   for (std::size_t i = 0; i < all_bin_size; ++i) sum += all_bin_data[i];
   int from_flatbuffers = static_cast<int>(Color::Green);
   int from_protobuf = static_cast<int>(common::Green);
+  static_assert(static_cast<int>(Base::High) == 1 && api::Some == 1, "Indirect schemas");
 #if FLATC
   PlayerT table;
   table.color = Color::Green;

@@ -31,7 +31,8 @@ def main(arguments):
     for name in re.findall(r'^(?:include|import) "([^"]+)";', text, re.MULTILINE):
         if not any(os.path.exists(f"{folder}/{name}") for folder in (os.path.dirname(path), *folders)):
             sys.exit(f"error: unable to locate include file: {name}, from {path}")
-        header += f'#include "{prefix}{os.path.splitext(name)[0]}{suffix}"\n'
+        if not name.startswith("google/"):
+            header += f'#include "{prefix}{os.path.splitext(name)[0]}{suffix}"\n'
     scope = re.search(r"^(?:namespace|package) (\w+);", text, re.MULTILINE)
     if scope:
         header += f"namespace {scope[1]} {{\n"

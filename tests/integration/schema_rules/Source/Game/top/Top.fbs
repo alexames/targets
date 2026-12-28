@@ -1,0 +1,2 @@
+include "Middle.fbs";
+enum Top : byte { Up, Down }

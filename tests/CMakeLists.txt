@@ -1461,6 +1461,7 @@ add_error_test(genrule_errors unknown_data "Headers under DATA, but there is no 
 add_error_test(genrule_errors library_source "Library under SOURCES, which makes no files")
 add_error_test(genrule_errors folder_source "Folder under SOURCES, which has OUTPUT_DIRECTORIES")
 add_error_test(genrule_errors schema_rule "Header under SCHEMAS, which makes no such file")
+add_error_test(genrule_errors schema_outside "/b.fbs, which is outside of SCHEMA_ROOT_DIR")
 add_error_test(genrule_errors embed_rule "Folder under FILES, which has OUTPUT_DIRECTORIES")
 add_error_test(genrule_errors embed_missing "nowhere.bin does not exist")
 add_error_test(genrule_errors embed_twice "which both become CMakeLists_txt")

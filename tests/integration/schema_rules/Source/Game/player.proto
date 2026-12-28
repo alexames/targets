@@ -1,4 +1,5 @@
 syntax = "proto3";
 package game;
 import "Common/color.proto";
-message Player { common.Color color = 1; }
+import "api/label.proto";
+message Player { common.Color color = 1; api.Label label = 2; }

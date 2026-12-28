@@ -139,7 +139,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Platform keywords such as `WINDOWS` work in every directory that loads Targets by itself, not only
   in the first one.
 - `embed_binary` accepts empty files, reports two files that would get the same name, and gives its
-  library an alias and an IDE folder (#152).
+  library an alias and an IDE folder (#152). A `NAMESPACE` such as `game::assets` compiles as C++14.
+- Schemas can import others from `IMPORT_DIRS`. `protobuf_cpp_library` used to refuse all of them.
+- A `flatbuffer_cpp_library` finds what the schemas of its dependencies include, also if those have a
+  `SCHEMA_ROOT_DIR` of their own.
+- `targets_test` takes names with spaces together with `DEPENDENCIES`.
 
 ## [0.15.0] - 2026-12-20
 

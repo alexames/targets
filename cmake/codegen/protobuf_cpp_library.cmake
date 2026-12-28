@@ -26,7 +26,8 @@ define_property(TARGET PROPERTY PROTOBUF_IMPORT_DIRS
 #           a genrule().
 #   PROTO_ROOT_DIR: Root for resolving proto imports and the generated output layout;
 #                   protoc's primary -I. Default: CMAKE_CURRENT_LIST_DIR.
-#   IMPORT_DIRS: Additional directories added to protoc's -I search path.
+#   IMPORT_DIRS: Additional directories added to protoc's -I search path, for schemas that no
+#                library of this project declares.
 #   NAMESPACE_ROOT: Root for the namespace alias / IDE folder, as in cpp_target().
 #   DEPENDENCIES: Other proto library targets this one links and imports from. Linked PUBLIC.
 #   FLAGS: Additional flags passed through to protoc (added to the ones this rule builds).
@@ -139,21 +140,27 @@ function(_targets_protobuf_cpp_library RULE)
   # the import roots exposed by proto dependencies (so cross-target `import` statements
   # resolve during code generation). The dependency roots are also re-exported on this target
   # so the search path propagates transitively down a dependency chain.
-  set(roots ${exported})
+  set(import_dirs "")
   foreach(directory IN LISTS args_IMPORT_DIRS)
     get_filename_component(directory "${directory}" ABSOLUTE BASE_DIR "${CMAKE_CURRENT_LIST_DIR}")
-    list(APPEND roots "${directory}")
+    list(APPEND import_dirs "${directory}")
   endforeach()
+  set(roots ${exported} ${import_dirs})
+  set(indirect "")
   foreach(dependency IN LISTS args_DEPENDENCIES)
     if(TARGET "${dependency}")
       get_property(published TARGET "${dependency}" PROPERTY PROTOBUF_IMPORT_DIRS)
       list(APPEND roots ${published})
       list(APPEND exported ${published})
+      get_property(published TARGET "${dependency}" PROPERTY TARGETS_SCHEMA_ROOTS)
+      list(APPEND indirect ${published})
     endif()
   endforeach()
+  list(APPEND roots ${indirect})
   list(REMOVE_DUPLICATES roots)
   list(REMOVE_DUPLICATES exported)
-  _targets_schema_inputs(inputs "${context}" "${protos}" "${args_DEPENDENCIES}" ${roots})
+  _targets_schema_inputs(inputs "${context}" "${protos}" "${args_DEPENDENCIES}" "${import_dirs}"
+    "" ${roots})
 
   set(generated_root "${CMAKE_CURRENT_BINARY_DIR}/_protobuf_cpp_library/${args_TARGET}")
   _targets_option_inputs(named ${args_FLAGS})
@@ -222,5 +229,6 @@ function(_targets_protobuf_cpp_library RULE)
   _targets_publish_schemas("${args_TARGET}" "${protos}" "${inputs}")
   set_target_properties("${args_TARGET}" PROPERTIES
     PROTOBUF_IMPORT_DIRS "${exported}"
+    TARGETS_SCHEMA_ROOTS "${roots}"
     TARGETS_GENERATED_FILES "${headers};${sources}")
 endfunction()
