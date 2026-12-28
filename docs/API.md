@@ -752,7 +752,8 @@ reason. So Targets checks every `#include` of a file in the project:
   directory under `INCLUDES` does not declare the files in it.
 - A library that no rule made, from `add_library()` or a package, declares its headers with its
   include directories. A target may also get it from its dependencies, as in plain CMake. Headers
-  outside the project are not checked.
+  outside the project are not checked, and neither are those of packages in the build tree, below a
+  folder `_deps` or `vcpkg_installed`.
 - A header that is declared for another platform is accepted in the code for that platform.
 - A name stands for the file that the compiler finds first. So it is an error if an undeclared file
   hides a declared one, or if two dependencies declare the same name.
@@ -1109,9 +1110,11 @@ targets_distribution(
 | `GENERATORS` | As `ARCHIVES` above. CMake stops if the tool for `NSIS`, `DEB` or `RPM` is missing. |
 | `CONTACT` | The person who maintains the package, such as `"Jane Doe <jane@example.com>"`. `DEB` needs one. |
 
-`CPACK_*` variables that are set before the call take precedence. The call includes CPack, so the project
-must not do that itself. An archive of `PACKAGES` or `COMPONENTS` has no folder around its files.
-`set(CPACK_COMPONENT_INCLUDE_TOPLEVEL_DIRECTORY ON)` adds one, which does not work for `DEB` and `RPM`.
+`CPACK_*` variables that are set before the call take precedence. Their values need no extra
+backslashes, because the call turns `CPACK_VERBATIM_VARIABLES` on unless the project sets it. The call
+includes CPack, so the project must not do that itself. An archive of `PACKAGES` or `COMPONENTS` has no
+folder around its files. `set(CPACK_COMPONENT_INCLUDE_TOPLEVEL_DIRECTORY ON)` adds one, which does not
+work for `DEB` and `RPM`.
 
 ## Inspection
 
