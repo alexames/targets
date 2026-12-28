@@ -35,7 +35,8 @@ function(_targets_find_generator OUT_VAR ITEM ENTRY ROOT)
   endif()
   if(ROOT AND EXISTS "${ROOT}/${ENTRY}")
     # Some filesystems find a file whatever the case of its name.
-    file(GLOB names RELATIVE "${ROOT}" "${ROOT}/*")
+    _targets_glob_path(pattern "${ROOT}")
+    file(GLOB names RELATIVE "${ROOT}" "${pattern}/*")
     if(ENTRY IN_LIST names)
       message(FATAL_ERROR
         "'${ITEM}' lists '${ENTRY}', which is a rule that makes files and also ${ROOT}/${ENTRY}. "

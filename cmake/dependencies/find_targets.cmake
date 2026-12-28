@@ -1,6 +1,7 @@
 # find_targets(): add_subdirectory() every directory in a tree that declares targets.
 
 include_guard(GLOBAL)
+include("${CMAKE_CURRENT_LIST_DIR}/../core/output_paths.cmake")
 
 # add_subdirectory() each directory under DIRECTORY that contains a file named NAME.
 #
@@ -36,7 +37,8 @@ function(find_targets)
     set(ARGS_NAME "CMakeLists.txt")
   endif()
 
-  file(GLOB_RECURSE files LIST_DIRECTORIES false "${ARGS_DIRECTORY}/**/${ARGS_NAME}")
+  _targets_glob_path(pattern "${ARGS_DIRECTORY}")
+  file(GLOB_RECURSE files LIST_DIRECTORIES false "${pattern}/**/${ARGS_NAME}")
 
   foreach(file ${files})
     get_filename_component(dir "${file}" DIRECTORY)

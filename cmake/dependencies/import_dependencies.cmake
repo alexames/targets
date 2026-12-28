@@ -182,7 +182,8 @@ endfunction()
 # The build directory is skipped. Directories are visited in glob order, so a project whose
 # targets depend on each other relies on import_dependencies() rather than on this ordering.
 function(import_all dir)
-  file(GLOB children RELATIVE "${dir}" "${dir}/*")
+  _targets_glob_path(pattern "${dir}")
+  file(GLOB children RELATIVE "${dir}" "${pattern}/*")
 
   foreach(child IN LISTS children)
     set(child_path "${dir}/${child}")

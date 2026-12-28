@@ -122,6 +122,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `targets_validate(NO_ABSOLUTE_INSTALL_PATHS)` reports library files, too.
 - `add_subdirectory()` and FetchContent no longer add the examples, tests and installation of Targets
   to the project, and `include(Targets)` works afterwards (#172).
+- `targets_import_all()` and `find_targets()` find the directories of a project whose path contains
+  brackets, such as `app [v2]`.
 - Platform keywords such as `WINDOWS` work in every directory that loads Targets by itself, not only
   in the first one.
 - `embed_binary` accepts empty files, reports two files that would get the same name, and gives its

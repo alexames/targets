@@ -1141,7 +1141,7 @@ targets_deploy_skills(
 The default is `.claude/skills` and `.agents/skills` in the source directory, where Claude Code and
 most other agents look. Each configure brings the skill up to date with the version of Targets,
 changes nothing if it is, and removes files that an earlier version put there. Only the top-level
-project does this.
+project does this. In a read-only checkout, an outdated skill is a warning.
 
 ### Scripts
 

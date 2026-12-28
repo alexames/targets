@@ -43,6 +43,12 @@ function(_targets_build_path out path label)
   endif()
 endfunction()
 
+# Escape a path for file(GLOB), which takes a folder like "app [v2]" for a pattern.
+function(_targets_glob_path out path)
+  string(REGEX REPLACE "([][*?])" "[\\1]" path "${path}")
+  set(${out} "${path}" PARENT_SCOPE)
+endfunction()
+
 # Prepare a path for the DEPFILE of a custom command. CMake 3.20 does not evaluate generator
 # expressions there. Without a build type the file is not found, and the command runs in every build.
 function(_targets_depfile OUT_VAR PATH)
