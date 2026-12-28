@@ -30,7 +30,7 @@ cd build && cpack -C Release
 | `PROGRAMS` | Scripts to run, to `bin` |
 | `INTO <folder>` | Inside of these lists: another folder for the entries after it, as in `BINARIES Player INTO tools Packer` |
 | `EXCLUDE` | Patterns to leave out of `DIRECTORIES` |
-| `DEPENDENCIES` | Packages that the config has to find, as in `"fmt 10 CONFIG"`. It finds the ones behind the libraries by itself, without a version. |
+| `DEPENDENCIES` | Packages that the config has to find, as in `"fmt 10 CONFIG"`. It finds the ones behind the libraries by itself, as `targets_configure(DEPENDENCIES)` names them. |
 | `VERSION`, `COMPATIBILITY` | Default: the version of the project, and `SameMajorVersion`, or `SameMinorVersion` before 1.0 |
 | `LICENSE`, `README` | Files, to `share/<NAME>` |
 | `ARCHIVES` | Generators of CPack: `ZIP`, `TGZ`, `DEB`, `RPM`, `NSIS` |
