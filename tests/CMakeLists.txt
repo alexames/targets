@@ -1432,6 +1432,9 @@ add_error_test(genrule_errors embed_rule "Folder under FILES, which has OUTPUT_D
 add_error_test(genrule_errors embed_missing "nowhere.bin does not exist")
 add_error_test(genrule_errors embed_twice "which both become CMakeLists_txt")
 
+add_test(NAME embedding COMMAND "${CMAKE_COMMAND}" "-Drepo=${PROJECT_SOURCE_DIR}"
+  "-Dwork=${CMAKE_CURRENT_BINARY_DIR}/embedding"
+  -P "${CMAKE_CURRENT_LIST_DIR}/integration/embedding/run.cmake")
 add_test(NAME packaging COMMAND "${CMAKE_COMMAND}" "-Drepo=${PROJECT_SOURCE_DIR}"
   "-Dwork=${CMAKE_CURRENT_BINARY_DIR}/packaging"
   -P "${CMAKE_CURRENT_LIST_DIR}/integration/packaging/run.cmake")

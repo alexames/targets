@@ -88,21 +88,22 @@ development.
 
 ### Vendored (no infrastructure)
 
-Keep `cmake/` and `tools/` together in the checkout. Copy or submodule this repository into your project and put its `cmake/` directory on
-the module path:
+Copy or submodule this repository into your project, and add it:
 
 ```cmake
 cmake_minimum_required(VERSION 3.20)
 project(MyProject)
 
-list(APPEND CMAKE_MODULE_PATH "${CMAKE_CURRENT_SOURCE_DIR}/third_party/targets/cmake")
+add_subdirectory(third_party/targets)
 include(Targets)
 
 cpp_library(TARGET MyLib HEADER_DIR include
   SOURCES PUBLIC mylib.h PRIVATE src/mylib.cpp)
 ```
 
-This is exactly how the [`examples/`](examples/) build.
+`FetchContent` works too. A copy needs only `cmake/` and `tools/`, side by side. Without a
+`CMakeLists.txt` in there, put `third_party/targets/cmake` on `CMAKE_MODULE_PATH` instead, as the
+[`examples/`](examples/) do.
 
 ## What it buys you
 

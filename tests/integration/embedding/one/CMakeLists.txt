@@ -1,0 +1,3 @@
+list(APPEND CMAKE_MODULE_PATH "${repo}/cmake")
+include(Targets)
+cpp_library(TARGET One INTERFACE DEFINITIONS PUBLIC DEFAULT CHOSEN)

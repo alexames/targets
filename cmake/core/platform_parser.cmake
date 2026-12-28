@@ -20,17 +20,6 @@ function(_targets_get_current_platform OUT_VAR)
   endif()
 endfunction()
 
-# Known platform sentinel tokens recognized by _targets_parse_platforms[_for].
-set(_TARGETS_PLATFORM_KEYWORDS WINDOWS LINUX MACOS ANDROID EMSCRIPTEN DEFAULT)
-
-# Escape marker. A token equal to this keyword forces the token that follows it
-# to be treated as a literal value (added to the active bucket) instead of a
-# platform sentinel. This is the escape hatch for values that legitimately
-# collide with a sentinel word, e.g. a preprocessor definition named WINDOWS:
-#   DEFINITIONS PUBLIC LITERAL WINDOWS   # defines the macro WINDOWS
-# The marker escapes itself too: `LITERAL LITERAL` emits a literal `LITERAL`.
-set(_TARGETS_PLATFORM_ESCAPE LITERAL)
-
 # Filter a token list by platform. Pure function -- takes the platform
 # explicitly so it can be unit-tested for any target platform from any host.
 #
@@ -40,7 +29,9 @@ set(_TARGETS_PLATFORM_ESCAPE LITERAL)
 #     tokens belong to that platform's bucket until the next sentinel.
 #   - The escape marker (LITERAL) consumes the next token as a literal value
 #     for the active bucket, so a value that collides with a sentinel word can
-#     still be passed through. The marker is dropped from the output.
+#     still be passed through, e.g. a preprocessor definition named WINDOWS:
+#       DEFINITIONS PUBLIC LITERAL WINDOWS
+#     The marker is dropped from the output. It escapes itself, too.
 #   - The output is: unconditional tokens + the tokens from the PLATFORM
 #     bucket if PLATFORM was listed, otherwise the DEFAULT bucket if one
 #     was provided, otherwise nothing.
@@ -49,23 +40,26 @@ set(_TARGETS_PLATFORM_ESCAPE LITERAL)
 # Usage:
 #   _targets_parse_platforms_for(OUT_VAR "WINDOWS" <tokens...>)
 function(_targets_parse_platforms_for OUT_VAR PLATFORM)
+  # Not at the top of this file, where only the first directory that loads it would see them.
+  set(_keywords WINDOWS LINUX MACOS ANDROID EMSCRIPTEN DEFAULT)
+  set(_escape LITERAL)
   set(_unconditional "")
   set(_current_section "")
   set(_listed_platforms "")
   set(_escaped FALSE)
 
-  foreach(_kw ${_TARGETS_PLATFORM_KEYWORDS})
+  foreach(_kw IN LISTS _keywords)
     set(_section_${_kw} "")
   endforeach()
 
   foreach(_token IN LISTS ARGN)
-    if(NOT _escaped AND "${_token}" STREQUAL "${_TARGETS_PLATFORM_ESCAPE}")
+    if(NOT _escaped AND "${_token}" STREQUAL "${_escape}")
       # Consume the marker; the next token is forced to be a literal value.
       set(_escaped TRUE)
       continue()
     endif()
 
-    list(FIND _TARGETS_PLATFORM_KEYWORDS "${_token}" _idx)
+    list(FIND _keywords "${_token}" _idx)
     if(NOT _escaped AND NOT _idx EQUAL -1)
       set(_current_section "${_token}")
       if(NOT "${_token}" IN_LIST _listed_platforms)
@@ -83,7 +77,7 @@ function(_targets_parse_platforms_for OUT_VAR PLATFORM)
 
   if(_escaped)
     message(FATAL_ERROR
-      "_targets_parse_platforms_for: escape marker '${_TARGETS_PLATFORM_ESCAPE}' "
+      "_targets_parse_platforms_for: escape marker '${_escape}' "
       "must be followed by a value")
   endif()
 

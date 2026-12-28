@@ -1,0 +1,7 @@
+list(APPEND CMAKE_MODULE_PATH "${repo}/cmake")
+include(Targets)
+cpp_library(TARGET Two INTERFACE DEFINITIONS PUBLIC DEFAULT CHOSEN)
+get_target_property(definitions Two INTERFACE_COMPILE_DEFINITIONS)
+if(NOT definitions STREQUAL "CHOSEN")
+  message(FATAL_ERROR "The platform keywords have no effect in the second directory: ${definitions}")
+endif()

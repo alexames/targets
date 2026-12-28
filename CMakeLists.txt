@@ -10,11 +10,33 @@ project(Targets
     LANGUAGES NONE
 )
 
-# This CMakeLists.txt is for testing and building examples
-# The library itself is header-only CMake modules
+# The library consists of the modules in cmake/. This file builds the examples and tests, and
+# installs the modules. A project that adds this directory to its own build gets none of that,
+# and can load the rules with include(Targets).
+set(top_level ON)
+if(NOT CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
+    set(top_level OFF)
+    set(CMAKE_MODULE_PATH ${CMAKE_MODULE_PATH} "${CMAKE_CURRENT_SOURCE_DIR}/cmake" PARENT_SCOPE)
+endif()
 
-option(TARGETS_BUILD_EXAMPLES "Build example projects" ON)
-option(TARGETS_BUILD_TESTS "Build integration tests" ON)
+option(TARGETS_BUILD_EXAMPLES "Build example projects" ${top_level})
+option(TARGETS_BUILD_TESTS "Build integration tests" ${top_level})
+option(TARGETS_INSTALL "Install the modules" ${top_level})
+
+# Build examples
+if(TARGETS_BUILD_EXAMPLES)
+    add_subdirectory(examples)
+endif()
+
+# Build tests
+if(TARGETS_BUILD_TESTS)
+    enable_testing()
+    add_subdirectory(tests)
+endif()
+
+if(NOT TARGETS_INSTALL)
+    return()
+endif()
 
 # Install CMake modules
 install(
@@ -52,17 +74,6 @@ install(
     FILES "${CMAKE_CURRENT_SOURCE_DIR}/LICENSE"
     DESTINATION share/targets
 )
-
-# Build examples
-if(TARGETS_BUILD_EXAMPLES)
-    add_subdirectory(examples)
-endif()
-
-# Build tests
-if(TARGETS_BUILD_TESTS)
-    enable_testing()
-    add_subdirectory(tests)
-endif()
 
 install(DIRECTORY claude/skills DESTINATION share/targets/claude)
 install(FILES docs/API.md docs/MIGRATION.md docs/CUSTOM_RULES.md DESTINATION share/targets/docs)
