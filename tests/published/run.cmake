@@ -36,7 +36,12 @@ function(build name project)
   run("${python}" -B "${CMAKE_CURRENT_LIST_DIR}/documents.py" "${source}" ${ARGN})
   run("${CMAKE_COMMAND}" -S "${source}" -B "${source}/build" -DCMAKE_BUILD_TYPE=Release
     "-DCMAKE_PREFIX_PATH=${work}/prefix\\;${packages}"
-    "-DTARGETS_PYTHON=${python}")
+    "-DTARGETS_PYTHON=${python}" --no-warn-unused-cli)
+  # Without ccache, or with Visual Studio, a warning says that compiles are not cached.
+  string(REGEX REPLACE "CMake Warning at [^\n]*/compiler_cache[.]cmake" "" warnings "${output}")
+  if(warnings MATCHES "CMake [A-Za-z ]*Warning")
+    message(FATAL_ERROR "CMake warns about ${name}:\n${output}")
+  endif()
   run("${CMAKE_COMMAND}" --build "${source}/build" --config Release)
   run("${CMAKE_CTEST_COMMAND}" --test-dir "${source}/build" -C Release --output-on-failure)
   set(output "${output}" PARENT_SCOPE)

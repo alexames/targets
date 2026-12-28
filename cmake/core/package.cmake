@@ -3,6 +3,11 @@
 
 include_guard(GLOBAL)
 
+# LICENSE LICENSE looks like an empty value to CMake. Without this, it would warn about that.
+if(POLICY CMP0174)
+  cmake_policy(SET CMP0174 NEW)
+endif()
+
 # Compare the libraries that a program needs with normalized paths, where CMake can do that.
 if(POLICY CMP0207)
   cmake_policy(SET CMP0207 NEW)

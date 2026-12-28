@@ -49,12 +49,30 @@ function(_targets_acquire_gtest)
     endif()
   endif()
 
-  # Provides gtest_discover_tests, which cpp_test() calls below. Before CMake 3.29, that reads the
-  # path of a script from a variable, which this function has to pass on.
+  # Provides gtest_discover_tests(). Before CMake 3.29, that reads the path of a script from a
+  # variable, which ends with this function.
   include(GoogleTest)
   set_property(GLOBAL PROPERTY _targets_gtest_script "${_GOOGLETEST_DISCOVER_TESTS_SCRIPT}")
+  if(CMAKE_VERSION VERSION_EQUAL 3.31.0)
+    # This version writes a long list of tests in parts, but forgets inside of a block() that it
+    # has written one, and registers those tests again. Let it run a corrected copy.
+    file(READ "${CMAKE_ROOT}/Modules/GoogleTestAddTests.cmake" script)
+    string(REPLACE "block(SCOPE_FOR VARIABLES)" "block(SCOPE_FOR VARIABLES PROPAGATE script)"
+      script "${script}")
+    _targets_write_if_different("${CMAKE_BINARY_DIR}/_targets/cmake/Modules/GoogleTestAddTests.cmake"
+      "${script}")
+  endif()
 
   set_property(GLOBAL PROPERTY _TARGETS_GTEST_ACQUIRED TRUE)
+endfunction()
+
+# Call gtest_discover_tests() with the script that _targets_acquire_gtest() found for it.
+function(_targets_discover_gtest)
+  get_property(_GOOGLETEST_DISCOVER_TESTS_SCRIPT GLOBAL PROPERTY _targets_gtest_script)
+  if(CMAKE_VERSION VERSION_EQUAL 3.31.0)
+    set(CMAKE_ROOT "${CMAKE_BINARY_DIR}/_targets/cmake")
+  endif()
+  gtest_discover_tests(${ARGN})
 endfunction()
 
 # Map a Bazel-style test SIZE to a default CTest TIMEOUT (in seconds), returned in OUT_VAR.
@@ -307,8 +325,7 @@ function(cpp_test)
   if(_t_ARGS)
     list(APPEND _discover_args EXTRA_ARGS ${_t_ARGS})
   endif()
-  get_property(_GOOGLETEST_DISCOVER_TESTS_SCRIPT GLOBAL PROPERTY _targets_gtest_script)
-  gtest_discover_tests(${_discover_args})
+  _targets_discover_gtest(${_discover_args})
 
   # Apply the TIMEOUT (from TIMEOUT/SIZE) and LABELS attributes to every discovered test, and --
   # unless ALLOW_NO_TESTS was given -- guard against a test binary that registered ZERO GoogleTest

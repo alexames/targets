@@ -95,6 +95,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - With CMake older than 3.29, `cpp_test` finds the cases of Google Test. It used to register none, and
   `ctest` failed with `<target>_NOT_BUILT` (#179).
+- With CMake 3.31.0, `cpp_test` no longer registers most cases of a long Google Test program twice
+  (#180).
 - With Ninja on Windows, a program keeps up with its DLLs. After an edit that left the exports of
   a DLL alone, the program ran the old code, and so did rules whose tool it was (#178).
 - `COMPILER_CACHE OFF` removes the launcher of an earlier configure, and `AUTO` and `REQUIRED`
