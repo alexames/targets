@@ -20,17 +20,25 @@ endfunction()
 
 # Remove the launchers that this rule installed. They are cache entries, so otherwise they stay
 # in the build tree when the project stops asking for them. Any other launcher is left alone.
-# This is a macro because a normal variable in the calling scope hides a cache entry.
+# This is a macro because a normal variable in the calling scope hides a cache entry. That is
+# also how an embedded project does without the launcher of its parent.
 macro(_targets_forget_compiler_cache)
+  _targets_is_top_level(_targets_top)
+  set(_targets_forget TARGETS_COMPILER_CACHE)
   foreach(language C CXX)
     _targets_owns_launcher(ours "${CMAKE_${language}_COMPILER_LAUNCHER}")
     if(ours)
-      unset(CMAKE_${language}_COMPILER_LAUNCHER)
-      unset(CMAKE_${language}_COMPILER_LAUNCHER CACHE)
+      list(APPEND _targets_forget CMAKE_${language}_COMPILER_LAUNCHER)
     endif()
   endforeach()
-  unset(TARGETS_COMPILER_CACHE)
-  unset(TARGETS_COMPILER_CACHE CACHE)
+  foreach(variable IN LISTS _targets_forget)
+    if(_targets_top)
+      unset(${variable})
+      unset(${variable} CACHE)
+    elseif(DEFINED ${variable})
+      set(${variable} "")
+    endif()
+  endforeach()
 endmacro()
 
 # Hand the launcher variables of a function on to its caller.
@@ -181,6 +189,17 @@ function(targets_enable_compiler_cache)
       "not share cache entries. Pass PROGRAM ccache to share them.")
   endif()
 
+  # The options that map paths for REPRODUCIBLE name the directories that they take out of the
+  # result, so they must not tell two checkouts apart.
+  _targets_setting(reproducible REPRODUCIBLE OFF)
+  set(ignored "")
+  if(reproducible)
+    set(ignored "-ffile-prefix-map=*")
+    if(CMAKE_CXX_COMPILER_ID STREQUAL "MSVC")
+      set(ignored "/pathmap:*")
+    endif()
+  endif()
+
   # hash_dir keeps the working directory out of the hash. ccache otherwise adds it whenever a
   # compile writes debug information, and no two checkouts have the same one.
   if(MSVC AND version VERSION_GREATER_EQUAL 4.12.2 AND version VERSION_LESS 4.14)
@@ -196,18 +215,29 @@ function(targets_enable_compiler_cache)
     set(launcher "${program}" "base_dir=${base_dir}" "hash_dir=false")
   else()
     # Older versions and other programs take settings from the environment only.
-    set(launcher "${CMAKE_COMMAND}" -E env "CCACHE_BASEDIR=${base_dir}" "CCACHE_NOHASHDIR=1"
-      "${program}")
+    set(launcher "${CMAKE_COMMAND}" -E env "CCACHE_BASEDIR=${base_dir}" "CCACHE_NOHASHDIR=1")
+    if(ignored)
+      list(APPEND launcher "CCACHE_IGNOREOPTIONS=${ignored}")
+    endif()
+    list(APPEND launcher "${program}")
+  endif()
+  if(ignored AND version VERSION_GREATER_EQUAL 4.8)
+    list(APPEND launcher "ignore_options=${ignored}")
   endif()
 
-  set(TARGETS_COMPILER_CACHE "${program}"
-    CACHE FILEPATH "Compiler cache wired in by targets_enable_compiler_cache()" FORCE)
+  # The cache entries show what is in use. An embedded project does not decide that for the
+  # whole build tree.
   set(TARGETS_COMPILER_CACHE "${program}")
   foreach(language C CXX)
-    set(CMAKE_${language}_COMPILER_LAUNCHER "${launcher}"
-      CACHE STRING "${language} compiler launcher set by targets_enable_compiler_cache()" FORCE)
     set(CMAKE_${language}_COMPILER_LAUNCHER "${launcher}")
   endforeach()
+  if(_targets_top)
+    foreach(variable TARGETS_COMPILER_CACHE CMAKE_C_COMPILER_LAUNCHER CMAKE_CXX_COMPILER_LAUNCHER)
+      set(value "${${variable}}")
+      set(${variable} "${value}" CACHE STRING "Set by targets_enable_compiler_cache()" FORCE)
+      set(${variable} "${value}")
+    endforeach()
+  endif()
   _targets_return_compiler_cache()
   string(REPLACE ";" " " launcher "${launcher}")
   message(STATUS "targets_enable_compiler_cache: ${launcher}")

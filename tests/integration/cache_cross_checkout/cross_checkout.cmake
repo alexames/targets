@@ -17,6 +17,7 @@
 #   TEST_MAKE_PROGRAM   Absolute path to the build tool for TEST_GENERATOR.
 #   LAYOUT              Where each build tree is: "inside" the source tree or "beside" it.
 #   CONFIG              Build configuration.
+#   REPRODUCIBLE        Whether to build with that setting of targets_configure().
 
 cmake_minimum_required(VERSION 3.20)
 
@@ -28,7 +29,8 @@ foreach(argument
     TEST_GENERATOR
     TEST_MAKE_PROGRAM
     LAYOUT
-    CONFIG)
+    CONFIG
+    REPRODUCIBLE)
   if(NOT DEFINED ${argument})
     message(FATAL_ERROR "cross_checkout: -D${argument} is required")
   endif()
@@ -257,6 +259,7 @@ foreach(checkout treeA treeB)
     -G "${TEST_GENERATOR}"
     "-DCMAKE_MAKE_PROGRAM=${TEST_MAKE_PROGRAM}"
     "-DCMAKE_BUILD_TYPE=${CONFIG}"
+    "-DTARGETS_REPRODUCIBLE=${REPRODUCIBLE}"
     "-DTARGETS_CMAKE_DIR=${TARGETS_CMAKE_DIR}"
     "-DSHARED_INCLUDE_DIR=${WORK_DIR}/shared_include"
     -S "${source}"

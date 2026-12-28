@@ -244,6 +244,27 @@ elseif(SCENARIO STREQUAL "modes")
     endforeach()
   endforeach()
 
+elseif(SCENARIO STREQUAL "embedded")
+  # An embedded project decides for itself only, in this configure and in later ones.
+  write_ccache(program bin 4.14)
+  set(_targets_compiler_cache_ccache_sccache "${program}" CACHE FILEPATH "" FORCE)
+  foreach(outer OFF AUTO)
+    foreach(embedded_mode OFF AUTO)
+      targets_configure(COMPILER_CACHE ${outer})
+      set(before "${CMAKE_CXX_COMPILER_LAUNCHER}|$CACHE{CMAKE_CXX_COMPILER_LAUNCHER}")
+      add_subdirectory(embedded "embedded_${outer}_${embedded_mode}")
+      set(after "${CMAKE_CXX_COMPILER_LAUNCHER}|$CACHE{CMAKE_CXX_COMPILER_LAUNCHER}")
+      if(NOT before STREQUAL after)
+        message(FATAL_ERROR "embedded: ${embedded_mode} in it turned '${before}' to '${after}'")
+      endif()
+      foreach(pair "${outer}=${before}" "${embedded_mode}=${embedded_launcher}")
+        if(NOT pair MATCHES "^(OFF=[|]?$|AUTO=.*base_dir)")
+          message(FATAL_ERROR "embedded: unexpected launcher ${pair}")
+        endif()
+      endforeach()
+    endforeach()
+  endforeach()
+
 elseif(SCENARIO STREQUAL "default_base_dir")
   # Each entry is a source tree, a build tree and the directory that covers both.
   set(cases

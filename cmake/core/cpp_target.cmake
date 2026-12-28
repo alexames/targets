@@ -4,37 +4,6 @@
 
 include_guard(GLOBAL)
 
-# The IDE generators ignore a target's FOLDER property unless this is on, so it is turned on
-# for the whole build as soon as this module is included.
-set_property(GLOBAL PROPERTY USE_FOLDERS ON)
-
-# Whether cpp_target injects MSVC edit-and-continue debug info (/ZI) into Debug builds. /ZI is a
-# developer convenience that only applies to x86/x64 and must never reach Release, where it
-# de-optimizes the build. It is gated to Debug via a generator expression and skipped entirely
-# on ARM/ARM64. Set this to OFF to suppress /ZI in every configuration. Two situations take the
-# decision out of this option's hands: a configured compiler launcher, where Debug gets the
-# debug format a compile cache can serve, and a target compiled with whole-program optimization,
-# which /ZI cannot coexist with.
-option(TARGETS_MSVC_EDIT_AND_CONTINUE
-  "Inject MSVC /ZI (edit-and-continue debug info) into Debug builds on x86/x64" ON)
-
-# Whether cpp_target copies the runtime DLLs of an executable's shared-library dependencies next
-# to the executable after it is built. On Windows a produced DLL must sit beside the consuming
-# .exe (or be on PATH) or the process cannot start, which makes running/debugging a
-# SHARED-linked executable from the build tree fail out of the box. This uses
-# $<TARGET_RUNTIME_DLLS> (CMake >= 3.21) and is a no-op on platforms without DLLs (Linux/macOS
-# rely on RPATH instead) and when an executable has no shared dependencies. Set this to OFF to
-# suppress the staging step entirely.
-option(TARGETS_STAGE_RUNTIME_DLLS
-  "Copy dependency runtime DLLs next to each executable after build (Windows)" ON)
-
-# Whether module-import scanning is left to CMake. Targets provides no way to declare a
-# module interface unit, so the per-translation-unit scan that CMP0155 turns on for C++20 and
-# later can never find one, and no compile cache can serve its cost; cpp_target therefore sets
-# CXX_SCAN_FOR_MODULES OFF. Set this to ON to restore CMake's default project-wide.
-option(TARGETS_SCAN_FOR_MODULES
-  "Leave module-import scanning to CMake's default instead of disabling it per target" OFF)
-
 # Whether every call that spells its file lists the deprecated way is reported, rather than
 # only the first of a configure. A project with hundreds of targets buries every other
 # message under the per-call form, so the first call alone is reported by default; the
@@ -54,6 +23,13 @@ include("${_TARGETS_MODULE_DIR}/resources.cmake")
 include("${_TARGETS_MODULE_DIR}/rules.cmake")
 include("${_TARGETS_MODULE_DIR}/install_export.cmake")
 include("${_TARGETS_MODULE_DIR}/toolchain_hygiene.cmake")
+
+# The IDE generators ignore the FOLDER property of a target unless this is on. It counts for the
+# whole build, so a project that is embedded in another one leaves the choice to the parent.
+_targets_is_top_level(_targets_top)
+if(_targets_top)
+  set_property(GLOBAL PROPERTY USE_FOLDERS ON)
+endif()
 
 # Reject arguments that cmake_parse_arguments could not assign to a known keyword.
 #
@@ -326,45 +302,51 @@ function(_targets_stage_data TARGET SOURCE_DIR)
   endif()
 endfunction()
 
-# Replace /Zi and /ZI in the flags of the calling directory. CMake reads them when it generates,
-# so this runs once per directory, after everything in it.
-function(_targets_embed_debug_info)
+# Replace /Zi and /ZI in the flags of the calling directory, except in the variables that match
+# KEEP. CMake reads the flags when it generates, so this runs after everything in the directory.
+function(_targets_replace_debug_flags KEEP)
   foreach(language C CXX)
     foreach(config "" ${CMAKE_BUILD_TYPE} ${CMAKE_CONFIGURATION_TYPES})
       string(TOUPPER "CMAKE_${language}_FLAGS_${config}" variable)
       string(REGEX REPLACE "_$" "" variable "${variable}")
       string(REGEX REPLACE "(^| )[/-]Z[iI]( |$)" "\\1/Z7\\2" flags "${${variable}}")
-      if(NOT "${flags}" STREQUAL "${${variable}}")
+      if(NOT "${flags}" STREQUAL "${${variable}}" AND NOT variable MATCHES "${KEEP}")
         set(${variable} "${flags}" PARENT_SCOPE)
       endif()
     endforeach()
   endforeach()
 endfunction()
 
-# Give TARGET a debug-information format that a compiler cache can serve.
+# Compile TARGET with its debug information in the object files (/Z7). The linker still writes a
+# .pdb for programs and DLLs. The caller has checked that the compiler is MSVC.
 #
-# TARGET names an existing compiled target; the caller must have established that the
-# compiler is MSVC.
-#
-# /Zi and /ZI put debug information in a .pdb that all files of a target share, so ccache
-# refuses to cache the compile. /Z7 puts the same information in the object file. The linker
-# still writes a .pdb for programs and DLLs.
-function(_targets_msvc_cacheable_debug_info TARGET)
+# /Zi and /ZI put the information in a .pdb that all files of a target share. ccache refuses to
+# cache such a compile, and the object names a state of that file, which depends on the compiles
+# before it. DEBUG_TOO is off for a target that keeps the format CMake gives Debug.
+function(_targets_embed_debug_info TARGET DEBUG_TOO)
+  set(format "$<$<CONFIG:Debug,RelWithDebInfo>:Embedded>")
+  if(NOT DEBUG_TOO)
+    set(format "$<$<CONFIG:Debug>:ProgramDatabase>$<$<CONFIG:RelWithDebInfo>:Embedded>")
+  endif()
   # From 3.25 on and with CMP0141 NEW, the format is a target property, and this variable shows
   # that the property counts. A project that names its own format has decided this already.
   if(CMAKE_MSVC_DEBUG_INFORMATION_FORMAT_DEFAULT AND NOT DEFINED CMAKE_MSVC_DEBUG_INFORMATION_FORMAT)
-    set_target_properties(${TARGET} PROPERTIES MSVC_DEBUG_INFORMATION_FORMAT
-      "$<$<CONFIG:Debug,RelWithDebInfo>:Embedded>")
+    set_target_properties(${TARGET} PROPERTIES MSVC_DEBUG_INFORMATION_FORMAT "${format}")
   endif()
   # Otherwise the format is one of the flags. Appending /Z7 would make cl warn about every file.
-  get_property(planned DIRECTORY PROPERTY _targets_embeds_debug_info)
+  # A deferred call reads variables when it runs, so it gets its argument as a literal.
+  get_property(planned DIRECTORY PROPERTY _targets_replaces_debug_flags_${DEBUG_TOO})
   if(NOT planned)
-    set_property(DIRECTORY PROPERTY _targets_embeds_debug_info TRUE)
-    cmake_language(DEFER CALL _targets_embed_debug_info)
+    set_property(DIRECTORY PROPERTY _targets_replaces_debug_flags_${DEBUG_TOO} TRUE)
+    if(DEBUG_TOO)
+      cmake_language(DEFER CALL _targets_replace_debug_flags "^$")
+    else()
+      cmake_language(DEFER CALL _targets_replace_debug_flags "FLAGS(_DEBUG)?$")
+    endif()
   endif()
 
   get_property(announced GLOBAL PROPERTY _TARGETS_MSVC_DEBUG_FORMAT_ANNOUNCED)
-  if(NOT announced)
+  if(DEBUG_TOO AND NOT announced)
     set_property(GLOBAL PROPERTY _TARGETS_MSVC_DEBUG_FORMAT_ANNOUNCED ON)
     message(STATUS
       "cpp_target: a compiler launcher is configured, so debug information goes into the "
@@ -410,8 +392,14 @@ function(_targets_apply_common_target_defaults TARGET)
   # set_target_properties(<t> PROPERTIES CXX_SCAN_FOR_MODULES ON). CMake initializes the
   # property from CMAKE_CXX_SCAN_FOR_MODULES at target creation, so a consumer who sets that
   # variable keeps their choice.
-  if(NOT TARGETS_SCAN_FOR_MODULES AND NOT DEFINED CMAKE_CXX_SCAN_FOR_MODULES)
+  _targets_setting(scan SCAN_FOR_MODULES OFF)
+  if(NOT scan AND NOT DEFINED CMAKE_CXX_SCAN_FOR_MODULES)
     set_target_properties(${TARGET} PROPERTIES CXX_SCAN_FOR_MODULES OFF)
+  endif()
+
+  _targets_setting(reproducible REPRODUCIBLE OFF)
+  if(reproducible)
+    _targets_make_reproducible(${TARGET})
   endif()
 
   # MSVC compiler and linker flags. Each is scoped to the configurations and architectures
@@ -425,8 +413,8 @@ function(_targets_apply_common_target_defaults TARGET)
     # Edit-and-continue debug info (/ZI) is a Debug-only developer convenience. It
     # de-optimizes Release builds and is only valid on x86/x64, so it is gated to
     # Debug via a generator expression, skipped on ARM/ARM64, and can be disabled
-    # entirely with -DTARGETS_MSVC_EDIT_AND_CONTINUE=OFF. A configured compiler launcher
-    # outranks the option, because no compiler cache accepts /ZI.
+    # entirely with EDIT_AND_CONTINUE OFF. A configured compiler launcher outranks the
+    # setting, because no compiler cache accepts /ZI.
     #
     # A target compiled with whole-program optimization also never gets it: cl.exe rejects
     # /GL with /ZI (D8016), because /GL defers code generation to link time and leaves no
@@ -437,10 +425,15 @@ function(_targets_apply_common_target_defaults TARGET)
     # property carrying /GL is set after this runs -- by cpp_target's LTO keyword, or by the
     # caller. It reads that property the way CMake does: INTERPROCEDURAL_OPTIMIZATION_DEBUG
     # decides Debug wherever it has a value, and the plain property answers when it does not.
+    _targets_setting(edit_and_continue EDIT_AND_CONTINUE ON)
     if(CMAKE_CXX_COMPILER_LAUNCHER)
-      _targets_msvc_cacheable_debug_info(${TARGET})
-    elseif(TARGETS_MSVC_EDIT_AND_CONTINUE
-           AND NOT CMAKE_CXX_COMPILER_ARCHITECTURE_ID MATCHES "^(ARM|ARM64|ARM64EC)$")
+      _targets_embed_debug_info(${TARGET} ON)
+    elseif(reproducible)
+      _targets_embed_debug_info(${TARGET} OFF)
+    endif()
+    if(NOT CMAKE_CXX_COMPILER_LAUNCHER
+       AND edit_and_continue
+       AND NOT CMAKE_CXX_COMPILER_ARCHITECTURE_ID MATCHES "^(ARM|ARM64|ARM64EC)$")
       set(per_config "$<TARGET_PROPERTY:INTERPROCEDURAL_OPTIMIZATION_DEBUG>")
       string(CONCAT whole_program
         "$<IF:$<STREQUAL:${per_config},>,"
@@ -571,21 +564,30 @@ function(cpp_target)
     message(FATAL_ERROR "${rule}: TARGET argument is required")
   endif()
 
-  # Validate the opt-in warning level before the target exists, so a misspelled level is
-  # reported against the call rather than at the point the level is applied.
-  _targets_project_defaults()
-  foreach(key CXX_STANDARD WARNINGS SANITIZERS)
-    if(NOT DEFINED args_${key} AND DEFINED TARGETS_DEFAULT_${key} AND NOT args_NO_DEFAULT_FLAGS AND NOT args_INTERFACE)
-      set(args_${key} "${TARGETS_DEFAULT_${key}}")
-    endif()
-  endforeach()
+  # Fill in what the project sets with targets_configure(). An interface library compiles
+  # nothing, so there is nothing for the options to apply to.
+  set(project_options ON)
+  if(args_NO_DEFAULT_FLAGS OR args_INTERFACE)
+    set(project_options OFF)
+  endif()
+  if(project_options)
+    foreach(key WARNINGS SANITIZERS)
+      if(NOT DEFINED args_${key})
+        _targets_setting(args_${key} ${key})
+      endif()
+    endforeach()
+    foreach(key WERROR LTO)
+      if(NOT args_${key} AND NOT args_NO_${key})
+        _targets_setting(args_${key} ${key} OFF)
+      endif()
+    endforeach()
+  endif()
   foreach(key WERROR LTO)
     if(args_NO_${key})
       set(args_${key} OFF)
-    elseif(TARGETS_DEFAULT_${key} AND NOT args_NO_DEFAULT_FLAGS AND NOT args_INTERFACE)
-      set(args_${key} ON)
     endif()
   endforeach()
+  # Before the target exists, so that a misspelled level is reported against the call.
   _targets_validate_warnings("${rule}" "${args_WARNINGS}")
 
   # EXPORT_HEADER and WINDOWS_EXPORT_ALL_SYMBOLS are two mutually exclusive strategies for
@@ -614,20 +616,17 @@ function(cpp_target)
     endif()
   endif()
 
-  if(NOT args_SOURCE_DIR)
-    set(args_SOURCE_DIR "${CMAKE_CURRENT_LIST_DIR}")
-  endif()
-  if(NOT IS_ABSOLUTE "${args_SOURCE_DIR}")
-    set(args_SOURCE_DIR "${CMAKE_CURRENT_LIST_DIR}/${args_SOURCE_DIR}")
-  endif()
-
+  get_filename_component(args_SOURCE_DIR "${args_SOURCE_DIR}" ABSOLUTE
+    BASE_DIR "${CMAKE_CURRENT_LIST_DIR}")
   if(NOT args_HEADER_DIR)
-    set(args_HEADER_DIR "${CMAKE_CURRENT_LIST_DIR}/Include")
+    _targets_setting(args_HEADER_DIR HEADER_DIR Include)
   endif()
-  if(NOT IS_ABSOLUTE "${args_HEADER_DIR}")
-    set(args_HEADER_DIR "${CMAKE_CURRENT_LIST_DIR}/${args_HEADER_DIR}")
-  endif()
+  get_filename_component(args_HEADER_DIR "${args_HEADER_DIR}" ABSOLUTE
+    BASE_DIR "${CMAKE_CURRENT_LIST_DIR}")
 
+  if(NOT args_CXX_STANDARD)
+    _targets_setting(args_CXX_STANDARD CXX_STANDARD "${CMAKE_CXX_STANDARD}")
+  endif()
   if(NOT args_CXX_STANDARD)
     set(args_CXX_STANDARD 23)
   endif()
@@ -944,13 +943,24 @@ function(cpp_target)
     target_compile_features(${args_TARGET} PRIVATE ${PRIVATE_COMPILE_FEATURES})
   endif()
 
-  set_target_properties(
-    ${args_TARGET}
-    PROPERTIES
-      CXX_STANDARD ${args_CXX_STANDARD}
-      CXX_STANDARD_REQUIRED ON
-      CXX_EXTENSIONS OFF
-  )
+  set_property(TARGET ${args_TARGET} PROPERTY CXX_STANDARD ${args_CXX_STANDARD})
+  # CMake has initialized these from the variables that the project defines.
+  if(NOT DEFINED CMAKE_CXX_STANDARD_REQUIRED)
+    set_property(TARGET ${args_TARGET} PROPERTY CXX_STANDARD_REQUIRED ON)
+  endif()
+  if(NOT DEFINED CMAKE_CXX_EXTENSIONS)
+    set_property(TARGET ${args_TARGET} PROPERTY CXX_EXTENSIONS OFF)
+  endif()
+
+  # The options of the project come first, so that the target can override them.
+  if(project_options)
+    foreach(key DEFINITIONS COPTS LINKOPTS)
+      _targets_setting(project_${key} ${key})
+    endforeach()
+    target_compile_definitions(${args_TARGET} PRIVATE ${project_DEFINITIONS})
+    target_compile_options(${args_TARGET} PRIVATE ${project_COPTS})
+    target_link_options(${args_TARGET} PRIVATE ${project_LINKOPTS})
+  endif()
 
   _targets_parse_access_specifier("${context}" "${args_TYPE}" DEFINITIONS ${args_DEFINITIONS})
   _targets_parse_platforms(PUBLIC_DEFINITIONS ${PUBLIC_DEFINITIONS})
@@ -998,10 +1008,14 @@ function(cpp_target)
   if(NOT args_INTERFACE AND NOT args_NO_DEFAULT_FLAGS)
     _targets_apply_common_target_defaults(${args_TARGET})
   endif()
+  set(position_independent "")
   if(args_NO_PIC)
-    set_property(TARGET ${args_TARGET} PROPERTY POSITION_INDEPENDENT_CODE OFF)
-  elseif(TARGETS_DEFAULT_POSITION_INDEPENDENT_CODE AND NOT args_NO_DEFAULT_FLAGS AND NOT args_INTERFACE)
-    set_property(TARGET ${args_TARGET} PROPERTY POSITION_INDEPENDENT_CODE ON)
+    set(position_independent OFF)
+  elseif(project_options)
+    _targets_setting(position_independent POSITION_INDEPENDENT_CODE)
+  endif()
+  if(NOT position_independent STREQUAL "")
+    set_property(TARGET ${args_TARGET} PROPERTY POSITION_INDEPENDENT_CODE ${position_independent})
   endif()
 
   _targets_parse_access_specifier("${context}" "${args_TYPE}" DEPENDENCIES ${args_DEPENDENCIES})
@@ -1063,8 +1077,9 @@ function(cpp_target)
   # a non-DLL platform where the list is always empty) it degrades to `cmake -E true`, avoiding
   # a `copy_if_different` invoked with no source files -- which is an error, not a no-op.
   # COMMAND_EXPAND_LISTS splits the semicolon-separated DLL list into individual arguments.
+  _targets_setting(stage_runtime_dlls STAGE_RUNTIME_DLLS ON)
   if(args_TYPE STREQUAL "EXECUTABLE"
-     AND TARGETS_STAGE_RUNTIME_DLLS
+     AND stage_runtime_dlls
      AND NOT CMAKE_VERSION VERSION_LESS "3.21")
     add_custom_command(TARGET ${args_TARGET} POST_BUILD
       COMMAND "${CMAKE_COMMAND}" -E

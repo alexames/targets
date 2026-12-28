@@ -113,8 +113,17 @@ function(cpp_test)
     return()
   endif()
 
-  # Deferred from module include time so a bare include(Targets) never touches the network.
-
+  # enable_testing() reports itself with this variable. Without it a test still builds, but
+  # ctest never hears of it. A project that another one embeds leaves that to its parent.
+  get_property(warned GLOBAL PROPERTY _targets_testing_warned)
+  _targets_is_top_level(top)
+  if(NOT CMAKE_TESTING_ENABLED AND NOT warned AND top)
+    set_property(GLOBAL PROPERTY _targets_testing_warned TRUE)
+    message(WARNING
+      "cpp_test: testing is not enabled here, so ctest will not run this test. Call "
+      "targets_configure(TESTING) or include(CTest) in the top-level CMakeLists.txt, before "
+      "the directories that declare tests.")
+  endif()
 
   # Parse the FULL cpp_target keyword signature plus the four test-only attributes
   # SIZE/TIMEOUT/LABELS/ARGS. Recognizing every cpp_target keyword is essential:
@@ -234,7 +243,7 @@ function(cpp_test)
   endif()
   set_property(TARGET "${_t_TARGET}" PROPERTY TARGETS_TEST_WORKING_DIRECTORY "${workdir}")
   if(NOT DEFINED _t_FRAMEWORK)
-    set(_t_FRAMEWORK "${TARGETS_TESTING_FRAMEWORK}")
+    _targets_setting(_t_FRAMEWORK TEST_FRAMEWORK)
   endif()
   if(NOT _t_FRAMEWORK)
     set(_t_FRAMEWORK gtest)

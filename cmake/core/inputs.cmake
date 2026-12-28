@@ -202,6 +202,11 @@ function(_targets_check_inputs item)
   get_property(private TARGET "${item}" PROPERTY TARGETS_PRIVATE_FILES)
   get_property(export TARGET "${item}" PROPERTY TARGETS_EXPORT_HEADER)
   _targets_record_files("${item}" ${headers} ${private} ${export})
+  # The targets_audit target still checks on demand.
+  _targets_setting(checks INCLUDE_CHECKS ON)
+  if(NOT checks)
+    return()
+  endif()
 
   # The check depends on what its own target and the direct dependencies declare. A plain name
   # that is no target yet may become one in a later directory.

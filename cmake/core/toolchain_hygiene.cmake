@@ -145,3 +145,83 @@ function(_targets_apply_toolchain_hygiene)
     endif()
   endif()
 endfunction()
+
+# Make the files that are built for TARGET depend on its inputs alone, and not on the time or the
+# directory of the build (REPRODUCIBLE). TARGET names a compiled target of this package.
+#
+# Debug builds stay as they are. A debugger looks for sources at the paths in the program, and
+# MSVC offers neither edit-and-continue nor incremental linking together with this.
+function(_targets_make_reproducible TARGET)
+  set(shipped "$<NOT:$<CONFIG:Debug>>")
+  if(CMAKE_CXX_COMPILER_ID STREQUAL "MSVC")
+    # The build tree may be inside the source tree. Here the first map that matches counts, and
+    # the last one with the other compilers. The object names itself with backslashes.
+    file(TO_NATIVE_PATH "${CMAKE_BINARY_DIR}" build)
+    file(TO_NATIVE_PATH "${CMAKE_SOURCE_DIR}" source)
+    set(flags /experimental:deterministic "/pathmap:${build}=.\\_build" "/pathmap:${source}=.")
+  else()
+    include(CheckCXXCompilerFlag)
+    check_cxx_compiler_flag(-ffile-prefix-map=/from=/to TARGETS_HAS_FILE_PREFIX_MAP)
+    set(flags -Wdate-time)
+    if(TARGETS_HAS_FILE_PREFIX_MAP)
+      list(APPEND flags
+        "-ffile-prefix-map=${CMAKE_SOURCE_DIR}=." "-ffile-prefix-map=${CMAKE_BINARY_DIR}=./_build")
+    endif()
+    if(MSVC)
+      list(APPEND flags /Brepro)
+    endif()
+  endif()
+  foreach(flag IN LISTS flags)
+    target_compile_options(${TARGET} PRIVATE
+      "$<$<AND:${shipped},$<COMPILE_LANGUAGE:C,CXX>>:${flag}>")
+  endforeach()
+  if(MSVC)
+    # The linker writes the path of the .pdb into the program. %_PDB% is its name alone.
+    foreach(flag /Brepro /INCREMENTAL:NO "/PDBALTPATH:%_PDB%")
+      target_link_options(${TARGET} PRIVATE "$<${shipped}:${flag}>")
+    endforeach()
+    set_property(TARGET ${TARGET} APPEND PROPERTY STATIC_LIBRARY_OPTIONS "$<${shipped}:/Brepro>")
+    # The linker counts how often it has updated a .pdb, and writes that into the program too.
+    get_target_property(type ${TARGET} TYPE)
+    if(type MATCHES "^(EXECUTABLE|SHARED_LIBRARY|MODULE_LIBRARY)$")
+      add_custom_command(TARGET ${TARGET} PRE_LINK
+        COMMAND "${CMAKE_COMMAND}" -E "$<IF:${shipped},rm,true>" -f "$<TARGET_PDB_FILE:${TARGET}>"
+        VERBATIM)
+    endif()
+  endif()
+  set_property(TARGET ${TARGET} PROPERTY BUILD_RPATH_USE_ORIGIN ON)
+endfunction()
+
+# Leave times and user ids out of static libraries (REPRODUCIBLE). CMake keeps the commands that
+# create one in variables. This changes them in the caller's scope where the archiver does not
+# leave these fields out by itself, and returns the names of the variables in OUT_VAR.
+function(_targets_reproducible_archives OUT_VAR)
+  set(changed "")
+  set(prefix "")
+  set(modifier "")
+  if(APPLE)
+    set(prefix "<CMAKE_COMMAND> -E env ZERO_AR_DATE=1 ")
+  elseif(CMAKE_AR AND NOT MSVC)
+    execute_process(COMMAND "${CMAKE_AR}" --help OUTPUT_VARIABLE help ERROR_QUIET)
+    if(help MATCHES "zero for timestamps" AND NOT help MATCHES "zero for timestamps[^\n]*default")
+      set(modifier D)
+    endif()
+  endif()
+  if(prefix OR modifier)
+    foreach(language C CXX)
+      foreach(step CREATE APPEND FINISH)
+        set(variable CMAKE_${language}_ARCHIVE_${step})
+        set(rule "${${variable}}")
+        if(rule AND NOT rule MATCHES "ZERO_AR_DATE|<CMAKE_AR> q[a-z]*D|<CMAKE_RANLIB> -D")
+          string(REGEX REPLACE "(<CMAKE_AR> q[a-z]*)" "\\1${modifier}" rule "${rule}")
+          if(modifier)
+            string(REPLACE "<CMAKE_RANLIB>" "<CMAKE_RANLIB> -D" rule "${rule}")
+          endif()
+          set(${variable} "${prefix}${rule}" PARENT_SCOPE)
+          list(APPEND changed ${variable})
+        endif()
+      endforeach()
+    endforeach()
+  endif()
+  set(${OUT_VAR} "${changed}" PARENT_SCOPE)
+endfunction()

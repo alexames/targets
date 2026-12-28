@@ -1,0 +1,6 @@
+project(Embedded LANGUAGES CXX)
+targets_configure(IDE_FOLDERS OFF WARNINGS off)
+cpp_library(TARGET Embedded SOURCES PRIVATE "${sources}/part.cpp")
+expect(Embedded COMPILE_DEFINITIONS "")
+expect_option(Embedded "/WX|/W4|pathmap|prefix-map" 0)
+expect_option(Embedded "/W0" 1)

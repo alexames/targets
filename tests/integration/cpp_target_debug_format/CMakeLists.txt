@@ -62,6 +62,8 @@ if(SCENARIO STREQUAL "launcher_flags_stripped")
 endif()
 set(original_debug_flags "${CMAKE_CXX_FLAGS_DEBUG}")
 
+_targets_setting(edit_and_continue EDIT_AND_CONTINUE ON)
+
 set(source "${CMAKE_CURRENT_BINARY_DIR}/dbgfmt.cpp")
 file(WRITE "${source}" "int dbgfmt_symbol() { return 0; }\n")
 
@@ -256,7 +258,7 @@ elseif(SCENARIO STREQUAL "no_launcher")
     message(FATAL_ERROR
       "no_launcher: /Z7 injected with no compiler launcher configured: ${options}")
   endif()
-  if(TARGETS_MSVC_EDIT_AND_CONTINUE
+  if(edit_and_continue
      AND NOT CMAKE_CXX_COMPILER_ARCHITECTURE_ID MATCHES "^(ARM|ARM64|ARM64EC)$")
     if(NOT "${guarded_edit_and_continue}" IN_LIST options)
       message(FATAL_ERROR
@@ -282,7 +284,7 @@ elseif(SCENARIO STREQUAL "lto")
       "lto: interprocedural optimization is supported here, but DebugFormatLtoLib does not "
       "carry INTERPROCEDURAL_OPTIMIZATION, so nothing switches /ZI off on it")
   endif()
-  if(TARGETS_MSVC_EDIT_AND_CONTINUE
+  if(edit_and_continue
      AND NOT CMAKE_CXX_COMPILER_ARCHITECTURE_ID MATCHES "^(ARM|ARM64|ARM64EC)$")
     if(NOT "${guarded_edit_and_continue}" IN_LIST options)
       message(FATAL_ERROR

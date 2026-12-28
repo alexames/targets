@@ -7,8 +7,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `targets_configure` covers every project setting: `HEADER_DIR`, `DEFINITIONS`, `COPTS`,
+  `LINKOPTS`, `DEPENDENCIES`, `EDIT_AND_CONTINUE`, `SCAN_FOR_MODULES`, `INCLUDE_CHECKS`,
+  `TEST_FRAMEWORK` and `CACHE_BASE_DIR` are new. Switches take an optional `ON` or `OFF`, and
+  `-DTARGETS_<setting>` overrides a setting for one build tree (#158).
+- `targets_configure(REPRODUCIBLE)` makes builds repeatable, also in another folder (#163).
+
 ### Changed
 
+- **Breaking:** rules use `CMAKE_CXX_STANDARD` when neither the rule nor `targets_configure` names
+  a standard. They used to ignore it and compile as C++23. `CMAKE_CXX_EXTENSIONS` and
+  `CMAKE_CXX_STANDARD_REQUIRED` count too (#159).
+- `NO_DEFAULT_FLAGS` no longer drops the standard of the project.
+- A project that another one embeds leaves the parent's IDE folders and compiler cache alone.
+- `cpp_test` warns when testing is not enabled, since CTest would never run the test.
 - **Breaking:** `cpp_binary` and `cpp_test` take plain lists. `PRIVATE` is now an error there, as
   `PUBLIC` already was, because nothing links an executable. Delete the keyword. Plain lists also
   work with 0.15.0 (#157).

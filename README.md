@@ -239,8 +239,8 @@ C++ modules are the one thing the rules deliberately switch off: every target th
 gets [`CXX_SCAN_FOR_MODULES OFF`](docs/API.md#c-modules), because there is no way to declare
 a module interface unit through them, so the per-translation-unit scan CMake would otherwise
 run for C++20 and later can never find one. They leave the property alone if you set
-`CMAKE_CXX_SCAN_FOR_MODULES` yourself, and `-DTARGETS_SCAN_FOR_MODULES=ON` restores CMake's
-default everywhere.
+`CMAKE_CXX_SCAN_FOR_MODULES` yourself, and `targets_configure(SCAN_FOR_MODULES)` restores CMake's
+default for a project.
 
 ## Requirements
 
@@ -249,7 +249,7 @@ default everywhere.
   is version-guarded and degrades:
   `$<TARGET_RUNTIME_DLLS>` DLL staging needs 3.21, the `GLOBAL` promotion of an imported
   Google Test needs 3.24, `MSVC_DEBUG_INFORMATION_FORMAT` under `CMP0141 NEW` needs 3.25
-  (below it a `/Z7` is appended to the flags instead).
+  (below it `/Z7` replaces `/Zi` in the flags instead).
 - **The `Visual Studio 17 2022` generator needs CMake 3.21**, which is CMake's limit rather
   than this project's: 3.20 offers only `Visual Studio 16 2019`. Ninja and the Makefile
   generators drive a VS 2022 toolchain from 3.20 — and are the only generators that run a
@@ -257,8 +257,9 @@ default everywhere.
 - **Linux, macOS, and Windows**, each exercised by CI on every pull request: the examples are
   built and run, the full test suite runs, the library is installed and consumed through
   `find_package`, and the vcpkg port is installed and consumed.
-- A C++ compiler. Targets default to **C++23**; pass `CXX_STANDARD <n>` to any rule to
-  select another standard per target.
+- A C++ compiler. Targets default to `CMAKE_CXX_STANDARD`, or else **C++23**. Select another
+  standard for a project with `targets_configure(CXX_STANDARD <n>)`, or for a target with
+  `CXX_STANDARD <n>`.
 - Optional, per feature: **Google Test** (for `cpp_test`; provisioned locally), **FlatBuffers** (for `flatbuffer_cpp_library`),
   **Protocol Buffers** and **gRPC** (for `protobuf_cpp_library` / `grpc_cpp_library`),
   and **ccache** or **sccache** (for `targets_enable_compiler_cache`).
@@ -310,12 +311,13 @@ independently of ccache. Set `TARGETS_CODEGEN_CACHE_DIR` to override the locatio
 
 See [upgrading from 0.12](docs/MIGRATION.md#upgrading-from-012) for compatibility settings.
 
-After `project()` and `find_package(Targets CONFIG REQUIRED)`, configure defaults,
-load dependencies, then discover targets. Packaging is optional.
+After `project()` and `find_package(Targets CONFIG REQUIRED)`, one call sets the
+[defaults of the project](docs/API.md#project-settings) and finds its dependencies. Packaging is
+optional.
 
 ```cmake
-targets_configure(SOURCE_ROOT src CXX_STANDARD 20 TESTING COMPILER_CACHE AUTO)
-find_package(fmt CONFIG REQUIRED)
+targets_configure(SOURCE_ROOT src CXX_STANDARD 20 TESTING COMPILER_CACHE AUTO
+  DEPENDENCIES "fmt CONFIG")
 targets_import_all()
 targets_package(NAME Engine LIBRARIES Engine::Audio::Mixer BINARIES Player
   DEPENDENCIES "fmt CONFIG" LICENSE LICENSE)

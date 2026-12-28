@@ -1,0 +1,195 @@
+# targets_configure(). -Dscenario selects a case.
+cmake_minimum_required(VERSION 3.20)
+set(targets "${CMAKE_CURRENT_LIST_DIR}/../../../cmake/Targets.cmake")
+if(scenario STREQUAL "before_project")
+  include("${targets}")
+  targets_configure(CXX_STANDARD 20)
+  message(FATAL_ERROR "ACCEPTED")
+endif()
+
+set(languages NONE)
+if(scenario MATCHES "^(on|off|order)$")
+  set(languages CXX)
+endif()
+project(Configure LANGUAGES ${languages})
+include("${targets}")
+
+function(expect target property expected)
+  get_property(actual TARGET ${target} PROPERTY ${property})
+  if(NOT "${actual}" STREQUAL "${expected}")
+    message(SEND_ERROR "${target}: ${property} is '${actual}', not '${expected}'")
+  endif()
+endfunction()
+
+function(expect_option target pattern count)
+  get_property(options TARGET ${target} PROPERTY COMPILE_OPTIONS)
+  list(FILTER options INCLUDE REGEX "${pattern}")
+  list(LENGTH options found)
+  if(NOT found EQUAL count)
+    message(SEND_ERROR "${target}: ${found} options match '${pattern}', not ${count}: ${options}")
+  endif()
+endfunction()
+
+set(sources "${CMAKE_CURRENT_BINARY_DIR}/sources")
+file(CONFIGURE OUTPUT "${sources}/part.cpp" CONTENT
+  "#ifdef _WIN32\n__declspec(dllexport)\n#endif\nint part() { return 1; }\n")
+file(CONFIGURE OUTPUT "${sources}/main.cpp" CONTENT
+  "#ifdef _WIN32\n__declspec(dllimport)\n#endif\nint part();\nint main() { return part() - 1; }\n")
+
+if(scenario STREQUAL "on")
+  # A package may give its caller variables, and may change some.
+  file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/packages/FirstConfig.cmake"
+    "add_library(First::first INTERFACE IMPORTED)\nset(First_NOTE \"a\\\\b;c\")\n"
+    "list(APPEND CMAKE_MODULE_PATH first/modules)\n")
+  file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/packages/FirstConfigVersion.cmake"
+    "set(PACKAGE_VERSION 1.3)\nset(PACKAGE_VERSION_COMPATIBLE TRUE)\n")
+  set(CMAKE_PREFIX_PATH "${CMAKE_CURRENT_BINARY_DIR}/packages")
+  set(elsewhere LINUX)
+  if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    set(elsewhere WINDOWS)
+  endif()
+
+  targets_configure(
+    SOURCE_ROOT src
+    BINARY_ROOT out
+    HEADER_DIR include
+    CXX_STANDARD 20
+    WARNINGS strict
+    WERROR
+    LTO
+    POSITION_INDEPENDENT_CODE
+    DEFINITIONS EVERYWHERE=1 ${elsewhere} ELSEWHERE=1
+    COPTS ${elsewhere} --no-such-option
+    LINKOPTS ${elsewhere} --no-such-option
+    SCAN_FOR_MODULES YES
+    EDIT_AND_CONTINUE 1
+    STAGE_RUNTIME_DLLS ON
+    REPRODUCIBLE
+    INCLUDE_CHECKS on
+    IDE_FOLDERS
+    COMPILE_COMMANDS
+    TESTING
+    TEST_FRAMEWORK none
+    TEST_DISCOVERY PRE_TEST
+    COMPILER_CACHE OFF
+    DEPENDENCIES "First 1.2 CONFIG" ${elsewhere} Missing)
+
+  if(NOT TARGET First::first OR NOT First_FOUND OR NOT First_VERSION STREQUAL "1.3"
+     OR NOT First_NOTE STREQUAL "a\\b;c" OR NOT "first/modules" IN_LIST CMAKE_MODULE_PATH)
+    message(SEND_ERROR "The package is incomplete here: ${First_VERSION} ${First_NOTE}")
+  endif()
+
+  cpp_library(TARGET Header SOURCES PUBLIC header.h DEPENDENCIES PUBLIC First::first)
+  cpp_library(TARGET Part SHARED SOURCES PRIVATE "${sources}/part.cpp"
+    PRECOMPILE_HEADERS <vector> PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${PROJECT_BINARY_DIR}/part")
+  cpp_test(TARGET RunPart SOURCES "${sources}/main.cpp" DEPENDENCIES Part Header)
+  cpp_library(TARGET Bare STATIC SOURCES PRIVATE "${sources}/part.cpp" NO_DEFAULT_FLAGS)
+  cpp_library(TARGET Alone SOURCES PRIVATE "${sources}/part.cpp" NO_WERROR NO_LTO NO_PIC
+    WARNINGS off CXX_STANDARD 23)
+
+  expect(Header CXX_STANDARD 20)
+  get_property(includes TARGET Header PROPERTY INTERFACE_INCLUDE_DIRECTORIES)
+  if(NOT includes MATCHES "${CMAKE_CURRENT_LIST_DIR}/include[>;]")
+    message(SEND_ERROR "Header: the include path is '${includes}'")
+  endif()
+  foreach(target Part RunPart)
+    expect(${target} CXX_STANDARD 20)
+    expect(${target} POSITION_INDEPENDENT_CODE ON)
+    expect(${target} COMPILE_DEFINITIONS "EVERYWHERE=1")
+    expect_option(${target} "/WX" 1)
+    expect_option(${target} "-Werror" 1)
+    expect_option(${target} "/W4" 1)
+    expect_option(${target} "no-such-option" 0)
+  endforeach()
+  expect(Bare COMPILE_DEFINITIONS "")
+  expect(Bare CXX_STANDARD 20)
+  expect(Bare POSITION_INDEPENDENT_CODE "")
+  expect_option(Bare "/WX|/W4" 0)
+  expect(Alone CXX_STANDARD 23)
+  expect(Alone POSITION_INDEPENDENT_CODE OFF)
+  expect(Alone INTERPROCEDURAL_OPTIMIZATION "")
+  expect(Alone COMPILE_DEFINITIONS "EVERYWHERE=1")
+  expect_option(Alone "/WX" 0)
+  expect_option(Alone "/W0" 1)
+  if(CMAKE_VERSION VERSION_GREATER_EQUAL 3.28)
+    expect(Part CXX_SCAN_FOR_MODULES "")
+  endif()
+  get_property(folders GLOBAL PROPERTY USE_FOLDERS)
+  if(NOT folders OR NOT CMAKE_EXPORT_COMPILE_COMMANDS OR NOT BUILD_TESTING
+     OR NOT CMAKE_TESTING_ENABLED
+     OR NOT CMAKE_GTEST_DISCOVER_TESTS_DISCOVERY_MODE STREQUAL "PRE_TEST")
+    message(SEND_ERROR "A setting for the directory is missing")
+  endif()
+  add_subdirectory(embedded)
+  get_property(folders GLOBAL PROPERTY USE_FOLDERS)
+  if(NOT folders)
+    message(SEND_ERROR "An embedded project changed USE_FOLDERS")
+  endif()
+
+elseif(scenario STREQUAL "off")
+  # The variables are the defaults of a project that does not say otherwise.
+  foreach(key WERROR LTO POSITION_INDEPENDENT_CODE SCAN_FOR_MODULES EDIT_AND_CONTINUE
+      STAGE_RUNTIME_DLLS REPRODUCIBLE INCLUDE_CHECKS)
+    set(TARGETS_DEFAULT_${key} ON)
+  endforeach()
+  targets_configure(WERROR OFF LTO off POSITION_INDEPENDENT_CODE NO SCAN_FOR_MODULES FALSE
+    EDIT_AND_CONTINUE 0 STAGE_RUNTIME_DLLS "" REPRODUCIBLE OFF INCLUDE_CHECKS ""
+    IDE_FOLDERS OFF COMPILE_COMMANDS OFF TESTING OFF CXX_STANDARD "" HEADER_DIR ""
+    WARNINGS "" SANITIZERS "")
+  cpp_library(TARGET Part SHARED SOURCES PRIVATE "${sources}/part.cpp"
+    PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${PROJECT_BINARY_DIR}/part")
+  cpp_binary(TARGET UsePart SOURCES "${sources}/main.cpp" DEPENDENCIES Part)
+  cpp_test(TARGET Skipped SOURCES missing.cpp)
+  expect(Part CXX_STANDARD 23)
+  expect(Part POSITION_INDEPENDENT_CODE OFF)
+  expect(Part INTERPROCEDURAL_OPTIMIZATION "")
+  expect_option(Part "/WX|/ZI|pathmap|prefix-map" 0)
+  if(CMAKE_VERSION VERSION_GREATER_EQUAL 3.28)
+    expect(Part CXX_SCAN_FOR_MODULES OFF)
+  endif()
+  get_property(folders GLOBAL PROPERTY USE_FOLDERS)
+  if(folders OR CMAKE_EXPORT_COMPILE_COMMANDS OR BUILD_TESTING OR CMAKE_TESTING_ENABLED
+     OR TARGET Skipped OR TARGET _check_inputs_Part)
+    message(SEND_ERROR "A setting is still on")
+  endif()
+
+elseif(scenario STREQUAL "order")
+  # Each of these outranks the ones before it.
+  cpp_library(TARGET Fallback SOURCES PRIVATE "${sources}/part.cpp")
+  set(CMAKE_CXX_STANDARD 17)
+  set(CMAKE_CXX_EXTENSIONS ON)
+  cpp_library(TARGET Native SOURCES PRIVATE "${sources}/part.cpp")
+  set(TARGETS_DEFAULT_CXX_STANDARD 20)
+  cpp_library(TARGET Default SOURCES PRIVATE "${sources}/part.cpp")
+  targets_configure(CXX_STANDARD 14)
+  cpp_library(TARGET Configured SOURCES PRIVATE "${sources}/part.cpp")
+  set(TARGETS_CXX_STANDARD 11)
+  cpp_library(TARGET CommandLine SOURCES PRIVATE "${sources}/part.cpp")
+  cpp_library(TARGET Rule SOURCES PRIVATE "${sources}/part.cpp" CXX_STANDARD 23)
+  foreach(pair Fallback=23 Native=17 Default=20 Configured=14 CommandLine=11 Rule=23)
+    string(REPLACE "=" ";" pair "${pair}")
+    list(GET pair 0 target)
+    list(GET pair 1 standard)
+    expect(${target} CXX_STANDARD ${standard})
+  endforeach()
+  expect(Fallback CXX_EXTENSIONS OFF)
+  expect(Native CXX_EXTENSIONS ON)
+  expect(Native CXX_STANDARD_REQUIRED ON)
+  # A project that is embedded here inherits the native variable, as it does without Targets.
+  unset(TARGETS_CXX_STANDARD)
+  unset(TARGETS_DEFAULT_CXX_STANDARD)
+  add_subdirectory(embedded)
+  expect(Embedded CXX_STANDARD 17)
+
+else()
+  if(scenario STREQUAL "bad_switch")
+    targets_configure(WERROR sometimes)
+  elseif(scenario STREQUAL "bad_choice")
+    targets_configure(TEST_DISCOVERY sometimes)
+  elseif(scenario STREQUAL "unknown")
+    targets_configure(WERROR ON CXX_STANDRD 20)
+  elseif(scenario STREQUAL "missing_value")
+    targets_configure(CXX_STANDARD WERROR)
+  endif()
+  message(FATAL_ERROR "ACCEPTED")
+endif()

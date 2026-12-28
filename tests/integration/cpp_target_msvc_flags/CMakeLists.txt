@@ -73,7 +73,8 @@ if(CMAKE_CXX_COMPILER_ID MATCHES "MSVC")
     message(FATAL_ERROR "/ZI injected unconditionally (would de-optimize Release): ${_copts}")
   endif()
 
-  if(TARGETS_MSVC_EDIT_AND_CONTINUE
+  _targets_setting(edit_and_continue EDIT_AND_CONTINUE ON)
+  if(edit_and_continue
      AND NOT CMAKE_CXX_COMPILER_ARCHITECTURE_ID MATCHES "^(ARM|ARM64|ARM64EC)$")
     # The single entry that may ask for /ZI is conditioned on Debug and on the target not
     # being compiled with whole-program optimization, which cl.exe refuses to pair it with.

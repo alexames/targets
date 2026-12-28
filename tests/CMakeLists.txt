@@ -1121,7 +1121,7 @@ if(TARGETS_TEST_NINJA)
     PASS_REGULAR_EXPRESSION "has[ \t\r\n]+no[ \t\r\n]+base[ \t\r\n]+directory[ \t\r\n]+setting"
     FAIL_REGULAR_EXPRESSION "CMake[ \t\r\n]+Error")
 
-  foreach(scenario versions modes default_base_dir)
+  foreach(scenario versions modes embedded default_base_dir)
     add_test(NAME compiler_cache_${scenario} COMMAND "${CMAKE_COMMAND}"
       -G Ninja "-DCMAKE_MAKE_PROGRAM=${TARGETS_TEST_NINJA}" -DSCENARIO=${scenario}
       -S "${CMAKE_CURRENT_LIST_DIR}/integration/compiler_cache"
@@ -1136,24 +1136,28 @@ endif()
 # gets a skip, which is visible in the CTest report, where a test omitted at configure time
 # is not. The script's assertions are all FATAL_ERROR, so the exit code decides -- a
 # PASS_REGULAR_EXPRESSION here would make CTest ignore that exit code.
-foreach(variant "inside Debug" "beside RelWithDebInfo")
+foreach(variant "inside inside Debug OFF" "beside beside RelWithDebInfo OFF"
+    "reproducible inside RelWithDebInfo ON")
   separate_arguments(variant)
-  list(GET variant 0 layout)
-  list(GET variant 1 config)
+  list(GET variant 0 name)
+  list(GET variant 1 layout)
+  list(GET variant 2 config)
+  list(GET variant 3 reproducible)
   add_test(
-    NAME compiler_cache_cross_checkout_${layout}
+    NAME compiler_cache_cross_checkout_${name}
     COMMAND "${CMAKE_COMMAND}"
       "-DTARGETS_CMAKE_DIR=${CMAKE_CURRENT_LIST_DIR}/../cmake"
       "-DFIXTURE_DIR=${CMAKE_CURRENT_LIST_DIR}/integration/cache_cross_checkout/fixture"
       "-DSHARED_INCLUDE_SRC=${CMAKE_CURRENT_LIST_DIR}/integration/cache_cross_checkout/shared_include"
-      "-DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/integration/cache_cross_checkout_${layout}"
+      "-DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/integration/cache_cross_checkout_${name}"
       -DTEST_GENERATOR=Ninja
       "-DTEST_MAKE_PROGRAM=${TARGETS_TEST_NINJA}"
       -DLAYOUT=${layout}
       -DCONFIG=${config}
+      -DREPRODUCIBLE=${reproducible}
       -P "${CMAKE_CURRENT_LIST_DIR}/integration/cache_cross_checkout/cross_checkout.cmake"
   )
-  set_tests_properties(compiler_cache_cross_checkout_${layout} PROPERTIES
+  set_tests_properties(compiler_cache_cross_checkout_${name} PROPERTIES
     SKIP_REGULAR_EXPRESSION "TARGETS_TEST_SKIP")
 endforeach()
 
@@ -1428,6 +1432,38 @@ foreach(mode ON OFF)
     "-Dwork=${CMAKE_CURRENT_BINARY_DIR}/packages" "-Dlegacy=${mode}"
     -P "${CMAKE_CURRENT_LIST_DIR}/integration/roadmap/run.cmake")
 endforeach()
+
+foreach(scenario on off)
+  add_test(NAME configure_${scenario} COMMAND "${CMAKE_CTEST_COMMAND}"
+    --build-and-test "${CMAKE_CURRENT_LIST_DIR}/integration/configure"
+    "${CMAKE_CURRENT_BINARY_DIR}/configure_${scenario}"
+    --build-generator "${CMAKE_GENERATOR}" --build-config Release
+    --build-options -Dscenario=${scenario} -DCMAKE_BUILD_TYPE=Release
+    --test-command "${CMAKE_CTEST_COMMAND}" -C Release --output-on-failure)
+endforeach()
+add_test(NAME configure_order COMMAND "${CMAKE_COMMAND}" -Dscenario=order
+  -S "${CMAKE_CURRENT_LIST_DIR}/integration/configure"
+  -B "${CMAKE_CURRENT_BINARY_DIR}/configure_order")
+set_tests_properties(configure_order PROPERTIES
+  PASS_REGULAR_EXPRESSION "'Fallback'[ \t\r\n]+is[ \t\r\n]+declared[ \t\r\n]+already"
+  FAIL_REGULAR_EXPRESSION "CMake[ \t\r\n]+Error")
+function(add_configure_error scenario message)
+  add_test(NAME configure_${scenario} COMMAND "${CMAKE_COMMAND}" -Dscenario=${scenario}
+    -S "${CMAKE_CURRENT_LIST_DIR}/integration/configure"
+    -B "${CMAKE_CURRENT_BINARY_DIR}/configure_${scenario}")
+  string(REPLACE " " "[ \t\r\n]+" message "${message}")
+  set_tests_properties(configure_${scenario} PROPERTIES
+    PASS_REGULAR_EXPRESSION "${message}" FAIL_REGULAR_EXPRESSION "ACCEPTED")
+endfunction()
+add_configure_error(before_project "call project[(][)] first")
+add_configure_error(bad_switch "WERROR is 'sometimes'")
+add_configure_error(bad_choice "Use one of: PRE_TEST, POST_BUILD")
+add_configure_error(unknown "unexpected arguments: CXX_STANDRD, 20")
+add_configure_error(missing_value "missing values for CXX_STANDARD")
+
+add_test(NAME reproducible COMMAND "${CMAKE_COMMAND}" "-Drepo=${PROJECT_SOURCE_DIR}"
+  "-Dwork=${CMAKE_CURRENT_BINARY_DIR}/reproducible"
+  -P "${CMAKE_CURRENT_LIST_DIR}/integration/reproducible/run.cmake")
 
 foreach(scenario valid cycle unresolved leak path bad_rule)
   add_test(NAME project_rules_${scenario} COMMAND "${CMAKE_COMMAND}"

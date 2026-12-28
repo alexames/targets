@@ -1,83 +1,217 @@
 include_guard(GLOBAL)
 include("${CMAKE_CURRENT_LIST_DIR}/output_paths.cmake")
 
+# An empty value turns a setting off. Without this, CMake would drop it with a warning.
+if(POLICY CMP0174)
+  cmake_policy(SET CMP0174 NEW)
+endif()
+
+# Stop when a rule got an argument that it does not know or a keyword without its value.
 function(_targets_check rule prefix)
-  if(${prefix}_UNPARSED_ARGUMENTS OR ${prefix}_KEYWORDS_MISSING_VALUES)
-    message(FATAL_ERROR "${rule}: unexpected arguments [${${prefix}_UNPARSED_ARGUMENTS}] or missing values [${${prefix}_KEYWORDS_MISSING_VALUES}]")
+  if(${prefix}_UNPARSED_ARGUMENTS)
+    string(REPLACE ";" ", " arguments "${${prefix}_UNPARSED_ARGUMENTS}")
+    message(FATAL_ERROR
+      "${rule}: unexpected arguments: ${arguments}. This is usually a misspelled keyword, or a "
+      "second value for a keyword that takes one.")
+  endif()
+  if(${prefix}_KEYWORDS_MISSING_VALUES)
+    string(REPLACE ";" ", " keywords "${${prefix}_KEYWORDS_MISSING_VALUES}")
+    message(FATAL_ERROR "${rule}: missing values for ${keywords}.")
   endif()
 endfunction()
 
-# Variables inherit down add_subdirectory. Qualify settings with the project
-# binary tree so an embedded project can opt in independently.
-function(_targets_project_defaults)
-  foreach(key CXX_STANDARD WARNINGS SANITIZERS WERROR LTO POSITION_INDEPENDENT_CODE)
-    if(DEFINED _targets_${PROJECT_BINARY_DIR}_${key})
-      set(TARGETS_DEFAULT_${key} "${_targets_${PROJECT_BINARY_DIR}_${key}}" PARENT_SCOPE)
-    endif()
-  endforeach()
+# Report whether the enclosing project is the one that CMake was started for, and not one that
+# another project embeds. What runs before the first project() belongs to it too.
+function(_targets_is_top_level out)
+  set(${out} FALSE PARENT_SCOPE)
+  if("${PROJECT_SOURCE_DIR}" STREQUAL "" OR PROJECT_SOURCE_DIR STREQUAL CMAKE_SOURCE_DIR)
+    set(${out} TRUE PARENT_SCOPE)
+  endif()
 endfunction()
 
+# Report what the enclosing project uses for a setting of targets_configure(). A variable named
+# TARGETS_<key>, normally from the command line, wins over the call. ARGN is the default.
+#
+# Variables reach subdirectories, and so projects that are embedded there. The settings of a
+# call carry the build directory of its project to keep them apart.
+function(_targets_setting out key)
+  set(variable "TARGETS_${key}")
+  if(key STREQUAL "EDIT_AND_CONTINUE")
+    set(variable TARGETS_MSVC_EDIT_AND_CONTINUE)
+  elseif(key STREQUAL "TEST_FRAMEWORK")
+    set(variable TARGETS_TESTING_FRAMEWORK)
+  endif()
+  set(value "${ARGN}")
+  foreach(name "${variable}" "_targets_${PROJECT_BINARY_DIR}_${key}" "TARGETS_DEFAULT_${key}")
+    if(DEFINED ${name})
+      set(value "${${name}}")
+      break()
+    endif()
+  endforeach()
+  set(${out} "${value}" PARENT_SCOPE)
+endfunction()
+
+# Up to 0.15, option() wrote these defaults into the cache of a build tree, where they would now
+# pass for a choice of the user and win over targets_configure().
+foreach(entry "TARGETS_MSVC_EDIT_AND_CONTINUE;ON;^Inject MSVC /ZI"
+    "TARGETS_STAGE_RUNTIME_DLLS;ON;^Copy dependency runtime DLLs"
+    "TARGETS_SCAN_FOR_MODULES;OFF;^Leave module-import scanning")
+  list(POP_FRONT entry variable default help)
+  if(DEFINED CACHE{${variable}} AND "$CACHE{${variable}}" STREQUAL default)
+    get_property(description CACHE ${variable} PROPERTY HELPSTRING)
+    if(description MATCHES "${help}")
+      unset(${variable} CACHE)
+    endif()
+  endif()
+endforeach()
+
+# Set the defaults of the enclosing project: once, after project() and before its first rule.
+# docs/API.md describes the settings.
 function(targets_configure)
-  cmake_parse_arguments(PARSE_ARGV 0 cfg
-    "TESTING;IDE_FOLDERS;COMPILE_COMMANDS;WERROR;LTO;POSITION_INDEPENDENT_CODE;STAGE_RUNTIME_DLLS"
-    "SOURCE_ROOT;BINARY_ROOT;CXX_STANDARD;WARNINGS;COMPILER_CACHE;TEST_DISCOVERY"
-    "SANITIZERS")
+  set(switches TESTING IDE_FOLDERS COMPILE_COMMANDS WERROR LTO POSITION_INDEPENDENT_CODE
+    SCAN_FOR_MODULES EDIT_AND_CONTINUE STAGE_RUNTIME_DLLS REPRODUCIBLE INCLUDE_CHECKS)
+  set(values SOURCE_ROOT BINARY_ROOT HEADER_DIR CXX_STANDARD WARNINGS TEST_FRAMEWORK
+    TEST_DISCOVERY COMPILER_CACHE CACHE_BASE_DIR)
+  set(lists SANITIZERS DEFINITIONS COPTS LINKOPTS DEPENDENCIES)
+  cmake_parse_arguments(PARSE_ARGV 0 cfg "" "${switches};${values}" "${lists}")
+
+  # A switch without a value is on. Up to CMake 3.30, an empty value leaves its variable unset.
+  foreach(key IN LISTS switches)
+    string(TOUPPER "${cfg_${key}}" value)
+    if(key IN_LIST cfg_KEYWORDS_MISSING_VALUES)
+      list(REMOVE_ITEM cfg_KEYWORDS_MISSING_VALUES ${key})
+      set(cfg_${key} ON)
+    elseif(value MATCHES "^(ON|TRUE|YES|1)$")
+      set(cfg_${key} ON)
+    elseif(value MATCHES "^(OFF|FALSE|NO|0)$" OR (value STREQUAL "" AND key IN_LIST ARGV))
+      set(cfg_${key} OFF)
+    elseif(NOT value STREQUAL "")
+      message(FATAL_ERROR "targets_configure: ${key} is '${cfg_${key}}'. Use ON or OFF.")
+    endif()
+  endforeach()
+  # An empty value for one of these asks for the default.
+  foreach(key IN LISTS values)
+    if("${cfg_${key}}" STREQUAL "")
+      unset(cfg_${key})
+    endif()
+  endforeach()
   _targets_check(targets_configure cfg)
-  foreach(key CXX_STANDARD WARNINGS SANITIZERS)
-    if(DEFINED cfg_${key})
-      set("_targets_${PROJECT_BINARY_DIR}_${key}" "${cfg_${key}}" PARENT_SCOPE)
+
+  if(NOT PROJECT_BINARY_DIR)
+    message(FATAL_ERROR "targets_configure: call project() first, because the settings belong to one.")
+  endif()
+  get_property(declared GLOBAL PROPERTY "_targets_${PROJECT_BINARY_DIR}")
+  if(declared)
+    list(GET declared 0 declared)
+    message(WARNING
+      "targets_configure: '${declared}' is declared already and does not get these settings. "
+      "Call this before the first rule of ${PROJECT_NAME}.")
+  endif()
+
+  foreach(allowed "TEST_FRAMEWORK;gtest;catch2;doctest;none" "TEST_DISCOVERY;PRE_TEST;POST_BUILD"
+      "COMPILER_CACHE;AUTO;REQUIRED;OFF")
+    list(POP_FRONT allowed key)
+    if(DEFINED cfg_${key} AND NOT cfg_${key} IN_LIST allowed)
+      string(REPLACE ";" ", " allowed "${allowed}")
+      message(FATAL_ERROR "targets_configure: ${key} is '${cfg_${key}}'. Use one of: ${allowed}.")
     endif()
   endforeach()
-  foreach(key WERROR LTO POSITION_INDEPENDENT_CODE)
-    if(cfg_${key})
-      set("_targets_${PROJECT_BINARY_DIR}_${key}" ON PARENT_SCOPE)
-    endif()
-  endforeach()
+  _targets_validate_warnings(targets_configure "${cfg_WARNINGS}")
+
   foreach(key SOURCE BINARY)
     if(cfg_${key}_ROOT)
-      get_filename_component(root "${cfg_${key}_ROOT}" ABSOLUTE BASE_DIR "${CMAKE_CURRENT_${key}_DIR}")
-      if(key STREQUAL "BINARY")
-        _targets_build_path(root "${root}" "targets_configure BINARY_ROOT")
-      endif()
-      set("_targets_${PROJECT_BINARY_DIR}_${key}_ROOT" "${root}" PARENT_SCOPE)
+      get_filename_component(cfg_${key}_ROOT "${cfg_${key}_ROOT}" ABSOLUTE
+        BASE_DIR "${CMAKE_CURRENT_${key}_DIR}")
     endif()
   endforeach()
-  if(cfg_STAGE_RUNTIME_DLLS)
-    set(TARGETS_STAGE_RUNTIME_DLLS ON PARENT_SCOPE)
+  if(cfg_BINARY_ROOT)
+    _targets_build_path(cfg_BINARY_ROOT "${cfg_BINARY_ROOT}" "targets_configure BINARY_ROOT")
   endif()
-  if(cfg_IDE_FOLDERS)
-    set_property(GLOBAL PROPERTY USE_FOLDERS ON)
+  foreach(key DEFINITIONS COPTS LINKOPTS DEPENDENCIES)
+    if(DEFINED cfg_${key})
+      _targets_parse_platforms(cfg_${key} ${cfg_${key}})
+    endif()
+  endforeach()
+  foreach(key SOURCE_ROOT BINARY_ROOT HEADER_DIR CXX_STANDARD WARNINGS WERROR SANITIZERS LTO
+      POSITION_INDEPENDENT_CODE DEFINITIONS COPTS LINKOPTS SCAN_FOR_MODULES EDIT_AND_CONTINUE
+      STAGE_RUNTIME_DLLS REPRODUCIBLE INCLUDE_CHECKS TEST_FRAMEWORK)
+    if(DEFINED cfg_${key})
+      set(name "_targets_${PROJECT_BINARY_DIR}_${key}")
+      set("${name}" "${cfg_${key}}")
+      set("${name}" "${cfg_${key}}" PARENT_SCOPE)
+    endif()
+  endforeach()
+
+  # The property counts for the whole build, so an embedded project leaves it to the parent.
+  _targets_is_top_level(top)
+  if(DEFINED cfg_IDE_FOLDERS AND top)
+    set_property(GLOBAL PROPERTY USE_FOLDERS "${cfg_IDE_FOLDERS}")
   endif()
-  if(cfg_COMPILE_COMMANDS AND "${CMAKE_EXPORT_COMPILE_COMMANDS}" STREQUAL "")
-    set(CMAKE_EXPORT_COMPILE_COMMANDS ON PARENT_SCOPE)
+  if(DEFINED cfg_COMPILE_COMMANDS AND "${CMAKE_EXPORT_COMPILE_COMMANDS}" STREQUAL "")
+    set(CMAKE_EXPORT_COMPILE_COMMANDS "${cfg_COMPILE_COMMANDS}" PARENT_SCOPE)
   endif()
-  if(cfg_TESTING)
-    option(BUILD_TESTING "Build tests" ON)
+  if(DEFINED cfg_TESTING)
+    option(BUILD_TESTING "Build tests" "${cfg_TESTING}")
     if(BUILD_TESTING)
       enable_testing()
+      # The command turns testing on with a variable, which has to reach the directory.
       set(CMAKE_TESTING_ENABLED ON PARENT_SCOPE)
     endif()
   endif()
-  if(cfg_TEST_DISCOVERY)
-    if(NOT cfg_TEST_DISCOVERY MATCHES "^(PRE_TEST|POST_BUILD)$")
-      message(FATAL_ERROR "targets_configure: invalid TEST_DISCOVERY")
-    endif()
-    if(NOT DEFINED CMAKE_GTEST_DISCOVER_TESTS_DISCOVERY_MODE)
-      set(CMAKE_GTEST_DISCOVER_TESTS_DISCOVERY_MODE "${cfg_TEST_DISCOVERY}" PARENT_SCOPE)
-    endif()
+  if(DEFINED cfg_TEST_DISCOVERY AND NOT DEFINED CMAKE_GTEST_DISCOVER_TESTS_DISCOVERY_MODE)
+    set(CMAKE_GTEST_DISCOVER_TESTS_DISCOVERY_MODE "${cfg_TEST_DISCOVERY}" PARENT_SCOPE)
   endif()
-  if(DEFINED cfg_COMPILER_CACHE)
-    if(cfg_COMPILER_CACHE STREQUAL "OFF")
-      _targets_forget_compiler_cache()
-    elseif(cfg_COMPILER_CACHE STREQUAL "AUTO")
-      targets_enable_compiler_cache()
-    elseif(cfg_COMPILER_CACHE STREQUAL "REQUIRED")
-      targets_enable_compiler_cache(REQUIRED)
-    else()
-      message(FATAL_ERROR
-        "targets_configure: COMPILER_CACHE is '${cfg_COMPILER_CACHE}'. Use AUTO, REQUIRED or OFF.")
-    endif()
+  _targets_setting(reproducible REPRODUCIBLE OFF)
+  if(reproducible)
+    _targets_reproducible_archives(variables)
+    foreach(variable IN LISTS variables)
+      set(${variable} "${${variable}}" PARENT_SCOPE)
+    endforeach()
+  endif()
+  if(cfg_COMPILER_CACHE STREQUAL "OFF")
+    _targets_forget_compiler_cache()
     _targets_return_compiler_cache()
+  elseif(DEFINED cfg_COMPILER_CACHE)
+    set(arguments "")
+    if(cfg_COMPILER_CACHE STREQUAL "REQUIRED")
+      list(APPEND arguments REQUIRED)
+    endif()
+    if(cfg_CACHE_BASE_DIR)
+      list(APPEND arguments BASE_DIR "${cfg_CACHE_BASE_DIR}")
+    endif()
+    targets_enable_compiler_cache(${arguments})
+    _targets_return_compiler_cache()
+  endif()
+
+  if(cfg_DEPENDENCIES)
+    # find_package() sets variables for its caller, such as <package>_VERSION, and may add to
+    # CMAKE_MODULE_PATH. Hand on what it changed.
+    get_directory_property(_targets_names VARIABLES)
+    foreach(_targets_name IN LISTS _targets_names)
+      set("_targets_before_${_targets_name}" "${${_targets_name}}")
+    endforeach()
+    # A package that installs a library has to name the packages that its consumers need, so
+    # remember which one an imported target comes from.
+    foreach(_targets_entry IN LISTS cfg_DEPENDENCIES)
+      get_directory_property(_targets_known IMPORTED_TARGETS)
+      separate_arguments(_targets_words UNIX_COMMAND "${_targets_entry}")
+      find_package(${_targets_words} REQUIRED)
+      get_directory_property(_targets_found IMPORTED_TARGETS)
+      list(REMOVE_ITEM _targets_found ${_targets_known})
+      foreach(_targets_item IN LISTS _targets_found)
+        set_property(GLOBAL PROPERTY "_targets_provider_${_targets_item}" "${_targets_entry}")
+      endforeach()
+    endforeach()
+    get_directory_property(_targets_names VARIABLES)
+    foreach(name IN LISTS _targets_names)
+      if(name MATCHES "^(_targets_|CMAKE_MATCH_)"
+         OR (DEFINED "_targets_before_${name}"
+             AND "${${name}}" STREQUAL "${_targets_before_${name}}")
+         OR (DEFINED CACHE{${name}} AND "${${name}}" STREQUAL "$CACHE{${name}}"))
+        continue()
+      endif()
+      set("${name}" "${${name}}" PARENT_SCOPE)
+    endforeach()
   endif()
 endfunction()
 

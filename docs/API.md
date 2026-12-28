@@ -34,7 +34,7 @@ included. Every feature the rules use above that floor is version-guarded and de
 |---|---|---|
 | `$<TARGET_RUNTIME_DLLS>` DLL staging | 3.21 | staging is skipped |
 | `GLOBAL` promotion of an imported Google Test | 3.24 | each imported target is promoted with `IMPORTED_GLOBAL` |
-| `MSVC_DEBUG_INFORMATION_FORMAT` under `CMP0141 NEW` | 3.25 | `/Z7` is appended to the target's options instead |
+| `MSVC_DEBUG_INFORMATION_FORMAT` under `CMP0141 NEW` | 3.25 | `/Z7` replaces `/Zi` in the flags of the directory instead |
 | Compiler include traces on multi-config Ninja | 3.25 | static checks and header trees |
 
 The `Visual Studio 17 2022` generator needs **CMake 3.21**, which is CMake's own limit rather
@@ -1019,8 +1019,8 @@ On MSVC, every rule that creates a compiled target - `cpp_library`, `cpp_binary`
   `$<$<CONFIG:Debug>:...>` generator expression), **only on x86/x64**, **only when no
   compiler launcher is configured**, and **only on targets not compiled with whole-program
   optimization** (both below). It is never applied to Release (where it de-optimizes the
-  build) and is skipped on ARM/ARM64 (where it is invalid). Set
-  `-DTARGETS_MSVC_EDIT_AND_CONTINUE=OFF` to suppress it entirely.
+  build) and is skipped on ARM/ARM64 (where it is invalid). The project setting
+  [`EDIT_AND_CONTINUE OFF`](#project-settings) suppresses it entirely.
 - **`/SAFESEH:NO`** — applied **only to x86 (32-bit) executables and shared libraries**,
   where it has effect. It is a no-op on x64, invalid on ARM64, and ignored on static
   libraries, so it is not injected in those cases.
@@ -1038,7 +1038,7 @@ file, and the linker still writes a `.pdb` for programs and DLLs.
   property through `PROPERTIES`, keeps its own format.
 - Otherwise the format is a flag, and `/Z7` replaces `/Zi` and `/ZI` in the
   `CMAKE_<LANG>_FLAGS` variables of each directory that declares a rule.
-- Edit-and-continue needs `/ZI`, so it is off whatever `TARGETS_MSVC_EDIT_AND_CONTINUE` says.
+- Edit-and-continue needs `/ZI`, so it is off whatever `EDIT_AND_CONTINUE` says.
   Configure without a compiler launcher to use it.
 - Any launcher counts, including one from the environment variable `CMAKE_CXX_COMPILER_LAUNCHER`
   in a Visual Studio build, which ignores it. Unset the launcher for such a build tree.
@@ -1055,7 +1055,7 @@ which `/GL` accepts.
 
 Details worth knowing:
 
-- **Only that target loses edit-and-continue.** `TARGETS_MSVC_EDIT_AND_CONTINUE` is untouched,
+- **Only that target loses edit-and-continue.** The `EDIT_AND_CONTINUE` setting is untouched,
   and every target without whole-program optimization still gets `/ZI`.
 - **The property is read per configuration, the way CMake reads it.**
   `INTERPROCEDURAL_OPTIMIZATION_DEBUG` decides Debug wherever it has a value and
@@ -1154,42 +1154,116 @@ set_target_properties(Widgets PROPERTIES CXX_SCAN_FOR_MODULES ON)
 - **`CMAKE_CXX_SCAN_FOR_MODULES`** - CMake's own variable, which initializes the property on
   every target created after it is set. Targets leaves the property alone when this variable is
   defined, so setting it keeps working as CMake documents it.
-- **`-DTARGETS_SCAN_FOR_MODULES=ON`** - the project-wide escape hatch. Targets then leaves the
-  property alone on every target it creates, so CMake's own CMP0155-governed default decides
-  whether to scan.
+- **[`targets_configure(SCAN_FOR_MODULES)`](#project-settings)** - the project-wide escape hatch.
+  Targets then leaves the property alone on every target it creates, so CMake's own
+  CMP0155-governed default decides whether to scan.
 
 ## Project and package rules
 
-### Initialization
+### Project settings
 
-Before `project()`, a standalone copy of `cmake/TargetsBootstrap.cmake` provides
-`targets_read_version(MANIFEST vcpkg.json OUTPUT version)`. Supply the resulting
-numeric version to the native project command. Select toolchains in a preset.
+`targets_configure()` holds what applies to a whole project. Call it once, after `project()` and
+before the first rule.
 
-Set `TARGETS_LEGACY_KEYWORDS` to ON to keep the 0.12 cpp rule grammar for
-legacy value lists. See [migration](MIGRATION.md) for reserved names.
+```cmake
+project(Engine VERSION 1.2 LANGUAGES CXX)
+find_package(Targets CONFIG REQUIRED)
 
-Call `targets_configure` in the project directory after loading Targets. Omit the
-call to retain existing behavior. Target defaults inherit through subdirectories within the same project.
-Explicit rule values take priority. Configure once per project root.
+targets_configure(
+  SOURCE_ROOT src
+  HEADER_DIR include
+  CXX_STANDARD 20
+  WARNINGS strict
+  DEFINITIONS WINDOWS NOMINMAX
+  COMPILER_CACHE AUTO
+  TESTING
+  DEPENDENCIES "fmt CONFIG" "GTest CONFIG")
+targets_import_all()
+```
 
-- `SOURCE_ROOT src BINARY_ROOT generated` sets the discovery and build roots.
-  SOURCE_ROOT also controls new aliases, folders and schema layout. Explicit
-  NAMESPACE_ROOT wins. Existing TARGETS_SOURCE_DIR alone still controls discovery.
-  Call `targets_import_all()` after loading external dependencies.
-- `CXX_STANDARD 20 WARNINGS strict WERROR LTO POSITION_INDEPENDENT_CODE SANITIZERS address`
-  illustrates defaults for cpp rules. Use supported sanitizer combinations for your
-  platform. Set TARGETS_DEFAULT_CXX_STANDARD directly for the language default.
-  Override with NO_WERROR, NO_LTO, NO_PIC, WARNINGS off or SANITIZERS OFF.
-  NO_DEFAULT_FLAGS skips inherited compiler options and automatic compiler defaults.
-- TESTING enables CTest registration subject to BUILD_TESTING. TEST_DISCOVERY accepts
-  PRE_TEST or POST_BUILD. COMPILER_CACHE accepts AUTO, REQUIRED or OFF and respects
-  existing launchers. COMPILE_COMMANDS requests a compilation database. IDE_FOLDERS
-  enables global IDE grouping. STAGE_RUNTIME_DLLS requests existing DLL staging.
-- COMPILE_FEATURES accepts the same visibility and platform syntax as COPTS.
-  Explicit INTERFACE libraries accept public usage requirements and no private build
-  inputs. OBJECT selects object libraries. The default remains compiled STATIC.
-  TARGETS_HEADER_ONLY is true when a rule supplies no compilation unit of its own.
+Every setting is optional. A switch stands alone, or takes `ON` or `OFF`.
+
+| Layout | Default | |
+|---|---|---|
+| `SOURCE_ROOT <dir>` | `Source` | Where aliases, IDE folders and `targets_import_all()` start. |
+| `BINARY_ROOT <dir>` | `Source` in the build tree | Build directories of imported directories. |
+| `HEADER_DIR <dir>` | `Include` | Public headers, relative to each `CMakeLists.txt`. `.` keeps them beside the sources. |
+| `DEPENDENCIES <package>...` | | Runs `find_package(<package> REQUIRED)` for each entry. Quote an entry with arguments: `"fmt 11 CONFIG"`. Takes [platform buckets](#platform-conditional-entries). |
+
+| Compiling | Default | |
+|---|---|---|
+| `CXX_STANDARD <n>` | `CMAKE_CXX_STANDARD`, or else 23 | |
+| `DEFINITIONS`, `COPTS`, `LINKOPTS` | | Private to each compiled target, ahead of its own. Take platform buckets. |
+| `WARNINGS off\|default\|strict` | `default` | See [toolchain hygiene](#toolchain-hygiene-opt-in), also for the next three. |
+| `WERROR` | off | |
+| `SANITIZERS <name>...` | | |
+| `LTO` | off | |
+| `POSITION_INDEPENDENT_CODE` | CMake's | |
+| `REPRODUCIBLE` | off | See [reproducible builds](#reproducible-builds). |
+| `EDIT_AND_CONTINUE` | on | [`/ZI` for MSVC Debug builds](#msvc-compiler-flags). |
+| `SCAN_FOR_MODULES` | off | See [C++ modules](#c-modules). |
+
+| Building | Default | |
+|---|---|---|
+| `COMPILER_CACHE OFF\|AUTO\|REQUIRED` | none | Calls [`targets_enable_compiler_cache()`](#targets_enable_compiler_cache). `OFF` also removes a launcher that it left in the build tree. |
+| `CACHE_BASE_DIR <dir>` | See there | Its `BASE_DIR`. |
+| `INCLUDE_CHECKS` | on | [Declared build inputs](#declared-build-inputs). `targets_audit` still checks on demand when this is off. |
+| `STAGE_RUNTIME_DLLS` | on | [DLLs beside each program](#shared-libraries-on-windows). |
+| `IDE_FOLDERS` | on | |
+| `COMPILE_COMMANDS` | off | `compile_commands.json`, unless `CMAKE_EXPORT_COMPILE_COMMANDS` is set. |
+
+| Testing | Default | |
+|---|---|---|
+| `TESTING` | off | Enables CTest and gives `BUILD_TESTING` its default. `-DBUILD_TESTING=OFF` still wins. |
+| `TEST_FRAMEWORK gtest\|catch2\|doctest\|none` | `gtest` | |
+| `TEST_DISCOVERY PRE_TEST\|POST_BUILD` | CMake's | When Google Test cases are listed. |
+
+The first of these that names a value decides:
+
+1. The argument of the rule. `NO_WERROR`, `NO_LTO`, `NO_PIC`, `WARNINGS default` and
+   `SANITIZERS OFF` undo a setting. `NO_DEFAULT_FLAGS` skips every compiler and linker option
+   that a target did not ask for itself, but keeps the standard.
+2. A `TARGETS_<setting>` variable, for one build tree and every project in it:
+   `cmake -DTARGETS_WERROR=ON -DTARGETS_SANITIZERS=address`. This works for the compiling settings
+   and `HEADER_DIR`, `INCLUDE_CHECKS`, `STAGE_RUNTIME_DLLS` and `TEST_FRAMEWORK`. Two have older
+   names, `TARGETS_MSVC_EDIT_AND_CONTINUE` and `TARGETS_TESTING_FRAMEWORK`.
+3. `targets_configure()` of the enclosing `project()`. A project that you embed keeps its own
+   settings and does not see yours.
+4. A `TARGETS_DEFAULT_<setting>` variable, then the default above.
+
+Before `project()`, a copy of `cmake/TargetsBootstrap.cmake` in your repository provides
+`targets_read_version(MANIFEST vcpkg.json OUTPUT version)`, so that `project()` can take its
+version from the manifest.
+
+### Reproducible builds
+
+With `targets_configure(REPRODUCIBLE)`, the same sources and the same compiler give the same
+objects, libraries and programs: when you build again, and when somebody else builds in another
+folder. This covers every configuration except Debug.
+
+- MSVC compiles with `/experimental:deterministic` and `/pathmap`, puts debug information in the
+  objects (`/Z7`), and archives and links with `/Brepro`, without incremental linking.
+- GCC and Clang compile with `-ffile-prefix-map` and warn about `__DATE__` and `__TIME__`, as MSVC
+  does. Archives carry no times or user ids, and build-tree run paths are relative.
+- `__FILE__` and debug information name `./src/a.cpp`, and `./_build/...` for the build tree. Tell a
+  debugger where the sources are, for example with `set substitute-path . /path/to/checkout` in
+  gdb.
+
+Still different from build to build: `.pdb` files, and with LTO under GCC and Clang the objects,
+although not the programs. A header outside both trees, for example of an installed package,
+keeps its path in `__FILE__`.
+
+The compiler cache works as before, also across checkouts.
+
+### Libraries without a compiled file
+
+COMPILE_FEATURES accepts the same visibility and platform syntax as COPTS. Explicit INTERFACE
+libraries accept public usage requirements and no private build inputs. OBJECT selects object
+libraries. The default remains compiled STATIC. TARGETS_HEADER_ONLY is true when a rule supplies
+no compilation unit of its own.
+
+Set `TARGETS_LEGACY_KEYWORDS` to ON to keep the 0.12 cpp rule grammar for legacy value lists. See
+[migration](MIGRATION.md) for reserved names.
 
 ### Testing, resources and generation
 
@@ -1203,7 +1277,7 @@ targets_codegen(TARGET generate TOOL generator INPUTS types.txt OUTPUTS types.cp
 
 targets_test also accepts ENVIRONMENT, RESOURCE_LOCK, FIXTURES_SETUP, FIXTURES_REQUIRED,
 FIXTURES_CLEANUP, RUN_SERIAL, EXPECTED_FAILURE and SKIP_RETURN_CODE. DEPENDENCIES
-are build targets. cpp_test defaults to gtest. Set TARGETS_TESTING_FRAMEWORK or
+are build targets. cpp_test defaults to the project's TEST_FRAMEWORK. Set
 FRAMEWORK to gtest, catch2, doctest or none. NO_MAIN lets you supply main. Non-GTest
 frameworks register one CTest entry per executable and need installed packages.
 
