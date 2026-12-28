@@ -732,8 +732,8 @@ class TestDependenciesRange(unittest.TestCase):
             with self.subTest(keyword=keyword):
                 self.assertEqual(
                     self.range_values(
-                        f'cpp_test(TARGET T DEPENDENCIES PRIVATE a {keyword} x)'),
-                    ['DEPENDENCIES', 'PRIVATE', 'a'])
+                        f'cpp_test(TARGET T DEPENDENCIES a {keyword} x)'),
+                    ['DEPENDENCIES', 'a'])
 
     def test_a_quoted_keyword_ends_the_block(self):
         self.assertEqual(
@@ -773,6 +773,22 @@ class TestDependenciesRange(unittest.TestCase):
                 self.assertEqual(parse_targets(rewritten)[0].private_dependencies,
                                  [self.registry.get_dependency_name(
                                      self.registry.targets['Dep'])])
+
+    def test_an_executable_gets_a_plain_list(self):
+        for rule in ('cpp_binary', 'cpp_test'):
+            for keyword in ('', 'PRIVATE '):
+                with self.subTest(rule=rule, keyword=keyword):
+                    rewritten = self.rewrite(
+                        f'{rule}(\n'
+                        '    TARGET Main\n'
+                        '    SOURCES Lib.cpp\n'
+                        f'    DEPENDENCIES {keyword}Composer::Gone\n'
+                        ')\n')
+                    dependency = self.registry.get_dependency_name(
+                        self.registry.targets['Dep'])
+                    self.assertIn(
+                        f'    DEPENDENCIES\n        {dependency}\n', rewritten)
+                    self.assertNotIn('PRIVATE', rewritten)
 
     def test_the_range_holds_what_the_parse_assigns_to_dependencies(self):
         for call in ('DEPENDENCIES PUBLIC a PRIVATE b COPTS x',

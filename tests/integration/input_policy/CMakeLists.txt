@@ -93,7 +93,7 @@ put(plain.cpp "#include <zip.h>|#include \"third_party/zip/zip.h\"|#include <pac
 put(plain_missing.cpp "#include \"third_party/zip/zip.h\"")
 put(api/plain_public.h "#include \"../third_party/zip/zip.h\"")
 cpp_library(TARGET Plain ${dirs} SOURCES PRIVATE plain.cpp DEPENDENCIES PRIVATE archive packaged)
-cpp_library(TARGET PlainMissing ${dirs} SOURCES PRIVATE plain_missing.cpp)
+cpp_binary(TARGET PlainMissing ${dirs} SOURCES plain_missing.cpp)
 cpp_library(TARGET PlainScope ${dirs} SOURCES PUBLIC plain_public.h DEPENDENCIES PRIVATE zip)
 
 targets_get_file_owner(FILE "${root}/api/leaf.h" OUTPUT owner)

@@ -52,7 +52,7 @@ expect("Transitive includes leaf[.]h: [^ ]+ requires a direct PRIVATE dependency
   "PublicLeak includes ../private[.]h: public header includes its own private file"
   "WrongScope includes leaf[.]h: [^ ]+ requires a direct PUBLIC dependency on Policy::Leaf"
   "Neighbor includes undeclared[.]h: undeclared file"
-  "PlainMissing includes third_party/zip/zip[.]h: [^ ]+ requires a direct PRIVATE dependency on zip"
+  "PlainMissing includes third_party/zip/zip[.]h: [^ ]+ requires a direct dependency on zip"
   "PlainScope includes ../third_party/zip/zip[.]h: [^ ]+ requires a direct PUBLIC dependency on zip")
 
 # Visual Studio and Xcode run no compiler launcher, so only these generators follow a compile.

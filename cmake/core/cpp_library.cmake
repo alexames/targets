@@ -11,6 +11,7 @@ include("${_TARGETS_CORE_DIR}/cpp_target.cmake")
 # entry. docs/API.md is the reference; cpp_target() carries the contract and the failure
 # conditions.
 function(cpp_library)
+  set(_targets_rule cpp_library)
   cpp_target(
     TYPE LIBRARY
     ${ARGN}

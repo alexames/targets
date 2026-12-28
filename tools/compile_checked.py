@@ -79,10 +79,13 @@ class Policy:
         if not set(exposed).isdisjoint(self.deps(target, public)):
             return None
         labels = [self.records[owner].get("ALIAS") or owner for owner in sorted(exposed)]
-        return self.missing(public, path, " or ".join(labels))
+        return self.missing(target, public, path, " or ".join(labels))
 
-    def missing(self, public, path, label):
-        return f"{path} requires a direct {'PUBLIC' if public else 'PRIVATE'} dependency on {label}"
+    def missing(self, target, public, path, label):
+        kind = "PUBLIC dependency" if public else "PRIVATE dependency"
+        if self.records[target].get("TYPE") == "EXECUTABLE":
+            kind = "dependency"
+        return f"{path} requires a direct {kind} on {label}"
 
     def unowned(self, target, public, path):
         return f"undeclared file {path}. Declare it in SOURCES."

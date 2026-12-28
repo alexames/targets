@@ -7,11 +7,11 @@ include("${_TARGETS_CORE_DIR}/cpp_target.cmake")
 
 # Define a C++ executable target, with a namespace alias derived from its directory and --
 # on Windows, with CMake 3.21 or newer -- the runtime DLLs of its shared dependencies staged
-# beside it. Takes cpp_target()'s whole
-# argument surface apart from TYPE, under the grammar a leaf target uses -- PRIVATE is implied
-# on every visibility-taking list and PUBLIC is rejected. docs/API.md is the reference;
+# beside it. Takes cpp_target()'s whole argument surface apart from TYPE. Its lists are plain:
+# nothing links an executable, so PUBLIC and PRIVATE are errors. docs/API.md is the reference;
 # cpp_target() carries the contract and the failure conditions.
 function(cpp_binary)
+  set(_targets_rule cpp_binary)
   cpp_target(
     TYPE EXECUTABLE
     ${ARGN}

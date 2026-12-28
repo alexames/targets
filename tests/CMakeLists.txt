@@ -63,9 +63,8 @@ add_test(
     -B "${CMAKE_CURRENT_BINARY_DIR}/integration/cpp_target_arg_validation_pre_keyword"
 )
 set_tests_properties(cpp_target_pre_keyword_rejected PROPERTIES
-  PASS_REGULAR_EXPRESSION "must be grouped under PUBLIC or PRIVATE"
-  FAIL_REGULAR_EXPRESSION "was[ 	
-]+accepted")
+  PASS_REGULAR_EXPRESSION "lists[ \t\r\n]+DEPENDENCIES[ \t\r\n]+ahead[ \t\r\n]+of[ \t\r\n]+the[ \t\r\n]+first[ \t\r\n]+PUBLIC"
+  FAIL_REGULAR_EXPRESSION "was[ \t\r\n]+accepted")
 
 add_test(
   NAME cpp_target_unknown_arg_rejected
@@ -76,8 +75,7 @@ add_test(
 )
 set_tests_properties(cpp_target_unknown_arg_rejected PROPERTIES
   PASS_REGULAR_EXPRESSION "unrecognized argument"
-  FAIL_REGULAR_EXPRESSION "was[ 	
-]+accepted")
+  FAIL_REGULAR_EXPRESSION "was[ \t\r\n]+accepted")
 
 # The fully-qualified form configures cleanly and splits visibility as declared. Every
 # assertion in that scenario names it ("valid: ..."), which its own halt does not, so the FAIL
@@ -117,7 +115,7 @@ add_test(
     -B "${CMAKE_CURRENT_BINARY_DIR}/integration/cpp_target_arg_validation_sources_mixed"
 )
 set_tests_properties(cpp_target_sources_mixed_spelling_rejected PROPERTIES
-  PASS_REGULAR_EXPRESSION "mixes[ \t\r\n]+the[ \t\r\n]+two[ \t\r\n]+spellings"
+  PASS_REGULAR_EXPRESSION "lists[ \t\r\n]+SOURCES[ \t\r\n]+ahead[ \t\r\n]+of[ \t\r\n]+the[ \t\r\n]+first[ \t\r\n]+PUBLIC"
   FAIL_REGULAR_EXPRESSION "was[ \t\r\n]+accepted")
 
 add_test(
@@ -1384,116 +1382,46 @@ foreach(_case
     FAIL_REGULAR_EXPRESSION "offers consumers nothing")
 endforeach()
 
-# Leaf targets imply PRIVATE. Nothing links a cpp_binary or a cpp_test, so every entry of a
-# visibility-taking argument is private there: a bare list is the ordinary spelling, an
-# explicit PRIVATE stays legal, and PUBLIC is rejected. Each of the six arguments is
-# registered on its own, because each reaches the target through a different command and one
-# of them taking the public path would put a leaf target's usage requirements where nothing
-# reads them.
-#
-# The library scenarios are the other half of the claim: a bare list is still a configure
-# error there, so the implied-private rule reached leaf targets and nothing else.
-set(_targets_leaf_rejections
-  "groups[ \t\r\n]+entries[ \t\r\n]+under[ \t\r\n]+PUBLIC"
-  "must[ \t\r\n]+be[ \t\r\n]+grouped[ \t\r\n]+under[ \t\r\n]+PUBLIC"
-  "opens[ \t\r\n]+with[ \t\r\n]+the[ \t\r\n]+bare[ \t\r\n]+entry")
+# Nothing links an executable, so its rules take plain lists and reject PUBLIC and PRIVATE. A
+# library needs one of them for every value.
+function(add_visibility_test name scenario pass)
+  set(dir "${CMAKE_CURRENT_BINARY_DIR}/integration/visibility_${name}")
+  add_test(NAME visibility_${name} COMMAND "${CMAKE_COMMAND}" "-DSCENARIO=${scenario}" ${ARGN}
+    -S "${CMAKE_CURRENT_LIST_DIR}/integration/cpp_target_visibility" -B "${dir}")
+  set_tests_properties(visibility_${name} PROPERTIES PASS_REGULAR_EXPRESSION "${pass}")
+endfunction()
 
-# An accepting scenario fails on a tripped assertion, on any of the visibility rejections, and
-# on the deprecation banner -- a bare list is this grammar's ordinary spelling on a leaf
-# target, not the deprecated one a library's bare SOURCES list is.
-set(_targets_leaf_accept_failures
-  "LEAF_ASSERT;${_targets_leaf_rejections};${_targets_deprecation_banner}")
+add_visibility_test(accepted accepted VISIBILITY_OK)
+set_tests_properties(visibility_accepted PROPERTIES
+  FAIL_REGULAR_EXPRESSION "VISIBILITY_ASSERT;${_targets_deprecation_banner}")
+add_visibility_test(headers headers VISIBILITY_OK)
+set_tests_properties(visibility_headers PROPERTIES FAIL_REGULAR_EXPRESSION "VISIBILITY_ASSERT")
+add_visibility_test(headers_deprecated headers
+  "cpp_binary:[ \t\r\n]+'Headers'[ \t\r\n]+declares[ \t\r\n]+its[ \t\r\n]+files[ \t\r\n]+with[ \t\r\n]+HEADERS")
+set_tests_properties(visibility_headers_deprecated PROPERTIES
+  FAIL_REGULAR_EXPRESSION "VISIBILITY_ASSERT")
 
-foreach(_case
-    "sources_bare_binary;SOURCES_BARE_BINARY_OK"
-    "includes_bare_binary;INCLUDES_BARE_BINARY_OK"
-    "definitions_bare_binary;DEFINITIONS_BARE_BINARY_OK"
-    "copts_bare_binary;COPTS_BARE_BINARY_OK"
-    "linkopts_bare_binary;LINKOPTS_BARE_BINARY_OK"
-    "dependencies_bare_binary;DEPENDENCIES_BARE_BINARY_OK"
-    "sources_bare_test;SOURCES_BARE_TEST_OK"
-    "includes_bare_test;INCLUDES_BARE_TEST_OK"
-    "definitions_bare_test;DEFINITIONS_BARE_TEST_OK"
-    "copts_bare_test;COPTS_BARE_TEST_OK"
-    "linkopts_bare_test;LINKOPTS_BARE_TEST_OK"
-    "dependencies_bare_test;DEPENDENCIES_BARE_TEST_OK"
-    "private_spelled_binary;PRIVATE_SPELLED_BINARY_OK"
-    "private_spelled_test;PRIVATE_SPELLED_TEST_OK")
-  list(GET _case 0 _scenario)
-  list(GET _case 1 _marker)
-  add_test(
-    NAME cpp_target_leaf_${_scenario}
-    COMMAND "${CMAKE_COMMAND}"
-      -DSCENARIO=${_scenario}
-      -S "${CMAKE_CURRENT_LIST_DIR}/integration/cpp_target_implied_private"
-      -B "${CMAKE_CURRENT_BINARY_DIR}/integration/cpp_target_implied_private_${_scenario}"
-  )
-  set_tests_properties(cpp_target_leaf_${_scenario} PROPERTIES
-    PASS_REGULAR_EXPRESSION "${_marker}"
-    FAIL_REGULAR_EXPRESSION "${_targets_leaf_accept_failures}")
+foreach(list SOURCES INCLUDES DEFINITIONS COMPILE_FEATURES COPTS LINKOPTS DEPENDENCIES)
+  foreach(rule cpp_binary cpp_test)
+    foreach(keyword PUBLIC PRIVATE)
+      set(name ${rule}_${list}_${keyword})
+      add_visibility_test(${name} keyword
+        "${rule}:[ \t\r\n]+'Declared'[ \t\r\n]+lists[ \t\r\n]+${list}[ \t\r\n]+under[ \t\r\n]+${keyword}[.]"
+        -DRULE=${rule} -DLIST=${list} -DKEYWORD=${keyword})
+      set_tests_properties(visibility_${name} PROPERTIES FAIL_REGULAR_EXPRESSION "ACCEPTED")
+    endforeach()
+  endforeach()
+  # A library still takes SOURCES without a keyword, as a deprecated spelling.
+  if(NOT list STREQUAL "SOURCES")
+    add_visibility_test(cpp_library_${list} library
+      "cpp_library:[ \t\r\n]+'Declared'[ \t\r\n]+lists[ \t\r\n]+${list}[ \t\r\n]+ahead[ \t\r\n]+of"
+      -DLIST=${list})
+    set_tests_properties(visibility_cpp_library_${list} PROPERTIES FAIL_REGULAR_EXPRESSION "ACCEPTED")
+  endif()
 endforeach()
-
-# A rejecting scenario halts on ACCEPTED when the call it makes goes through, and the FAIL
-# expression matches that. A PASS expression alone makes CTest ignore the exit code, so a
-# FATAL_ERROR demoted to a warning would print the wording the PASS expression looks for and
-# pass -- and whether these diagnostics are errors is the whole of what is being tested.
-foreach(_case
-    "sources_public_binary;groups[ \t\r\n]+entries[ \t\r\n]+under[ \t\r\n]+PUBLIC"
-    "includes_public_binary;groups[ \t\r\n]+entries[ \t\r\n]+under[ \t\r\n]+PUBLIC"
-    "definitions_public_binary;groups[ \t\r\n]+entries[ \t\r\n]+under[ \t\r\n]+PUBLIC"
-    "copts_public_binary;groups[ \t\r\n]+entries[ \t\r\n]+under[ \t\r\n]+PUBLIC"
-    "linkopts_public_binary;groups[ \t\r\n]+entries[ \t\r\n]+under[ \t\r\n]+PUBLIC"
-    "dependencies_public_binary;groups[ \t\r\n]+entries[ \t\r\n]+under[ \t\r\n]+PUBLIC"
-    "dependencies_public_test;groups[ \t\r\n]+entries[ \t\r\n]+under[ \t\r\n]+PUBLIC"
-    "bare_then_private_binary;entry[ \t\r\n]+on[ \t\r\n]+an[ \t\r\n]+executable[ \t\r\n]+is[ \t\r\n]+private"
-    "bare_then_private_dependencies_binary;entry[ \t\r\n]+on[ \t\r\n]+an[ \t\r\n]+executable[ \t\r\n]+is[ \t\r\n]+private"
-    "includes_bare_library;must[ \t\r\n]+be[ \t\r\n]+grouped[ \t\r\n]+under[ \t\r\n]+PUBLIC"
-    "definitions_bare_library;must[ \t\r\n]+be[ \t\r\n]+grouped[ \t\r\n]+under[ \t\r\n]+PUBLIC"
-    "copts_bare_library;must[ \t\r\n]+be[ \t\r\n]+grouped[ \t\r\n]+under[ \t\r\n]+PUBLIC"
-    "linkopts_bare_library;must[ \t\r\n]+be[ \t\r\n]+grouped[ \t\r\n]+under[ \t\r\n]+PUBLIC"
-    "dependencies_bare_library;must[ \t\r\n]+be[ \t\r\n]+grouped[ \t\r\n]+under[ \t\r\n]+PUBLIC")
-  list(GET _case 0 _scenario)
-  list(GET _case 1 _diagnostic)
-  add_test(
-    NAME cpp_target_leaf_${_scenario}
-    COMMAND "${CMAKE_COMMAND}"
-      -DSCENARIO=${_scenario}
-      -S "${CMAKE_CURRENT_LIST_DIR}/integration/cpp_target_implied_private"
-      -B "${CMAKE_CURRENT_BINARY_DIR}/integration/cpp_target_implied_private_${_scenario}"
-  )
-  set_tests_properties(cpp_target_leaf_${_scenario} PROPERTIES
-    PASS_REGULAR_EXPRESSION "${_diagnostic}"
-    FAIL_REGULAR_EXPRESSION "ACCEPTED")
-endforeach()
-
-# HEADERS is the deprecated spelling of SOURCES PUBLIC and stays accepted on every rule. A
-# leaf target has no public SOURCES group for it to collide with, so grouped SOURCES beside
-# HEADERS -- two spellings of one list on a library, and rejected there -- is a plain
-# declaration here, and that library rejection joins the FAIL expression to say so. Two tests
-# read the one scenario, because the deprecation report and the resolved file list are
-# separate claims.
-add_test(
-  NAME cpp_target_leaf_headers_with_grouped_sources
-  COMMAND "${CMAKE_COMMAND}"
-    -DSCENARIO=headers_with_grouped_sources_binary
-    -S "${CMAKE_CURRENT_LIST_DIR}/integration/cpp_target_implied_private"
-    -B "${CMAKE_CURRENT_BINARY_DIR}/integration/cpp_target_implied_private_headers_grouped"
-)
-set_tests_properties(cpp_target_leaf_headers_with_grouped_sources PROPERTIES
-  PASS_REGULAR_EXPRESSION "HEADERS_WITH_GROUPED_SOURCES_OK"
-  FAIL_REGULAR_EXPRESSION
-    "LEAF_ASSERT;${_targets_leaf_rejections};two[ \t\r\n]+spellings[ \t\r\n]+of[ \t\r\n]+the[ \t\r\n]+same")
-
-add_test(
-  NAME cpp_target_leaf_headers_deprecated
-  COMMAND "${CMAKE_COMMAND}"
-    -DSCENARIO=headers_with_grouped_sources_binary
-    -S "${CMAKE_CURRENT_LIST_DIR}/integration/cpp_target_implied_private"
-    -B "${CMAKE_CURRENT_BINARY_DIR}/integration/cpp_target_implied_private_headers_deprecated"
-)
-set_tests_properties(cpp_target_leaf_headers_deprecated PROPERTIES
-  PASS_REGULAR_EXPRESSION "${_targets_deprecation_banner}[^\n]*cpp_target[.]cmake"
-  FAIL_REGULAR_EXPRESSION "LEAF_ASSERT;${_targets_leaf_rejections}")
+add_visibility_test(late_keyword late_keyword
+  "lists[ \t\r\n]+DEPENDENCIES[ \t\r\n]+under[ \t\r\n]+PRIVATE")
+set_tests_properties(visibility_late_keyword PROPERTIES FAIL_REGULAR_EXPRESSION "ACCEPTED")
 
 foreach(mode ON OFF)
   add_test(NAME package_roundtrip_legacy_${mode} COMMAND "${CMAKE_COMMAND}"

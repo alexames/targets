@@ -9,6 +9,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **Breaking:** `cpp_binary` and `cpp_test` take plain lists. `PRIVATE` is now an error there, as
+  `PUBLIC` already was, because nothing links an executable. Delete the keyword. Plain lists also
+  work with 0.15.0 (#157).
 - Headers are included where they are instead of from copies in the build tree. Editing a
   header no longer runs CMake again, checkouts share compiler cache entries when the build
   tree is outside the source tree, and diagnostics, `__FILE__` and `compile_commands.json` name

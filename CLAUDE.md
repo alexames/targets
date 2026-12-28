@@ -16,8 +16,8 @@ Everything ships as CMake modules under [`cmake/`](cmake/). Consumers `include(T
 2. **Work with CMake, not around it** — rules expand to ordinary targets/properties; a
    user can still apply any `target_*` command afterward. Don't reinvent what CMake does
    natively.
-3. **Consistent `PUBLIC`/`PRIVATE` visibility** across `INCLUDES`, `DEFINITIONS`,
-   `DEPENDENCIES`.
+3. **Consistent `PUBLIC`/`PRIVATE` visibility** across `INCLUDES`, `DEFINITIONS` and
+   `DEPENDENCIES` of a library. Executables take plain lists.
 4. **IDE-first** — source groups and `FOLDER` organization are set up automatically.
 5. **Distributable** via vcpkg and `find_package`.
 

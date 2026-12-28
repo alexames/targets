@@ -152,9 +152,8 @@ The grammar is uniform and checked. On a library, every entry of `INCLUDES`, `DE
 the first keyword is a configure error rather than a value silently dropped. `SOURCES` takes
 the same groups, and also still accepts a deprecated bare list that is entirely private —
 what it will not accept is a list that opens bare and names a keyword partway through, where
-the entries ahead of the keyword have no reading that keeps them. On `cpp_binary` and
-`cpp_test`, `PRIVATE` is implied and `PUBLIC` is rejected, because nothing links a leaf
-target and a public entry there would reach no one. A library that
+the entries ahead of the keyword have no reading that keeps them. `cpp_binary` and `cpp_test`
+take plain lists and neither keyword, because nothing links an executable. A library that
 offers its consumers nothing at all — no public file, no dependency, no public usage
 requirement, and nothing of its own to compile — is a configure error too. Header-only
 libraries are compiled STATIC targets built from a shipped placeholder translation unit, not

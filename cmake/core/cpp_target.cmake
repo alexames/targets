@@ -75,7 +75,7 @@ function(_targets_check_args RULE UNPARSED MISSING)
     endif()
     message(FATAL_ERROR
       "${RULE}: unrecognized argument(s): ${_unparsed}. This is usually a "
-      "misspelled keyword or a value missing its PUBLIC/PRIVATE keyword.${_hint}")
+      "misspelled keyword.${_hint}")
   endif()
   if(NOT "${MISSING}" STREQUAL "")
     string(REPLACE ";" ", " _missing "${MISSING}")
@@ -83,162 +83,66 @@ function(_targets_check_args RULE UNPARSED MISSING)
   endif()
 endfunction()
 
-# Split a visibility-taking argument's values into PUBLIC_<VAR_NAME> and
-# PRIVATE_<VAR_NAME> (set in the caller's scope). RULE names the calling rule for
-# diagnostics, VAR_NAME the argument, and the entries to split are the trailing arguments.
-# Every value must appear under a PUBLIC or PRIVATE keyword: entries placed before the
-# first access keyword would otherwise be dropped silently, so they are rejected with a
-# hard error. This is the grammar a library takes, where both visibilities are meaningful.
-function(_targets_parse_access_groups RULE VAR_NAME)
-  set(options)
-  set(one_value_args)
-  set(multi_value_args PUBLIC PRIVATE)
-  cmake_parse_arguments(
-    PARSE_ARGV 2
-    ACCESS_SPECIFIER
-    "${options}"
-    "${one_value_args}"
-    "${multi_value_args}")
-  if(NOT "${ACCESS_SPECIFIER_UNPARSED_ARGUMENTS}" STREQUAL "")
-    message(FATAL_ERROR
-      "${RULE}: ${VAR_NAME} values must be grouped under PUBLIC or PRIVATE. These "
-      "entries precede the first access keyword and would be dropped: "
-      "${ACCESS_SPECIFIER_UNPARSED_ARGUMENTS}.")
-  endif()
-  set(PUBLIC_${VAR_NAME} ${ACCESS_SPECIFIER_PUBLIC} PARENT_SCOPE)
-  set(PRIVATE_${VAR_NAME} ${ACCESS_SPECIFIER_PRIVATE} PARENT_SCOPE)
-endfunction()
-
-# Split a leaf target's visibility-taking argument into PRIVATE_<VAR_NAME>, leaving
-# PUBLIC_<VAR_NAME> empty (both set in the caller's scope). RULE names the calling rule for
-# diagnostics, VAR_NAME the argument, and the entries to split are the trailing arguments.
+# Split the values of an argument by visibility. This sets PUBLIC_<VAR_NAME> and
+# PRIVATE_<VAR_NAME> in the caller's scope, BARE_<VAR_NAME> to the values ahead of the first
+# keyword, and <VAR_NAME>_GROUPED to whether there is a keyword.
 #
-# Nothing links an executable, so it has no consumer for a public entry to reach and every
-# entry is private. The keyword is therefore implied and a bare list is the ordinary
-# spelling; PUBLIC is rejected, because on a leaf target it can only name an interface that
-# nothing can use.
+# CONTEXT opens a diagnostic and reads like "cpp_library: 'Core'". TYPE is LIBRARY or
+# EXECUTABLE, and the values are the trailing arguments. Nothing links an executable, so all of
+# its values are private and a keyword is an error.
 #
-# A leading PRIVATE stays legal, so one grammar reads on both a library and a leaf target. A
-# list that opens bare and names PRIVATE later is rejected: the entries ahead of the keyword
-# have no reading that keeps them, as in the grouped grammar.
-function(_targets_parse_implied_private RULE VAR_NAME)
-  set(entries ${ARGN})
-
-  if("PUBLIC" IN_LIST entries)
-    set(base_dir_note "")
-    if(VAR_NAME STREQUAL "SOURCES")
-      string(APPEND base_dir_note
-        " Every file of a leaf target then resolves against SOURCE_DIR, and HEADER_DIR"
-        " stays on its include path.")
-    endif()
-    message(FATAL_ERROR
-      "${RULE}: ${VAR_NAME} groups entries under PUBLIC on an executable. Nothing links a "
-      "cpp_binary or cpp_test, so a public entry reaches no consumer. Every entry on those "
-      "rules is private and the keyword is implied: write the whole list bare, or put "
-      "PRIVATE ahead of all of it.${base_dir_note}")
-  endif()
-
-  list(LENGTH entries entry_count)
-  if(entry_count EQUAL 0)
-    set(PUBLIC_${VAR_NAME} "" PARENT_SCOPE)
-    set(PRIVATE_${VAR_NAME} "" PARENT_SCOPE)
-    return()
-  endif()
-
-  list(GET entries 0 first_entry)
-  if(first_entry STREQUAL "PRIVATE")
-    _targets_parse_access_groups("${RULE}" ${VAR_NAME} ${entries})
-    set(PUBLIC_${VAR_NAME} "" PARENT_SCOPE)
-    set(PRIVATE_${VAR_NAME} "${PRIVATE_${VAR_NAME}}" PARENT_SCOPE)
-    return()
-  endif()
-
-  if("PRIVATE" IN_LIST entries)
-    message(FATAL_ERROR
-      "${RULE}: ${VAR_NAME} opens with the bare entry '${first_entry}' and names PRIVATE "
-      "later, so the entries ahead of that keyword would be dropped. Every entry on an "
-      "executable is private: write the whole list bare, or put PRIVATE ahead of all of it.")
-  endif()
-
-  set(PUBLIC_${VAR_NAME} "" PARENT_SCOPE)
-  set(PRIVATE_${VAR_NAME} "${entries}" PARENT_SCOPE)
-endfunction()
-
-# Split a visibility-taking argument under the grammar TYPE calls for, into PUBLIC_<VAR_NAME>
-# and PRIVATE_<VAR_NAME> (set in the caller's scope). RULE names the calling rule for
-# diagnostics, TYPE is LIBRARY or EXECUTABLE, VAR_NAME the argument, and the entries to split
-# are the trailing arguments.
-#
-# A library requires every entry under a PUBLIC or PRIVATE keyword. An executable takes a
-# bare list, all of it private, and rejects PUBLIC.
-function(_targets_parse_access_specifier RULE TYPE VAR_NAME)
+# LITERAL makes a value of the next word, even of one that is spelled like a keyword. It stays
+# in the list for the platform filter, which runs next and removes it.
+function(_targets_split_access CONTEXT TYPE VAR_NAME)
+  set(BARE "")
+  set(PUBLIC "")
+  set(PRIVATE "")
+  set(grouped FALSE)
+  set(literal FALSE)
+  set(group BARE)
   if(TYPE STREQUAL "EXECUTABLE")
-    _targets_parse_implied_private("${RULE}" ${VAR_NAME} ${ARGN})
-  else()
-    _targets_parse_access_groups("${RULE}" ${VAR_NAME} ${ARGN})
+    set(group PRIVATE)
+  endif()
+  foreach(value IN LISTS ARGN)
+    if(NOT literal AND TYPE STREQUAL "EXECUTABLE" AND value MATCHES "^(PUBLIC|PRIVATE|INTERFACE)$")
+      set(note "")
+      if(VAR_NAME STREQUAL "SOURCES" AND NOT value STREQUAL "PRIVATE")
+        set(note " All files of an executable resolve against SOURCE_DIR.")
+      endif()
+      message(FATAL_ERROR
+        "${CONTEXT} lists ${VAR_NAME} under ${value}. Nothing links an executable, so its lists "
+        "take no visibility. Delete the keyword.${note}")
+    elseif(NOT literal AND value MATCHES "^(PUBLIC|PRIVATE)$")
+      set(grouped TRUE)
+      set(group "${value}")
+      continue()
+    endif()
+    list(APPEND ${group} "${value}")
+    if(NOT literal AND value STREQUAL "LITERAL")
+      set(literal TRUE)
+    else()
+      set(literal FALSE)
+    endif()
+  endforeach()
+  foreach(name BARE PUBLIC PRIVATE)
+    set(${name}_${VAR_NAME} "${${name}}" PARENT_SCOPE)
+  endforeach()
+  set(${VAR_NAME}_GROUPED "${grouped}" PARENT_SCOPE)
+endfunction()
+
+# Split the values of an argument into PUBLIC_<VAR_NAME> and PRIVATE_<VAR_NAME>, set in the
+# caller's scope. The arguments are those of _targets_split_access(). A library has to say which
+# of the two each value is.
+function(_targets_parse_access_specifier CONTEXT TYPE VAR_NAME)
+  _targets_split_access("${CONTEXT}" "${TYPE}" ${VAR_NAME} ${ARGN})
+  if(NOT BARE_${VAR_NAME} STREQUAL "")
+    message(FATAL_ERROR
+      "${CONTEXT} lists ${VAR_NAME} ahead of the first PUBLIC or PRIVATE: ${BARE_${VAR_NAME}}. "
+      "Put PUBLIC in front of what the consumers of the library need too, and PRIVATE in front "
+      "of the rest.")
   endif()
   set(PUBLIC_${VAR_NAME} "${PUBLIC_${VAR_NAME}}" PARENT_SCOPE)
   set(PRIVATE_${VAR_NAME} "${PRIVATE_${VAR_NAME}}" PARENT_SCOPE)
-endfunction()
-
-# Split a file-list argument into PUBLIC_<VAR_NAME>, PRIVATE_<VAR_NAME> and
-# <VAR_NAME>_SPELLING (set in the caller's scope). RULE names the calling rule for
-# diagnostics, TYPE is LIBRARY or EXECUTABLE, VAR_NAME the argument, and the entries to
-# split are the trailing arguments. <VAR_NAME>_SPELLING reads "grouped", "legacy", "leaf" or
-# "none", so the caller can report the deprecated spellings.
-#
-# On an executable the whole list is private, however it is spelled, and the spelling reads
-# "leaf": a bare list is the ordinary form there rather than the deprecated one, so it is not
-# reported.
-#
-# On a library the first entry alone decides. Opening with PUBLIC or PRIVATE selects the
-# grouped spelling; any other opening entry is the deprecated bare list, every entry of which
-# is private.
-#
-# A library list that opens bare and names PUBLIC or PRIVATE later is rejected here. Read as
-# a bare list the keyword becomes a file name; read as a grouped one the entries ahead of it
-# are exactly what _targets_parse_access_groups exists to reject -- but it never sees them,
-# because cmake_parse_arguments leaves nothing unparsed once the first entry is a keyword.
-# This check is the only thing standing between that shape and a silent misreading.
-function(_targets_parse_source_visibility RULE TYPE VAR_NAME)
-  set(entries ${ARGN})
-  list(LENGTH entries entry_count)
-  if(entry_count EQUAL 0)
-    set(PUBLIC_${VAR_NAME} "" PARENT_SCOPE)
-    set(PRIVATE_${VAR_NAME} "" PARENT_SCOPE)
-    set(${VAR_NAME}_SPELLING "none" PARENT_SCOPE)
-    return()
-  endif()
-
-  if(TYPE STREQUAL "EXECUTABLE")
-    _targets_parse_implied_private("${RULE}" ${VAR_NAME} ${entries})
-    set(PUBLIC_${VAR_NAME} "" PARENT_SCOPE)
-    set(PRIVATE_${VAR_NAME} "${PRIVATE_${VAR_NAME}}" PARENT_SCOPE)
-    set(${VAR_NAME}_SPELLING "leaf" PARENT_SCOPE)
-    return()
-  endif()
-
-  list(GET entries 0 first_entry)
-  if(first_entry STREQUAL "PUBLIC" OR first_entry STREQUAL "PRIVATE")
-    _targets_parse_access_groups("${RULE}" ${VAR_NAME} ${entries})
-    set(PUBLIC_${VAR_NAME} "${PUBLIC_${VAR_NAME}}" PARENT_SCOPE)
-    set(PRIVATE_${VAR_NAME} "${PRIVATE_${VAR_NAME}}" PARENT_SCOPE)
-    set(${VAR_NAME}_SPELLING "grouped" PARENT_SCOPE)
-    return()
-  endif()
-
-  if("PUBLIC" IN_LIST entries OR "PRIVATE" IN_LIST entries)
-    message(FATAL_ERROR
-      "${RULE}: ${VAR_NAME} mixes the two spellings. It opens with the bare entry "
-      "'${first_entry}' and names a PUBLIC or PRIVATE keyword later, so the entries ahead "
-      "of that keyword would be dropped. Write either every entry under PUBLIC/PRIVATE "
-      "groups -- PUBLIC resolves against HEADER_DIR, PRIVATE against SOURCE_DIR -- or none "
-      "of them (the deprecated bare list, which is entirely private).")
-  endif()
-
-  set(PUBLIC_${VAR_NAME} "" PARENT_SCOPE)
-  set(PRIVATE_${VAR_NAME} "${entries}" PARENT_SCOPE)
-  set(${VAR_NAME}_SPELLING "legacy" PARENT_SCOPE)
 endfunction()
 
 # Report in OUT_VAR whether any of the trailing entries is a translation unit -- a file the
@@ -290,31 +194,34 @@ function(_targets_any_declared_translation_unit OUT_VAR)
   set(${OUT_VAR} FALSE PARENT_SCOPE)
 endfunction()
 
-# Report that TARGET_NAME spells its file lists the deprecated way. SPELLING names what the
-# call wrote, for the diagnostic.
+# Report that a target spells its file lists the deprecated way. CONTEXT and TYPE are those of
+# _targets_split_access(), and SPELLING names what the call wrote.
 #
 # Only the first such call of a configure is reported unless TARGETS_WARN_ALL_LEGACY_SOURCES
 # is set. A global property carries the run-once state, which lives for one configure and so
 # re-arms on the next.
-function(_targets_warn_legacy_source_spelling TARGET_NAME SPELLING)
+function(_targets_warn_legacy_source_spelling CONTEXT TYPE SPELLING)
+  set(remaining_hint "")
   if(NOT TARGETS_WARN_ALL_LEGACY_SOURCES)
     get_property(announced GLOBAL PROPERTY _TARGETS_LEGACY_SOURCES_ANNOUNCED)
     if(announced)
       return()
     endif()
     set_property(GLOBAL PROPERTY _TARGETS_LEGACY_SOURCES_ANNOUNCED ON)
-    set(remaining_hint "")
     string(APPEND remaining_hint
       " Configure with -DTARGETS_WARN_ALL_LEGACY_SOURCES=ON to name every other call that"
       " still does.")
+  endif()
+  if(TYPE STREQUAL "EXECUTABLE")
+    set(advice "List them in SOURCES, which resolves against SOURCE_DIR.")
   else()
-    set(remaining_hint "")
+    string(CONCAT advice "Group them under SOURCES instead: PUBLIC entries resolve against "
+      "HEADER_DIR and PRIVATE entries against SOURCE_DIR, which is what HEADERS and a bare "
+      "SOURCES list already mean.")
   endif()
   message(DEPRECATION
-    "cpp_target: '${TARGET_NAME}' declares its files with ${SPELLING}. Group them under "
-    "SOURCES instead: PUBLIC entries resolve against HEADER_DIR and PRIVATE entries against "
-    "SOURCE_DIR, which is what HEADERS and a bare SOURCES list already mean. The old "
-    "spelling still works and is scheduled for removal.${remaining_hint}")
+    "${CONTEXT} declares its files with ${SPELLING}. ${advice} The old spelling still works and "
+    "is scheduled for removal.${remaining_hint}")
 endfunction()
 
 # Resolve the relative entries of a file list against ROOT, and return the list in OUT_VAR.
@@ -603,9 +510,8 @@ function(cpp_target)
     WARNINGS                  # Opt-in warning level: off | default | strict
   )
   set(multi_value_args
-    # SOURCES, INCLUDES, DEFINITIONS, DEPENDENCIES, COPTS and LINKOPTS take PUBLIC/PRIVATE on
-    # a library. On an executable every entry is private, so the keyword is implied there and
-    # PUBLIC is rejected.
+    # SOURCES, INCLUDES, DEFINITIONS, DEPENDENCIES, COPTS, LINKOPTS and COMPILE_FEATURES take
+    # PUBLIC and PRIVATE on a library, and a plain list on an executable.
     SOURCES                   # Files (a library also takes a deprecated bare list)
     HEADERS                   # Deprecated spelling of SOURCES PUBLIC
     INCLUDES                  # Include directories
@@ -633,7 +539,16 @@ function(cpp_target)
     "${one_value_args}"
     "${multi_value_args}")
 
-  _targets_check_args("cpp_target"
+  # Name the rule that the project calls in diagnostics. The variable is cleared, because the
+  # rules of a directory that this call imports see it too.
+  set(rule cpp_target)
+  if(_targets_rule)
+    set(rule "${_targets_rule}")
+    set(_targets_rule "")
+  endif()
+  set(context "${rule}: '${args_TARGET}'")
+
+  _targets_check_args("${rule}"
     "${args_UNPARSED_ARGUMENTS}"
     "${args_KEYWORDS_MISSING_VALUES}"
     ${options} ${one_value_args} ${multi_value_args})
@@ -653,7 +568,7 @@ function(cpp_target)
     message(FATAL_ERROR "cpp_target: TYPE argument is required (LIBRARY or EXECUTABLE)")
   endif()
   if(NOT args_TARGET)
-    message(FATAL_ERROR "cpp_target: TARGET argument is required")
+    message(FATAL_ERROR "${rule}: TARGET argument is required")
   endif()
 
   # Validate the opt-in warning level before the target exists, so a misspelled level is
@@ -671,7 +586,7 @@ function(cpp_target)
       set(args_${key} ON)
     endif()
   endforeach()
-  _targets_validate_warnings("cpp_target" "${args_WARNINGS}")
+  _targets_validate_warnings("${rule}" "${args_WARNINGS}")
 
   # EXPORT_HEADER and WINDOWS_EXPORT_ALL_SYMBOLS are two mutually exclusive strategies for
   # exporting a SHARED library's symbols: the former annotates the public API with generated
@@ -679,7 +594,7 @@ function(cpp_target)
   # contradictory (and on MSVC provokes duplicate-export warnings), so reject it up front.
   if(args_EXPORT_HEADER AND args_WINDOWS_EXPORT_ALL_SYMBOLS)
     message(FATAL_ERROR
-      "cpp_target: EXPORT_HEADER and WINDOWS_EXPORT_ALL_SYMBOLS are mutually exclusive "
+      "${rule}: EXPORT_HEADER and WINDOWS_EXPORT_ALL_SYMBOLS are mutually exclusive "
       "symbol-export strategies; choose one.")
   endif()
 
@@ -734,35 +649,38 @@ function(cpp_target)
 
   # Split the file lists by visibility. PUBLIC entries are the target's interface and
   # resolve against HEADER_DIR; PRIVATE entries are its implementation and resolve against
-  # SOURCE_DIR. On a library SOURCES accepts either the grouped spelling or the deprecated
-  # bare list (entirely private); on an executable it is private throughout. HEADERS is the
-  # deprecated spelling of the public group and is accepted by every rule.
-  _targets_parse_source_visibility("cpp_target" "${args_TYPE}" SOURCES ${args_SOURCES})
+  # SOURCE_DIR. An executable lists all its files without a keyword, and they are private.
+  # A library still accepts such a list, the deprecated spelling of an entirely private one,
+  # and every rule accepts HEADERS, the deprecated spelling of the public group.
+  _targets_split_access("${context}" "${args_TYPE}" SOURCES ${args_SOURCES})
+  if(SOURCES_GROUPED AND NOT BARE_SOURCES STREQUAL "")
+    message(FATAL_ERROR
+      "${context} lists SOURCES ahead of the first PUBLIC or PRIVATE: ${BARE_SOURCES}. Put "
+      "PUBLIC in front of the headers that consumers include, which resolve against HEADER_DIR, "
+      "and PRIVATE in front of the rest, which resolves against SOURCE_DIR.")
+  endif()
 
   # One library call cannot use both spellings for its public files: the grouped SOURCES and
   # HEADERS describe the same list, and nothing in the call says which the author meant to
-  # keep. An executable reaches neither spelling -- SOURCES has no public group there -- so
-  # its HEADERS collides with nothing.
-  if(SOURCES_SPELLING STREQUAL "grouped" AND headers_given)
+  # keep.
+  if(SOURCES_GROUPED AND headers_given)
     message(FATAL_ERROR
-      "cpp_target: '${args_TARGET}' groups SOURCES under PUBLIC/PRIVATE and also passes "
-      "HEADERS, which are two spellings of the same public file list. Move the HEADERS "
-      "entries under SOURCES PUBLIC -- they resolve against HEADER_DIR either way.")
+      "${context} groups SOURCES under PUBLIC/PRIVATE and also passes HEADERS, which are two "
+      "spellings of the same public file list. Move the HEADERS entries under SOURCES PUBLIC "
+      "-- they resolve against HEADER_DIR either way.")
   endif()
 
   set(legacy_spelling "")
-  if(SOURCES_SPELLING STREQUAL "legacy")
-    set(legacy_spelling "a bare SOURCES list")
+  if(NOT BARE_SOURCES STREQUAL "")
+    set(PRIVATE_SOURCES "${BARE_SOURCES}")
+    list(APPEND legacy_spelling "a bare SOURCES list")
   endif()
   if(headers_given)
-    if(legacy_spelling)
-      string(APPEND legacy_spelling " and HEADERS")
-    else()
-      set(legacy_spelling "HEADERS")
-    endif()
+    list(APPEND legacy_spelling "HEADERS")
   endif()
   if(legacy_spelling)
-    _targets_warn_legacy_source_spelling("${args_TARGET}" "${legacy_spelling}")
+    string(REPLACE ";" " and " legacy_spelling "${legacy_spelling}")
+    _targets_warn_legacy_source_spelling("${context}" "${args_TYPE}" "${legacy_spelling}")
   endif()
 
   # Filter platform-conditional entries out of list arguments. The visibility split runs
@@ -843,7 +761,7 @@ function(cpp_target)
     endforeach()
     if(NOT _offers_consumers_something AND NOT _has_own_translation_unit)
       message(FATAL_ERROR
-        "cpp_target: library '${args_TARGET}' offers consumers nothing. It declares no "
+        "${rule}: library '${args_TARGET}' offers consumers nothing. It declares no "
         "public files under SOURCES, no DEPENDENCIES, no PUBLIC entry under INCLUDES, "
         "DEFINITIONS, COPTS or LINKOPTS, and no source file to compile, so a target that "
         "links it is unaffected. Give it a public file, a dependency, a PUBLIC entry in one "
@@ -861,7 +779,7 @@ function(cpp_target)
     # is given.
     if(args_STATIC AND args_SHARED)
       message(FATAL_ERROR
-        "cpp_target: STATIC and SHARED cannot both be specified for a library; choose "
+        "${rule}: STATIC and SHARED cannot both be specified for a library; choose "
         "one (a library defaults to STATIC when neither is given).")
     endif()
     if((args_INTERFACE OR args_OBJECT) AND (args_SHARED OR args_STATIC OR args_EXPORT_HEADER OR args_WINDOWS_EXPORT_ALL_SYMBOLS OR (args_INTERFACE AND args_OBJECT)))
@@ -894,13 +812,13 @@ function(cpp_target)
     add_library(${args_TARGET} ${library_type} ${private_files} ${public_files})
   elseif(args_TYPE STREQUAL "EXECUTABLE")
     if(args_STATIC OR args_SHARED OR args_OBJECT OR args_INTERFACE)
-      message(FATAL_ERROR "cpp_target: Executables cannot be marked STATIC or SHARED")
+      message(FATAL_ERROR "${rule}: Executables cannot be marked STATIC or SHARED")
     endif()
     # Symbol-export controls describe a library's ABI; an executable exports nothing, so reject
     # them rather than silently ignoring a misplaced flag.
     if(args_EXPORT_HEADER OR args_WINDOWS_EXPORT_ALL_SYMBOLS)
       message(FATAL_ERROR
-        "cpp_target: EXPORT_HEADER and WINDOWS_EXPORT_ALL_SYMBOLS apply only to libraries, "
+        "${rule}: EXPORT_HEADER and WINDOWS_EXPORT_ALL_SYMBOLS apply only to libraries, "
         "not executables.")
     endif()
     # An executable with no private files still needs a translation unit to configure, and
@@ -940,7 +858,7 @@ function(cpp_target)
     add_library(${alias} ALIAS ${args_TARGET})
   endif()
 
-  _targets_parse_access_specifier("cpp_target" "${args_TYPE}" INCLUDES ${args_INCLUDES})
+  _targets_parse_access_specifier("${context}" "${args_TYPE}" INCLUDES ${args_INCLUDES})
   _targets_parse_platforms(PUBLIC_INCLUDES ${PUBLIC_INCLUDES})
   _targets_parse_platforms(PRIVATE_INCLUDES ${PRIVATE_INCLUDES})
 
@@ -1015,7 +933,7 @@ function(cpp_target)
     endif()
     target_include_directories(${args_TARGET} PRIVATE ${PRIVATE_INCLUDES})
   endif()
-  _targets_parse_access_specifier("cpp_target" "${args_TYPE}" COMPILE_FEATURES ${args_COMPILE_FEATURES})
+  _targets_parse_access_specifier("${context}" "${args_TYPE}" COMPILE_FEATURES ${args_COMPILE_FEATURES})
   foreach(access PUBLIC PRIVATE)
     _targets_parse_platforms(${access}_COMPILE_FEATURES ${${access}_COMPILE_FEATURES})
   endforeach()
@@ -1034,9 +952,13 @@ function(cpp_target)
       CXX_EXTENSIONS OFF
   )
 
-  _targets_parse_access_specifier("cpp_target" "${args_TYPE}" DEFINITIONS ${args_DEFINITIONS})
+  _targets_parse_access_specifier("${context}" "${args_TYPE}" DEFINITIONS ${args_DEFINITIONS})
   _targets_parse_platforms(PUBLIC_DEFINITIONS ${PUBLIC_DEFINITIONS})
   _targets_parse_platforms(PRIVATE_DEFINITIONS ${PRIVATE_DEFINITIONS})
+  foreach(access PUBLIC PRIVATE)
+    # target_compile_definitions() would take a macro of this name for its own keyword.
+    list(TRANSFORM ${access}_DEFINITIONS REPLACE "^(PUBLIC|PRIVATE|INTERFACE)$" "-D\\1")
+  endforeach()
   target_compile_definitions(
     ${args_TARGET}
     ${scope} ${PUBLIC_DEFINITIONS}
@@ -1051,7 +973,7 @@ function(cpp_target)
   if(PRIVATE_DEFINITIONS AND NOT args_INTERFACE)
     target_compile_definitions(${args_TARGET} PRIVATE ${PRIVATE_DEFINITIONS})
   endif()
-  _targets_parse_access_specifier("cpp_target" "${args_TYPE}" COPTS ${args_COPTS})
+  _targets_parse_access_specifier("${context}" "${args_TYPE}" COPTS ${args_COPTS})
   _targets_parse_platforms(PUBLIC_COPTS ${PUBLIC_COPTS})
   _targets_parse_platforms(PRIVATE_COPTS ${PRIVATE_COPTS})
   if(PUBLIC_COPTS)
@@ -1061,7 +983,7 @@ function(cpp_target)
     target_compile_options(${args_TARGET} PRIVATE ${PRIVATE_COPTS})
   endif()
 
-  _targets_parse_access_specifier("cpp_target" "${args_TYPE}" LINKOPTS ${args_LINKOPTS})
+  _targets_parse_access_specifier("${context}" "${args_TYPE}" LINKOPTS ${args_LINKOPTS})
   _targets_parse_platforms(PUBLIC_LINKOPTS ${PUBLIC_LINKOPTS})
   _targets_parse_platforms(PRIVATE_LINKOPTS ${PRIVATE_LINKOPTS})
   if(PUBLIC_LINKOPTS)
@@ -1082,7 +1004,7 @@ function(cpp_target)
     set_property(TARGET ${args_TARGET} PROPERTY POSITION_INDEPENDENT_CODE ON)
   endif()
 
-  _targets_parse_access_specifier("cpp_target" "${args_TYPE}" DEPENDENCIES ${args_DEPENDENCIES})
+  _targets_parse_access_specifier("${context}" "${args_TYPE}" DEPENDENCIES ${args_DEPENDENCIES})
   _targets_parse_platforms(PUBLIC_DEPENDENCIES ${PUBLIC_DEPENDENCIES})
   _targets_parse_platforms(PRIVATE_DEPENDENCIES ${PRIVATE_DEPENDENCIES})
   import_dependencies(${args_TARGET} "${PUBLIC_DEPENDENCIES}")

@@ -79,8 +79,8 @@ endfunction()
 # Define a C++ test target: a cpp_binary that links the Google Test entry point and registers
 # its cases with CTest.
 #
-# Takes the whole cpp_binary() argument surface -- every entry private, PUBLIC rejected -- plus
-# five test-only arguments, consumed here and never forwarded:
+# Takes the whole cpp_binary() argument surface, plain lists included, plus five test-only
+# arguments, consumed here and never forwarded:
 #   SIZE <small|medium|large|enormous>  a Bazel test size, mapped to a default CTest TIMEOUT
 #   TIMEOUT <seconds>                   an explicit CTest timeout, which overrides SIZE
 #   LABELS <label>...                   CTest labels set on every discovered test
@@ -214,6 +214,7 @@ function(cpp_test)
   # Create the test executable. Forward the cpp_target arguments (the test-only attributes
   # stripped above); cpp_target does the full argument validation, applies FOLDER/PROPERTIES,
   # and stages any DATA next to the test binary.
+  set(_targets_rule cpp_test)
   cpp_target(
     TYPE EXECUTABLE
     ${_folder_default}

@@ -1018,8 +1018,7 @@ cpp_binary(
     SOURCES
         "src/main.cpp"
     DEPENDENCIES
-        PRIVATE
-            Core
+        Core
 )
 
 # Schema definitions

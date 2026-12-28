@@ -360,12 +360,12 @@ Define a C++ executable target.
 ```cmake
 cpp_binary(
     TARGET <name>
-    [SOURCES [PRIVATE] <file>...]
-    [INCLUDES [PRIVATE] <dir>...]
-    [DEFINITIONS [PRIVATE] <def>...]
-    [DEPENDENCIES [PRIVATE] <target>...]
-    [COPTS [PRIVATE] <option>...]
-    [LINKOPTS [PRIVATE] <option>...]
+    [SOURCES <file>...]
+    [INCLUDES <dir>...]
+    [DEFINITIONS <def>...]
+    [DEPENDENCIES <target>...]
+    [COPTS <option>...]
+    [LINKOPTS <option>...]
     [DATA <file-or-dir>...]
     [CXX_STANDARD <standard>]
     [FOLDER <path>]
@@ -382,10 +382,8 @@ cpp_binary(
 
 **Additional Parameters:**
 
-- **Visibility**: `PRIVATE` is implied and `PUBLIC` is rejected on every list above. Nothing
-  links an executable, so it has no consumer for a public entry to reach. Write the list
-  bare, or spell `PRIVATE` if you prefer it. Every file resolves against `SOURCE_DIR`;
-  list private headers there as well. See
+- **Lists**: Plain, without `PUBLIC` or `PRIVATE`, because nothing links an executable. Every
+  file resolves against `SOURCE_DIR`, headers included. See
   [Access Specifiers](#access-specifiers).
 - **WORKING_DIRECTORY**: Sets the debugger working directory (Visual Studio, etc.)
 - **COMMAND_ARGUMENTS**: Sets the Visual Studio debugger's command-line (F5) arguments. This
@@ -427,12 +425,12 @@ working directories. Explicit working directory settings take precedence.
 ```cmake
 cpp_test(
     TARGET <name>
-    [SOURCES [PRIVATE] <file>...]
-    [INCLUDES [PRIVATE] <dir>...]
-    [DEFINITIONS [PRIVATE] <def>...]
-    [DEPENDENCIES [PRIVATE] <target>...]
-    [COPTS [PRIVATE] <option>...]
-    [LINKOPTS [PRIVATE] <option>...]
+    [SOURCES <file>...]
+    [INCLUDES <dir>...]
+    [DEFINITIONS <def>...]
+    [DEPENDENCIES <target>...]
+    [COPTS <option>...]
+    [LINKOPTS <option>...]
     [DATA <file-or-dir>...]
     [CXX_STANDARD <standard>]
     [FOLDER <path>]
@@ -446,9 +444,8 @@ cpp_test(
 )
 ```
 
-Accepts the full `cpp_binary()` grammar (including `DATA`, `COPTS`, `LINKOPTS`) and its
-implied `PRIVATE`, plus the test-specific attributes below. Automatically links Google Test and registers tests with CTest
-via `gtest_discover_tests`.
+Accepts every `cpp_binary()` argument, plus the test-specific attributes below. Automatically
+links Google Test and registers tests with CTest via `gtest_discover_tests`.
 
 Enable testing at your **top-level** `CMakeLists.txt` with `enable_testing()` or, idiomatically, `include(CTest)`. `cpp_test()` does not call `enable_testing()` itself, because that command is directory-scoped and calling it from within the module (in whatever directory first includes Targets) can silently drop tests from `ctest`. `cpp_test()` honors the standard `BUILD_TESTING` option: when it is `OFF`, `cpp_test()` is a no-op — no target is created and Google Test is not acquired.
 
@@ -841,22 +838,17 @@ is built standalone or embedded in a larger build via `add_subdirectory`/`FetchC
 
 ### Access Specifiers
 
-Six list arguments carry a visibility: `SOURCES`, `INCLUDES`, `DEFINITIONS`, `DEPENDENCIES`,
-`COPTS`, and `LINKOPTS`.
+On a library, `SOURCES`, `INCLUDES`, `DEFINITIONS`, `DEPENDENCIES`, `COMPILE_FEATURES`, `COPTS`
+and `LINKOPTS` say for each value who gets it:
 
-**PUBLIC**: Transitive - exported to targets that depend on this one
-**PRIVATE**: Non-transitive - only used when building this target
+- `PUBLIC` values apply to the library and to every target that depends on it.
+- `PRIVATE` values apply to the library only.
 
-**On `cpp_library` the keyword is required.** Every value must appear under a `PUBLIC` or a
-`PRIVATE` keyword; a value placed before the first keyword is a configure-time error rather
-than a silent drop. `SOURCES` also accepts a deprecated bare list; see
-[Source visibility (SOURCES)](#source-visibility-sources).
+A value ahead of the first keyword is an error. `SOURCES` also accepts a deprecated bare list,
+see [Source visibility (SOURCES)](#source-visibility-sources).
 
-**On `cpp_binary` and `cpp_test` `PRIVATE` is implied, and `PUBLIC` is a configure-time
-error.** Nothing links an executable, so a public entry has no consumer to reach: a public
-dependency, definition, include directory, or option would land on an interface nothing
-reads, and a public file would resolve against `HEADER_DIR` for no one's benefit. The whole
-list is private, so write it bare:
+`cpp_binary` and `cpp_test` take plain lists. Nothing links an executable, so there is nobody to
+hide a value from, and both keywords are errors:
 
 ```cmake
 cpp_test(
@@ -868,16 +860,9 @@ cpp_test(
 )
 ```
 
-An explicit `PRIVATE` ahead of the whole list stays legal — redundant, but it means one
-spelling reads on both rules, so a declaration can move between them unchanged. What is
-rejected is a list that opens bare and names `PRIVATE` partway through: the entries ahead of
-that keyword have no reading that keeps them.
-
-A leaf target resolves its private files against `SOURCE_DIR`. For example,
-list `Include/detail.h` in `SOURCES` and use `#include "Include/detail.h"`
-with the default source root. Setting `HEADER_DIR` alone grants no access.
-`HEADERS`, the deprecated spelling of `SOURCES PUBLIC`, is accepted on every rule for as long
-as it lasts.
+All files of an executable resolve against `SOURCE_DIR`. For example, list `Include/detail.h`
+in `SOURCES` and write `#include "Include/detail.h"` with the default source root. Setting
+`HEADER_DIR` alone grants no access.
 
 ### Source visibility (SOURCES)
 
@@ -905,9 +890,8 @@ cpp_library(
   such as an `.inl` file, not in a `.cpp` file.
 - A library is **header-only** when it has PUBLIC files and no PRIVATE
   translation unit. Private headers do not change that — there is nothing to compile.
-- This grouping is the `cpp_library` grammar. On `cpp_binary` and `cpp_test` there is one
-  group: `PRIVATE` is implied, `PUBLIC` is rejected, and every file resolves against
-  `SOURCE_DIR`. See [Access Specifiers](#access-specifiers).
+- Only libraries have these groups. `cpp_binary` and `cpp_test` take a plain list, and every
+  file resolves against `SOURCE_DIR`. See [Access Specifiers](#access-specifiers).
 - Platform sentinels nest *inside* a visibility group, exactly as they do for
   `DEPENDENCIES`. See [Platform-conditional entries](#platform-conditional-entries).
 
@@ -926,8 +910,8 @@ Mixing them — opening bare and naming an access keyword later, or passing grou
 and `HEADERS` in the same call — is a configure-time error, because the entries ahead of the
 keyword have no reading that keeps them and the two lists describe the same public files.
 
-A bare `SOURCES` list on `cpp_binary` or `cpp_test` is not the deprecated spelling: it is the
-ordinary one, and reports nothing. Only `HEADERS` is deprecated on a leaf target.
+A bare `SOURCES` list on `cpp_binary` or `cpp_test` is the ordinary spelling and reports
+nothing. Only `HEADERS` is deprecated there.
 
 ### Platform-conditional entries
 

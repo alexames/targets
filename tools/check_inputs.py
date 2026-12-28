@@ -44,7 +44,7 @@ class Inputs(Policy):
             return f"{path} is declared for another platform. Declare it in SOURCES for this one."
         libraries, folder = self.libraries(path)
         if libraries:
-            return self.missing(public, path, libraries[0] if len(libraries) == 1 else
+            return self.missing(target, public, path, libraries[0] if len(libraries) == 1 else
                                 f"the library that provides {folder}")
         return super().unowned(target, public, path)
 
@@ -191,6 +191,7 @@ class Scan(Inputs):
             keys = ["PUBLIC_HEADERS", "EXPORT_HEADER", "HEADER_ROOT", "SOURCE_ROOT", "PUBLIC_ROOTS"]
             if name == target:
                 lines.append(f"PRIVATE_DEPS={record['PRIVATE_DEPS']}")
+                lines.append(f"TYPE={record.get('TYPE', '')}")
                 keys += ["PRIVATE_FILES", "PRIVATE_ROOTS", "PROJECT_SOURCE_DIR", "PROJECT_BINARY_DIR"]
             lines += [field(record, key) for key in keys]
         # A plain library may offer a directory that holds the files of unrelated rules.

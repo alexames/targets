@@ -6,7 +6,7 @@ function(targets_filter_platforms output)
 endfunction()
 
 function(targets_split_visibility kind keyword)
-  _targets_parse_access_specifier(targets_split_visibility "${kind}" "${keyword}" ${ARGN})
+  _targets_parse_access_specifier("targets_split_visibility: the call" "${kind}" "${keyword}" ${ARGN})
   foreach(scope PUBLIC PRIVATE)
     targets_filter_platforms(result ${${scope}_${keyword}})
     set(${scope}_${keyword} "${result}" PARENT_SCOPE)

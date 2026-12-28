@@ -168,8 +168,8 @@ class CppLibrary(CppTarget):
 class CppTest(CppTarget):
     """Represents a cpp_test() target.
 
-    Every entry is private: the rule implies PRIVATE and rejects PUBLIC, so
-    `headers` is always empty and a test contributes no public surface.
+    Nothing links a test, so its lists are plain and every entry is private:
+    `headers` holds only what the deprecated HEADERS keyword lists.
     """
     pass
 
@@ -586,10 +586,9 @@ PLATFORM_SENTINELS = frozenset({
 # INTERFACE is carried so that a stray one reads as a group rather than a file.
 VISIBILITY_KEYWORDS = frozenset({'PUBLIC', 'PRIVATE', 'INTERFACE'})
 
-# Escapes the token that follows, for a value colliding with a platform
-# sentinel (`DEFINITIONS PUBLIC LITERAL WINDOWS` defines WINDOWS). Targets
-# splits the visibility groups before it parses platforms, so this cannot
-# escape PUBLIC or PRIVATE -- there it is a dangling escape and a hard error.
+# Escapes the token that follows, for a value that is spelled like a platform
+# sentinel or a visibility keyword (`DEFINITIONS PUBLIC LITERAL WINDOWS`
+# defines WINDOWS).
 LITERAL_KEYWORD = 'LITERAL'
 
 
@@ -862,7 +861,7 @@ def parse_filtered_list(tokens: List[Token]) -> "tuple[List[str], List[str]]":
 
     Values appearing before any visibility keyword are private. That covers
     both the deprecated bare list on a library and `cpp_binary` / `cpp_test`,
-    where PRIVATE is implied and PUBLIC is a configure error.
+    which take plain lists. Targets up to 0.15 accepted PRIVATE there as well.
 
     A bracket argument is unwrapped by strip_quotes like a quoted one, so
     `[[WINDOWS]]` is the sentinel and `[[a b.cpp]]` the entry `a b.cpp`, as

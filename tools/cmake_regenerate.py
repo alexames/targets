@@ -487,6 +487,16 @@ def _generate_deps_text(
                           key=lambda d: _format_dependency_name(d, registry)):
             full_name = _format_dependency_name(dep, registry)
             lines.append(f"{indent}    {full_name}")
+    elif isinstance(target, (CppBinary, CppTest)):
+        # Nothing links an executable, so its rules take a plain list.
+        names = [_written_dependency(target, dep, registry, visibility)
+                 for visibility, deps in (('public', target.public_dependencies),
+                                          ('private', target.private_dependencies))
+                 for dep in deps]
+        if not names:
+            return ""
+        lines.append(f"{indent}DEPENDENCIES")
+        lines += [f"{indent}    {name}" for name in sorted(names)]
     else:
         if not target.public_dependencies and not target.private_dependencies:
             return ""
