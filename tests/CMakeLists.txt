@@ -1432,6 +1432,38 @@ add_error_test(genrule_errors embed_rule "Folder under FILES, which has OUTPUT_D
 add_error_test(genrule_errors embed_missing "nowhere.bin does not exist")
 add_error_test(genrule_errors embed_twice "which both become CMakeLists_txt")
 
+add_test(NAME packaging COMMAND "${CMAKE_COMMAND}" "-Drepo=${PROJECT_SOURCE_DIR}"
+  "-Dwork=${CMAKE_CURRENT_BINARY_DIR}/packaging"
+  -P "${CMAKE_CURRENT_LIST_DIR}/integration/packaging/run.cmake")
+add_error_test(packaging_errors nothing "requires NAME, and LIBRARIES, BINARIES, FILES")
+add_error_test(packaging_errors unknown_provider "Name that package, as in DEPENDENCIES \"Strange")
+add_error_test(packaging_errors unknown_provider_short "users need Strange::thing, but it is not")
+add_error_test(packaging_errors bad_dependency "invalid entry 'a[)]message[(]b' under DEPENDENCIES")
+add_error_test(packaging_errors unknown_package "The packages of this build: Engine")
+add_error_test(packaging_errors twice "Engine is declared twice")
+add_error_test(packaging_errors both_ways "Core, which has INSTALL or EXPORT")
+add_error_test(packaging_errors same_place "Engine has two files for share/Engine/core.cpp")
+add_error_test(packaging_errors missing_file "nowhere.txt does not exist")
+add_error_test(packaging_errors folder_as_file "It belongs under DIRECTORIES")
+add_error_test(packaging_errors file_as_folder "It belongs under FILES")
+add_error_test(packaging_errors target_as_file "Programs belong under BINARIES")
+add_error_test(packaging_errors into_nothing "INTO without a folder under FILES")
+add_error_test(packaging_errors into_outside "Name a folder inside the package")
+add_error_test(packaging_errors into_libraries "INTO under LIBRARIES")
+add_error_test(packaging_errors unknown_target "there is no target of that name so far")
+add_error_test(packaging_errors program_as_library "lists the program App under LIBRARIES")
+add_error_test(packaging_errors foreign_library "Strange::thing under LIBRARIES, which comes from")
+add_error_test(packaging_errors library_as_program "Core under BINARIES, which nothing can run")
+add_error_test(packaging_errors rule_as_library "What a rule makes belongs under FILES")
+add_error_test(packaging_errors hidden_header "so nobody could include the installed copy")
+add_error_test(packaging_errors left_out "requires unexported target Base")
+add_error_test(packaging_errors component "which is a keyword of install[(]TARGETS[)]")
+add_error_test(packaging_errors scan "The only value is AUTO")
+add_error_test(packaging_errors two_archives "targets_distribution[(]PACKAGES Engine Tools[)]")
+add_error_test(packaging_errors two_distributions "is the second distribution of this build")
+add_error_test(packaging_errors unknown_distribution "The packages so far: Engine")
+add_error_test(packaging_errors absolute_library "other.lib among its libraries")
+
 add_test(NAME target_creation COMMAND "${CMAKE_COMMAND}"
   -P "${CMAKE_CURRENT_LIST_DIR}/unit/test_target_creation.cmake")
 add_test(NAME schema_rules COMMAND "${CMAKE_COMMAND}" "-Drepo=${PROJECT_SOURCE_DIR}"

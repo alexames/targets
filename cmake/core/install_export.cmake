@@ -1,88 +1,44 @@
-# Install/export support for cpp_target-created targets.
-#
-# By default a cpp_library target is a build-tree-only artifact: its public include
-# directories refer to its build tree and no install/export
-# rules are generated, so a downstream project cannot consume it via find_package. Passing
-# INSTALL (and optionally EXPORT <set>) to cpp_library/cpp_binary opts the target into a
-# standard, relocatable install:
-#
-#   * public include directories are wrapped in $<BUILD_INTERFACE:...> and given a matching
-#     $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}> so the target is export-safe,
-#   * install(TARGETS ... EXPORT <set>) installs the built artifact into the export set,
-#   * the declared public headers are installed under ${CMAKE_INSTALL_INCLUDEDIR}, and
-#   * a relocatable <Project>Config.cmake + <Project>ConfigVersion.cmake + the exported
-#     targets files are collected in one project config, so that downstream
-#     find_package(<Project> CONFIG REQUIRED) yields the namespaced target (e.g.
-#     MyProject::MyLib) with the same name it has in the build tree.
-#
-# Everything here expands to ordinary CMake install()/export() commands; a consumer can
-# still apply any install() of their own afterward.
+# Install what targets build. INSTALL and EXPORT of the C++ rules and targets_package() share
+# this code, so that both give the same result. It consists of ordinary install() rules, and a
+# project can add its own.
 
 include_guard(GLOBAL)
 
-# One config per project. Re-render it as sibling directories register sets.
-function(_targets_finalize_export_set EXPORT_SET NAMESPACE item)
-  include(GNUInstallDirs)
-  include(CMakePackageConfigHelpers)
-  set(pkg "${PROJECT_NAME}")
-  set(key "_targets_exports_${PROJECT_BINARY_DIR}_${pkg}")
-  set(config_dest "${CMAKE_INSTALL_LIBDIR}/cmake/${pkg}")
-  get_property(sets GLOBAL PROPERTY "${key}")
-  if(NOT EXPORT_SET IN_LIST sets)
-    install(EXPORT ${EXPORT_SET} NAMESPACE "${pkg}::" DESTINATION "${config_dest}")
-    set_property(GLOBAL APPEND PROPERTY "${key}" "${EXPORT_SET}")
-    set_property(GLOBAL PROPERTY "${key}_${EXPORT_SET}" "${NAMESPACE}")
-    list(APPEND sets "${EXPORT_SET}")
-  endif()
+# An empty value counts as none, whatever the version of CMake.
+if(POLICY CMP0174)
+  cmake_policy(SET CMP0174 NEW)
+endif()
 
-  get_property(name TARGET "${item}" PROPERTY EXPORT_NAME)
-  if(NOT name)
-    set(name "${item}")
+# The functions below read these variables of their caller:
+#
+#   context   opens every message and reads like "targets_package: Engine"
+#   package   the package, whose files may not share a destination
+#   run, dev  the components with what programs need and with what only developers need
+#   symbols   the component for the debug symbols of MSVC, or empty
+#   scan      a name for sets of libraries from other projects, or empty to leave those out
+#   patterns  the arguments of install(DIRECTORY) that leave files out
+
+# Report whether a build makes a file of the target that the loader has to find its libraries for.
+function(_targets_is_loaded out item)
+  get_target_property(kind "${item}" TYPE)
+  set(${out} FALSE PARENT_SCOPE)
+  if(kind MATCHES "^(EXECUTABLE|SHARED_LIBRARY|MODULE_LIBRARY)$")
+    set(${out} TRUE PARENT_SCOPE)
   endif()
-  string(LENGTH "${pkg}" offset)
-  string(SUBSTRING "${NAMESPACE}" ${offset} -1 suffix)
-  if(suffix)
-    string(SUBSTRING "${suffix}" 2 -1 path)
-    set_property(TARGET "${item}" PROPERTY EXPORT_NAME "${path}::${name}")
+endfunction()
+
+# Install one file or directory, one of the FILES, PROGRAMS or DIRECTORIES that kind names.
+function(_targets_install_file kind folder component source)
+  get_filename_component(name "${source}" NAME)
+  if(name AND NOT source MATCHES "[$]<" AND NOT source MATCHES "/$")
+    set(path "${folder}/${name}")
+    cmake_path(NORMAL_PATH path)
+    _targets_claim("package/${package}" "${path}" "${source}")
   endif()
-  # Preserve the original first-directory spelling for existing downstream code.
-  get_property(first GLOBAL PROPERTY "${key}_${EXPORT_SET}")
-  if(NOT first STREQUAL NAMESPACE)
-    get_target_property(kind "${item}" TYPE)
-    set(command add_library)
-    if(kind STREQUAL "EXECUTABLE")
-      set(command add_executable)
-    endif()
-    set_property(GLOBAL APPEND_STRING PROPERTY "${key}_aliases"
-      "if(NOT TARGET ${first}::${name})\n  ${command}(${first}::${name} ALIAS ${NAMESPACE}::${name})\nendif()\n")
-  endif()
-  set(content "@PACKAGE_INIT@\n")
-  foreach(group IN LISTS sets)
-    string(APPEND content "include(\"\${CMAKE_CURRENT_LIST_DIR}/${group}.cmake\")\n")
-  endforeach()
-  get_property(aliases GLOBAL PROPERTY "${key}_aliases")
-  set(config_in "${PROJECT_BINARY_DIR}/${pkg}Config.cmake.in")
-  file(WRITE "${config_in}" "${content}${aliases}check_required_components(${pkg})\n")
-  configure_package_config_file("${config_in}" "${PROJECT_BINARY_DIR}/${pkg}Config.cmake"
-    INSTALL_DESTINATION "${config_dest}")
-  get_property(installed GLOBAL PROPERTY "${key}_installed")
-  if(installed)
-    return()
-  endif()
-  set_property(GLOBAL PROPERTY "${key}_installed" TRUE)
-  if(PROJECT_VERSION)
-    write_basic_package_version_file(
-      "${PROJECT_BINARY_DIR}/${pkg}ConfigVersion.cmake"
-      VERSION "${PROJECT_VERSION}"
-      COMPATIBILITY SameMajorVersion)
-    install(FILES
-      "${PROJECT_BINARY_DIR}/${pkg}Config.cmake"
-      "${PROJECT_BINARY_DIR}/${pkg}ConfigVersion.cmake"
-      DESTINATION "${config_dest}")
+  if(kind STREQUAL "DIRECTORIES")
+    install(DIRECTORY "${source}" DESTINATION "${folder}" COMPONENT "${component}" ${patterns})
   else()
-    install(FILES
-      "${PROJECT_BINARY_DIR}/${pkg}Config.cmake"
-      DESTINATION "${config_dest}")
+    install(${kind} "${source}" DESTINATION "${folder}" COMPONENT "${component}")
   endif()
 endfunction()
 
@@ -107,61 +63,466 @@ function(_targets_include_names out item header)
   set(${out} "${names}" PARENT_SCOPE)
 endfunction()
 
-# Report the headers of a target that an installation ships.
-function(_targets_installed_headers out item)
+# Install the public headers of a library, and make its include directories fit for an export.
+function(_targets_install_headers item)
   get_property(headers TARGET "${item}" PROPERTY TARGETS_PUBLIC_HEADERS)
   get_property(export TARGET "${item}" PROPERTY TARGETS_EXPORT_HEADER)
   list(FILTER headers EXCLUDE REGEX "[.](cpp|cxx|cc|c|m|mm|cu)$")
-  set(${out} ${headers} ${export} PARENT_SCOPE)
-endfunction()
-
-# Install a cpp_target-created target and, when an export set is named, add it to that set
-# and generate the package config for downstream find_package. Called by cpp_target when
-# INSTALL/EXPORT is requested.
-#
-# TARGET      the target to install (required).
-# EXPORT      export-set name; when empty the target is installed but not exported.
-# NAMESPACE   the target's namespace (without ::), used as the export namespace.
-function(_targets_install_target)
-  set(options)
-  set(one_value_args TARGET EXPORT NAMESPACE)
-  set(multi_value_args)
-  cmake_parse_arguments(PARSE_ARGV 0 install
-    "${options}" "${one_value_args}" "${multi_value_args}")
-
-  include(GNUInstallDirs)
-
-  set(export_args "")
-  if(install_EXPORT)
-    set(export_args EXPORT ${install_EXPORT})
-  endif()
-
-  # Install the target's artifacts into the standard GNUInstallDirs locations. Every target
-  # these rules create has one: a header-only library archives the shipped placeholder
-  # translation unit, so a downstream find_package resolves an import location like any
-  # other.
-  install(TARGETS ${install_TARGET} ${export_args}
-    ARCHIVE DESTINATION "${CMAKE_INSTALL_LIBDIR}"
-    LIBRARY DESTINATION "${CMAKE_INSTALL_LIBDIR}"
-    RUNTIME DESTINATION "${CMAKE_INSTALL_BINDIR}")
-
-  # Install the declared public headers and nothing else that shares their directory.
-  _targets_installed_headers(headers "${install_TARGET}")
-  foreach(header IN LISTS headers)
-    _targets_include_names(names "${install_TARGET}" "${header}")
-    foreach(name IN LISTS names)
-      get_filename_component(dir "${name}" DIRECTORY)
-      install(FILES "${header}" DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}/${dir}")
-    endforeach()
+  foreach(header IN LISTS headers export)
+    _targets_include_names(names "${item}" "${header}")
     if(NOT names)
-      message(WARNING
-        "cpp_target: '${install_TARGET}' does not install '${header}', because no PUBLIC "
-        "include directory of the target holds it. Name its directory under INCLUDES PUBLIC.")
+      message(FATAL_ERROR
+        "${context} installs ${item} with the public header ${header}, but no PUBLIC include "
+        "directory of the library holds it, so nobody could include the installed copy. Name its "
+        "directory under INCLUDES PUBLIC.")
     endif()
+    foreach(name IN LISTS names)
+      get_filename_component(directory "${name}" DIRECTORY)
+      _targets_install_file(FILES "${CMAKE_INSTALL_INCLUDEDIR}/${directory}" "${dev}" "${header}")
+    endforeach()
   endforeach()
 
-  # Generate the export set's package config once, so downstream find_package works.
-  if(install_EXPORT)
-    _targets_finalize_export_set("${install_EXPORT}" "${install_NAMESPACE}" "${install_TARGET}")
+  # The directories of this computer mean nothing in an installed package.
+  get_property(entries TARGET "${item}" PROPERTY INTERFACE_INCLUDE_DIRECTORIES)
+  set(installed "$<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>")
+  if(NOT installed IN_LIST entries)
+    list(APPEND entries "${installed}")
   endif()
+  set(wrapped "")
+  foreach(entry IN LISTS entries)
+    if(NOT entry MATCHES "^[$]<")
+      set(entry "$<BUILD_INTERFACE:${entry}>")
+    endif()
+    list(APPEND wrapped "${entry}")
+  endforeach()
+  set_property(TARGET "${item}" PROPERTY INTERFACE_INCLUDE_DIRECTORIES "${wrapped}")
+endfunction()
+
+# Let a program or library that goes to folder find the libraries of its package, wherever the
+# package is unpacked. What the project or the target chose stays.
+function(_targets_set_rpath item folder)
+  get_property(current TARGET "${item}" PROPERTY INSTALL_RPATH)
+  get_property(ours TARGET "${item}" PROPERTY TARGETS_INSTALL_RPATH)
+  if(NOT UNIX OR DEFINED CMAKE_INSTALL_RPATH OR CMAKE_SKIP_INSTALL_RPATH OR CMAKE_SKIP_RPATH
+     OR NOT "${current}" STREQUAL "${ours}")
+    return()
+  endif()
+  foreach(place folder CMAKE_INSTALL_LIBDIR)
+    get_filename_component(full_${place} "${${place}}" ABSOLUTE BASE_DIR "${CMAKE_INSTALL_PREFIX}")
+  endforeach()
+  file(RELATIVE_PATH relative "${full_folder}" "${full_CMAKE_INSTALL_LIBDIR}")
+  set(origin "$ORIGIN")
+  if(APPLE)
+    set(origin "@loader_path")
+  endif()
+  if(relative)
+    string(APPEND origin "/${relative}")
+  endif()
+  # Several packages can hold the target, each in another folder.
+  list(APPEND ours "${origin}")
+  list(REMOVE_DUPLICATES ours)
+  set_target_properties("${item}" PROPERTIES INSTALL_RPATH "${ours}" TARGETS_INSTALL_RPATH "${ours}")
+endfunction()
+
+# Install a target. role says as what:
+#
+#   LIBRARIES  a library to link, with its headers
+#   BINARIES   a program or a plugin, which goes to folder and can come from another package
+#   NEEDED     a shared library that a program in folder needs, without its data
+#
+# Data goes to folder. ARGN can name the export set.
+function(_targets_install_item item role folder)
+  # COMPONENT RUNTIME would start the settings for programs in install(TARGETS), so a component
+  # of this name has to be the default.
+  set(CMAKE_INSTALL_DEFAULT_COMPONENT_NAME "${run}")
+  set(library_folder "${CMAKE_INSTALL_LIBDIR}")
+  if(role STREQUAL "BINARIES")
+    set(library_folder "${folder}")
+  endif()
+  set(places RUNTIME DESTINATION "${folder}" LIBRARY DESTINATION "${library_folder}")
+  if(role STREQUAL "LIBRARIES")
+    list(APPEND places NAMELINK_COMPONENT "${dev}"
+      ARCHIVE DESTINATION "${CMAKE_INSTALL_LIBDIR}" COMPONENT "${dev}"
+      OBJECTS DESTINATION "${CMAKE_INSTALL_LIBDIR}/objects" COMPONENT "${dev}")
+  else()
+    list(APPEND places NAMELINK_SKIP)
+  endif()
+
+  _targets_is_loaded(loaded "${item}")
+  get_target_property(imported "${item}" IMPORTED)
+  set(collect "")
+  if(loaded)
+    get_target_property(kind "${item}" TYPE)
+    if(kind STREQUAL "EXECUTABLE")
+      _targets_set_rpath("${item}" "${folder}")
+    else()
+      _targets_set_rpath("${item}" "${library_folder}")
+    endif()
+    if(scan)
+      # Windows looks for a DLL beside the program, so each folder has a set of its own there.
+      set(set "${scan}")
+      if(WIN32 AND NOT folder STREQUAL CMAKE_INSTALL_BINDIR)
+        string(SHA256 id "${folder}")
+        string(SUBSTRING "${id}" 0 8 id)
+        string(APPEND set "_${id}")
+      endif()
+      set_property(GLOBAL APPEND PROPERTY "_targets_sets_${package}" "${set}")
+      set_property(GLOBAL PROPERTY "_targets_set_${set}" "${folder}")
+      set(collect RUNTIME_DEPENDENCY_SET "${set}")
+    endif()
+  endif()
+  if(imported AND CMAKE_VERSION VERSION_LESS 3.21)
+    install(PROGRAMS "$<TARGET_FILE:${item}>" DESTINATION "${folder}")
+    return()
+  elseif(imported)
+    install(IMPORTED_RUNTIME_ARTIFACTS "${item}" ${collect}
+      RUNTIME DESTINATION "${folder}" LIBRARY DESTINATION "${folder}")
+    return()
+  endif()
+  install(TARGETS "${item}" ${ARGN} ${collect} ${places})
+  if(ARGN)
+    set_property(TARGET "${item}" PROPERTY TARGETS_EXPORTED TRUE)
+  endif()
+  if(MSVC AND symbols AND loaded)
+    install(FILES "$<TARGET_PDB_FILE:${item}>" DESTINATION "${folder}"
+      COMPONENT "${symbols}" OPTIONAL)
+  endif()
+  if(role STREQUAL "LIBRARIES")
+    _targets_install_headers("${item}")
+  endif()
+
+  get_property(count TARGET "${item}" PROPERTY TARGETS_RESOURCE_COUNT)
+  if(count AND NOT role STREQUAL "NEEDED")
+    set(patterns "")
+    foreach(index RANGE 1 ${count})
+      foreach(key RESOURCE DEST KIND)
+        get_property(${key} TARGET "${item}" PROPERTY TARGETS_${key}_${index})
+      endforeach()
+      get_filename_component(directory "${DEST}" DIRECTORY)
+      _targets_install_file(${KIND} "${folder}/${directory}" "${run}" "${RESOURCE}")
+    endforeach()
+  endif()
+endfunction()
+
+# Install the shared libraries of this build that a program in folder needs to start, except for
+# those in ARGN, which are installed as well.
+function(_targets_install_needed item folder)
+  targets_get_dependencies(TARGET "${item}" OUTPUT needed TRANSITIVE)
+  foreach(library IN LISTS needed)
+    get_target_property(kind "${library}" TYPE)
+    get_target_property(imported "${library}" IMPORTED)
+    if(imported OR NOT kind STREQUAL "SHARED_LIBRARY")
+      continue()
+    endif()
+    set(place "${CMAKE_INSTALL_LIBDIR}")
+    set(installed "${CMAKE_INSTALL_LIBDIR}")
+    if(WIN32)
+      set(place "${folder}")
+      set(installed "${CMAKE_INSTALL_BINDIR}")
+    endif()
+    get_property(places GLOBAL PROPERTY "_targets_needed_${package}_${library}")
+    if(NOT place IN_LIST places AND NOT (library IN_LIST ARGN AND place STREQUAL installed))
+      set_property(GLOBAL APPEND PROPERTY "_targets_needed_${package}_${library}" "${place}")
+      _targets_install_item("${library}" NEEDED "${folder}")
+    endif()
+  endforeach()
+endfunction()
+
+# Give an exported target the name that it has in the project, without the project in front, and
+# report that name. One that is set already stays.
+function(_targets_export_name out item)
+  get_property(name TARGET "${item}" PROPERTY EXPORT_NAME)
+  get_property(alias TARGET "${item}" PROPERTY TARGETS_ALIAS)
+  if(NOT name AND alias)
+    string(FIND "${alias}" "::" start)
+    math(EXPR start "${start}+2")
+    string(SUBSTRING "${alias}" ${start} -1 name)
+    set_property(TARGET "${item}" PROPERTY EXPORT_NAME "${name}")
+  elseif(NOT name)
+    set(name "${item}")
+  endif()
+  set(${out} "${name}" PARENT_SCOPE)
+endfunction()
+
+# Reduce the name of a package or of a namespace to what the two have in common.
+function(_targets_plain_name out name)
+  string(TOLOWER "${name}" name)
+  string(REGEX REPLACE "[^a-z0-9]" "" name "${name}")
+  set(${out} "${name}" PARENT_SCOPE)
+endfunction()
+
+# Report what find_dependency() has to find before a consumer can use the libraries in ARGN: the
+# packages that the project listed, and those that provide the targets which these libraries hand
+# on. A static library hands on its private dependencies too, because the consumer links them.
+# advice ends the message about a target from an unknown package.
+function(_targets_find_packages out advice listed)
+  set(specs "${listed}")
+  set(names "")
+  foreach(spec IN LISTS listed)
+    if(NOT spec MATCHES "^[A-Za-z0-9_+ .:-]+$")
+      message(FATAL_ERROR "${context} has the invalid entry '${spec}' under DEPENDENCIES.")
+    endif()
+    string(REGEX MATCH "^[^ ]+" name "${spec}")
+    _targets_plain_name(name "${name}")
+    list(APPEND names "${name}")
+  endforeach()
+  set(unused "${names}")
+  set(unknown "")
+  set(derived "")
+  get_property(found GLOBAL PROPERTY PACKAGES_FOUND)
+  foreach(item IN LISTS ARGN)
+    get_property(links TARGET "${item}" PROPERTY INTERFACE_LINK_LIBRARIES)
+    string(REGEX REPLACE "[$]<BUILD(_LOCAL)?_INTERFACE:[^<>]*>" "" links "${links}")
+    string(REGEX REPLACE "[^;<>:,]*[/\\\\][^;<>,]*" "" links "${links}")
+    string(REGEX MATCHALL "[A-Za-z0-9_.+-]+(::[A-Za-z0-9_.+-]+)*" labels "${links}")
+    list(REMOVE_DUPLICATES labels)
+    foreach(label IN LISTS labels)
+      if(TARGET "${label}")
+        get_target_property(imported "${label}" IMPORTED)
+        if(NOT imported)
+          get_target_property(name "${label}" NAME)
+          get_property(other TARGET "${name}" PROPERTY TARGETS_PACKAGE)
+          if(other AND NOT name IN_LIST ARGN)
+            list(GET other 0 other)
+            list(APPEND specs "${other}")
+          endif()
+          continue()
+        endif()
+      elseif(NOT label MATCHES "::")
+        # A library of the system, or a part of a generator expression.
+        continue()
+      endif()
+
+      # unofficial::sqlite3::sqlite3 can come from a package called unofficial-sqlite3.
+      string(REPLACE "::" ";" parts "${label}")
+      set(prefix "")
+      set(candidates "")
+      foreach(part IN LISTS parts)
+        string(APPEND prefix "${part}")
+        _targets_plain_name(name "${prefix}")
+        list(APPEND candidates "${name}")
+      endforeach()
+      set(known FALSE)
+      foreach(name IN LISTS candidates)
+        if(name IN_LIST names)
+          set(known TRUE)
+          list(REMOVE_ITEM unused "${name}")
+        endif()
+      endforeach()
+      if(known)
+        continue()
+      endif()
+      get_property(spec GLOBAL PROPERTY "_targets_provider_${label}")
+      if(spec)
+        list(APPEND specs "${spec}")
+        continue()
+      endif()
+      foreach(name IN LISTS found)
+        _targets_plain_name(plain "${name}")
+        # What pkg-config found cannot be found again by the name of a package.
+        if(plain IN_LIST candidates AND NOT plain STREQUAL "pkgconfig")
+          list(APPEND derived "${name}")
+          list(POP_BACK parts part)
+          string(TOUPPER "${part}" upper)
+          if(${name}_${part}_FOUND OR ${name}_${upper}_FOUND OR ${name}${part}_FOUND)
+            list(APPEND components_${name} "${part}")
+          endif()
+          set(known TRUE)
+          break()
+        endif()
+      endforeach()
+      if(NOT known)
+        list(APPEND unknown "${item}" "${label}")
+      endif()
+    endforeach()
+  endforeach()
+
+  # The namespace of a target can differ from the name of its package.
+  if(unknown AND NOT unused)
+    list(GET unknown 0 item)
+    list(GET unknown 1 label)
+    string(REGEX REPLACE "::.*" "" name "${label}")
+    string(REPLACE "<package>" "${name}" advice "${advice}")
+    message(FATAL_ERROR
+      "${context} exports ${item}, whose users need ${label}, but it is not known which package "
+      "that comes from. ${advice}")
+  endif()
+  list(REMOVE_DUPLICATES derived)
+  foreach(name IN LISTS derived)
+    set(spec "${name}")
+    if(${name}_CONFIG)
+      string(APPEND spec " CONFIG")
+    endif()
+    if(components_${name})
+      list(REMOVE_DUPLICATES components_${name})
+      list(JOIN components_${name} " " components)
+      string(APPEND spec " COMPONENTS ${components}")
+    endif()
+    list(APPEND specs "${spec}")
+  endforeach()
+  list(REMOVE_DUPLICATES specs)
+  set(${out} "${specs}" PARENT_SCOPE)
+endfunction()
+
+# Install what find_package(package) loads: the targets of the export SETS, after the packages in
+# DEPENDENCIES. FILE is the path of the config in the build tree, without ".cmake".
+function(_targets_install_config)
+  cmake_parse_arguments(PARSE_ARGV 0 c "PORTABLE" "FILE;VERSION;COMPATIBILITY;EXTRA"
+    "SETS;DEPENDENCIES")
+  include(CMakePackageConfigHelpers)
+  set(folder "${CMAKE_INSTALL_LIBDIR}/cmake/${package}")
+  set(text "@PACKAGE_INIT@\n")
+  if(c_DEPENDENCIES)
+    string(APPEND text "include(CMakeFindDependencyMacro)\n")
+  endif()
+  foreach(spec IN LISTS c_DEPENDENCIES)
+    string(APPEND text "find_dependency(${spec})\n")
+  endforeach()
+  foreach(set IN LISTS c_SETS)
+    install(EXPORT "${set}" NAMESPACE "${package}::" DESTINATION "${folder}" COMPONENT "${dev}")
+    string(APPEND text "include(\"\${CMAKE_CURRENT_LIST_DIR}/${set}.cmake\")\n")
+  endforeach()
+  _targets_write_if_different("${c_FILE}.cmake.in"
+    "${text}${c_EXTRA}check_required_components(${package})\n")
+  configure_package_config_file("${c_FILE}.cmake.in" "${c_FILE}.cmake"
+    INSTALL_DESTINATION "${folder}")
+  set(files "${c_FILE}.cmake")
+  if(NOT "${c_VERSION}" STREQUAL "")
+    if(NOT c_COMPATIBILITY)
+      # Before 1.0, a new minor version may break its users.
+      set(c_COMPATIBILITY SameMajorVersion)
+      if(c_VERSION VERSION_LESS 1)
+        set(c_COMPATIBILITY SameMinorVersion)
+      endif()
+    endif()
+    set(portable "")
+    if(c_PORTABLE)
+      set(portable ARCH_INDEPENDENT)
+    endif()
+    write_basic_package_version_file("${c_FILE}Version.cmake"
+      VERSION "${c_VERSION}" COMPATIBILITY "${c_COMPATIBILITY}" ${portable})
+    list(APPEND files "${c_FILE}Version.cmake")
+  endif()
+  install(FILES ${files} DESTINATION "${folder}" COMPONENT "${dev}")
+endfunction()
+
+# Report whether nothing that the libraries in ARGN install depends on the processor.
+function(_targets_are_portable out)
+  set(${out} TRUE PARENT_SCOPE)
+  foreach(item IN LISTS ARGN)
+    get_target_property(kind "${item}" TYPE)
+    if(NOT kind STREQUAL "INTERFACE_LIBRARY")
+      set(${out} FALSE PARENT_SCOPE)
+    endif()
+  endforeach()
+endfunction()
+
+# Plan to install a target that has INSTALL or EXPORT, and to add it to the export set if one is
+# named. This happens at the end of its directory, so that everything the project adds to the
+# target until then counts.
+function(_targets_plan_install item export)
+  set_property(TARGET "${item}" PROPERTY TARGETS_INSTALL "${PROJECT_BINARY_DIR}")
+  get_property(planned DIRECTORY PROPERTY _targets_installed)
+  if(NOT planned)
+    cmake_language(DEFER CALL _targets_install_directory)
+  endif()
+  set_property(DIRECTORY APPEND PROPERTY _targets_installed "${item}")
+  if(NOT export)
+    return()
+  endif()
+  set_property(TARGET "${item}" PROPERTY TARGETS_EXPORT_SET "${export}")
+  # One config describes everything that a project exports.
+  set(key "_targets_exports_${PROJECT_BINARY_DIR}_${PROJECT_NAME}")
+  get_property(planned GLOBAL PROPERTY "${key}")
+  if(NOT planned)
+    cmake_language(EVAL CODE "cmake_language(DEFER DIRECTORY [==[${PROJECT_BINARY_DIR}]==]
+      CALL _targets_install_exports [==[${PROJECT_NAME}]==] [==[${PROJECT_VERSION}]==])")
+  endif()
+  set_property(GLOBAL APPEND PROPERTY "${key}" "${item}")
+endfunction()
+
+macro(_targets_install_defaults)
+  include(GNUInstallDirs)
+  set(run Runtime)
+  set(dev Development)
+  set(symbols "")
+  set(scan "")
+  set(patterns "")
+endmacro()
+
+function(_targets_install_directory)
+  _targets_install_defaults()
+  set(package "${PROJECT_BINARY_DIR}")
+  get_property(items DIRECTORY PROPERTY _targets_installed)
+  foreach(item IN LISTS items)
+    get_target_property(kind "${item}" TYPE)
+    get_property(export TARGET "${item}" PROPERTY TARGETS_EXPORT_SET)
+    set(role LIBRARIES)
+    set(context "cpp_library")
+    if(kind STREQUAL "EXECUTABLE")
+      set(role BINARIES)
+      set(context "cpp_binary")
+    endif()
+    if(export)
+      set(export EXPORT "${export}")
+    endif()
+    _targets_install_item("${item}" ${role} "${CMAKE_INSTALL_BINDIR}" ${export})
+    _targets_is_loaded(loaded "${item}")
+    if(loaded)
+      # The others that have INSTALL take care of themselves.
+      set(others "")
+      targets_get_dependencies(TARGET "${item}" OUTPUT needed TRANSITIVE)
+      foreach(library IN LISTS needed)
+        get_property(installed TARGET "${library}" PROPERTY TARGETS_INSTALL)
+        if(installed)
+          list(APPEND others "${library}")
+        endif()
+      endforeach()
+      _targets_install_needed("${item}" "${CMAKE_INSTALL_BINDIR}" ${others})
+    endif()
+  endforeach()
+endfunction()
+
+function(_targets_install_exports package version)
+  _targets_install_defaults()
+  set(context "The package ${package}")
+  get_property(items GLOBAL PROPERTY "_targets_exports_${PROJECT_BINARY_DIR}_${package}")
+  set(sets "")
+  set(aliases "")
+  foreach(item IN LISTS items)
+    get_target_property(kind "${item}" TYPE)
+    get_property(set TARGET "${item}" PROPERTY TARGETS_EXPORT_SET)
+    get_property(alias TARGET "${item}" PROPERTY TARGETS_ALIAS)
+    string(REGEX REPLACE "::[^:]+$" "" namespace "${alias}")
+    _targets_export_name(name "${item}")
+    if(NOT set IN_LIST sets)
+      list(APPEND sets "${set}")
+      set("first_${set}" "${namespace}")
+    endif()
+    # Up to 0.12, every target of a set had the namespace of the first one.
+    set(first "${first_${set}}")
+    if(NOT first STREQUAL namespace)
+      set(command add_library)
+      if(kind STREQUAL "EXECUTABLE")
+        set(command add_executable)
+      endif()
+      string(APPEND aliases "if(NOT TARGET ${first}::${item})\n"
+        "  ${command}(${first}::${item} ALIAS ${package}::${name})\nendif()\n")
+    endif()
+  endforeach()
+  set(advice "Use targets_package() instead, which has DEPENDENCIES for this.")
+  if(NOT CMAKE_VERSION VERSION_LESS 3.21)
+    set(advice "Find that package with targets_configure(DEPENDENCIES <package>), or use "
+      "targets_package(), which has DEPENDENCIES.")
+    string(CONCAT advice ${advice})
+  endif()
+  _targets_find_packages(dependencies "${advice}" "" ${items})
+  _targets_are_portable(portable ${items})
+  if(portable)
+    set(portable PORTABLE)
+  else()
+    set(portable "")
+  endif()
+  _targets_install_config(FILE "${PROJECT_BINARY_DIR}/${package}Config" ${portable}
+    VERSION "${version}" EXTRA "${aliases}" SETS ${sets} DEPENDENCIES ${dependencies})
 endfunction()

@@ -13,11 +13,14 @@ function(_targets_relative_destination path)
   endif()
 endfunction()
 
+# Stop if two different files get the same place. key says which set of places path belongs to.
 function(_targets_claim key path source)
   string(SHA256 slot "${key}/${path}")
   get_property(previous GLOBAL PROPERTY "_targets_path_${slot}")
   if(previous AND NOT previous STREQUAL source)
-    message(FATAL_ERROR "Conflicting files at ${path}: ${previous} and ${source}")
+    message(FATAL_ERROR
+      "${context} has two files for ${path}: ${previous} and ${source}. Give one of them another "
+      "name or folder.")
   endif()
   set_property(GLOBAL PROPERTY "_targets_path_${slot}" "${source}")
 endfunction()
@@ -61,6 +64,7 @@ function(targets_resources)
   endif()
   _targets_relative_destination("${r_DESTINATION}")
   get_target_property(item "${r_TARGET}" NAME)
+  set(context "targets_resources: ${item}")
   get_property(count TARGET "${item}" PROPERTY TARGETS_RESOURCE_COUNT)
   if(NOT count)
     set(count 0)

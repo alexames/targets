@@ -306,9 +306,8 @@ loads it; Targets handles both.
 
 #### Installing & exporting libraries
 
-By default a `cpp_library` target is build-tree-only: no install rules are generated, so a
-downstream project cannot consume it via `find_package`. Passing **`INSTALL`** (optionally with **`EXPORT <set>`**)
-opts the target into a standard, relocatable install + export:
+**`INSTALL`** makes a library part of a package that has the name of the project, so that another
+project can use it:
 
 ```cmake
 project(MyProject VERSION 1.2.0)
@@ -318,40 +317,39 @@ cpp_library(
     SOURCES
         PUBLIC mylib/mylib.h
         PRIVATE src/mylib.cpp
-    HEADER_DIR ${CMAKE_CURRENT_SOURCE_DIR}/include
-    INCLUDES PUBLIC include/
-    VERSION ${PROJECT_VERSION}
     INSTALL
-    EXPORT MyProjectTargets
 )
 ```
 
-This generates ordinary CMake install/export rules:
-
-- Each **PUBLIC** include directory is wrapped in `$<BUILD_INTERFACE:...>` and given a
-  matching `$<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>`, so the target is export-safe.
-- `install(TARGETS MyLib EXPORT MyProjectTargets ...)` installs the artifact into the
-  standard `GNUInstallDirs` locations.
-- Declared public headers and the generated export header are installed under
-  `${CMAKE_INSTALL_INCLUDEDIR}`, by their path below `HEADER_DIR`. A header elsewhere keeps
-  each name that a directory in `INCLUDES PUBLIC` gives it.
-- A relocatable `<Project>Config.cmake`, a `<Project>ConfigVersion.cmake` (when the project
-  declares a `VERSION`), and the exported targets file are generated **once per export
-  set** and installed under `${CMAKE_INSTALL_LIBDIR}/cmake/<Project>`.
-
-Downstream, after `cmake --install`, a consumer needs no knowledge of Targets:
+After `cmake --install build --prefix <folder>`, that project needs no Targets, and the library has
+the name that it has here:
 
 ```cmake
-find_package(MyProject 1.2.0 CONFIG REQUIRED)
+find_package(MyProject 1.2 CONFIG REQUIRED)
 target_link_libraries(app PRIVATE MyProject::MyLib)
 ```
 
-The exported target name (`MyProject::MyLib`) is the **same** namespaced alias the target
-has in the build tree, so references work identically whether the library is vendored or
-consumed via `find_package`. Multiple libraries can share one `EXPORT` set; the package
-config is generated the first time the set is seen and picks up every member. `cpp_binary`
-also accepts `INSTALL` (installing the executable to the runtime dir); pass `EXPORT` to add
-it to an export set as well.
+`INSTALL` suits a project with a few libraries. [`targets_package()`](#targets_package) describes the
+package of a whole project in one place, and has more to offer: data files, folders, archives. Both
+install a target in the same way:
+
+| Files | Folder | Component |
+| --- | --- | --- |
+| Programs and DLLs | `bin` | `Runtime` |
+| Other shared libraries | `lib` | `Runtime` |
+| `DATA` | `bin` | `Runtime` |
+| Static libraries and import libraries | `lib` | `Development` |
+| `PUBLIC` headers, by the name that they are included by | `include` | `Development` |
+| `MyProjectConfig.cmake`, its version file and the exported targets | `lib/cmake/MyProject` | `Development` |
+
+- The folders are those of `GNUInstallDirs`, such as `CMAKE_INSTALL_BINDIR`.
+- A program brings the shared libraries of the build that it needs. It finds them wherever the
+  folder is moved.
+- The config finds the packages that provide the external libraries, so consumers do not have to.
+- **`EXPORT <set>`** implies `INSTALL` and names the export set. It is `<Project>Targets` by default.
+  A project has one config for all of its sets. A program is only exported with `EXPORT`.
+- The rules take effect at the end of the `CMakeLists.txt`, so what `target_*` commands add to the
+  library there counts too.
 
 ---
 
@@ -1387,41 +1385,149 @@ prevent mistakes and do not sandbox arbitrary tools.
 Declare imported schemas on the same rule or a direct schema dependency. CMake reports one that
 is missing, and the compilers of schemas find no others.
 
-### Installation and distribution
+### Packages
+
+A package is what `cmake --install` puts into a folder and what an archive holds: programs with their
+data, and libraries for other projects. One call describes all of it.
 
 ```cmake
-targets_package(NAME Engine VERSION 1.2.0 COMPATIBILITY SameMajorVersion
-  LIBRARIES Engine::Audio::Mixer BINARIES Player
-  DEPENDENCIES "fmt 10 CONFIG" "Boost COMPONENTS filesystem"
-  RUNTIME_COMPONENT Runtime DEVELOPMENT_COMPONENT SDK SYMBOLS_COMPONENT Symbols
-  LICENSE LICENSE README README.md)
-targets_package_files(PACKAGE Engine COMPONENT SDK DIRECTORIES Templates
-  DESTINATION share/Engine)
-targets_distribution(NAME Engine PACKAGES Engine COMPONENTS Runtime SDK
-  VENDOR Example DESCRIPTION "Engine tools" GENERATORS ZIP TGZ)
+targets_package(
+    NAME Engine
+    LIBRARIES Engine::Core::Core Engine::Audio::Mixer
+    BINARIES
+        Engine::Player::Player
+        INTO tools Engine::Packer::Packer
+    FILES Engine::Shaders::Compiled
+    DIRECTORIES Assets
+    EXCLUDE "*.psd"
+    LICENSE LICENSE
+    README README.md
+    ARCHIVES ZIP
+)
 ```
 
-Select existing targets after declaration. Use one packaging path per artifact.
-INSTALL and explicit packages install declared
-public headers under HEADER_DIR and generated export headers. Additional include
-paths are build-only unless supplied as generator expressions. Use targets_package_files
-with FILES, PROGRAMS or DIRECTORIES for extras. Include static link dependencies
-in LIBRARIES and declare external find_dependency arguments as individual quoted
-strings. Package names replace the first namespace segment. VERSION defaults to
-PROJECT_VERSION. Runtime and Development are the default components. Install both
-for an SDK. Symbols are optional MSVC linker PDBs.
+```sh
+cmake --build build --config Release
+cmake --install build --config Release --prefix out   # a folder
+cd build && cpack -C Release                          # Engine-<version>-<system>.zip
+```
 
-RUNTIME_DEPENDENCIES AUTO uses native CMake 3.21+ runtime scanning on native builds.
-Set RUNTIME_SEARCH_DIRS and RUNTIME_EXCLUDE_REGEXES as needed. Review system paths
-and redistribution rights. Unresolved or conflicting libraries fail installation.
-On Unix, explicit packages default to a loader-relative install RPATH when the project
-has no install RPATH policy. PROGRAMS adds explicit companions. Use explicit programs for cross builds.
+[Installing & exporting libraries](#installing--exporting-libraries) lists which files go where, and
+how another project uses the libraries. [`examples/packaging`](../examples/packaging) is a small
+project to start from.
 
-Run targets_distribution once at the top level. PACKAGES selects component names,
-so packages sharing components travel together. COMPONENTS can narrow the set.
-Use distinct component names for independent archives. Native CPACK_* overrides
-take priority. VERSION, LICENSE and README override metadata. NSIS, RPM and DEB
-check for generator tooling. Run `cpack -C Release` in the build directory.
+#### `targets_package()`
+
+```cmake
+targets_package(
+    NAME <name>
+    [LIBRARIES <target>...]
+    [BINARIES [INTO <folder>] <target>...]
+    [FILES [INTO <folder>] <file-or-rule>...]
+    [DIRECTORIES [INTO <folder>] <folder-or-rule>...]
+    [PROGRAMS [INTO <folder>] <file-or-rule>...]
+    [EXCLUDE <pattern>...]
+    [DEPENDENCIES "<find_package arguments>"...]
+    [VERSION <version>]
+    [COMPATIBILITY <mode>]
+    [LICENSE <file>]
+    [README <file>]
+    [ARCHIVES <generator>...]
+    [RUNTIME_DEPENDENCIES AUTO]
+    [RUNTIME_SEARCH_DIRS <dir>...]
+    [RUNTIME_EXCLUDE_REGEXES <regex>...]
+    [RUNTIME_COMPONENT <component>]
+    [DEVELOPMENT_COMPONENT <component>]
+    [SYMBOLS_COMPONENT <component>]
+)
+```
+
+- **NAME** (required): The name for `find_package()`. It also replaces the first part of the
+  labels: `MyProject::Audio::Mixer` in the package `Engine` is `Engine::Audio::Mixer`.
+- **LIBRARIES**: Libraries for other projects to link, with their `PUBLIC` headers. What consumers
+  need to link them has to be in this list or in another package. CMake stops if something is
+  missing.
+- **BINARIES**: Programs, with their `DATA` and the shared libraries of the build that they need. A
+  shared library under `BINARIES` is a plugin: it comes without headers. Programs can also come from
+  a package, such as `flatbuffers::flatc`.
+- **FILES**, **DIRECTORIES**, **PROGRAMS**: Anything else. `PROGRAMS` are files to run, such as shell
+  scripts. The name of a [rule](GENERATED_FILES.md) stands for what it makes, which keeps its folders.
+  A directory keeps its name. With a slash at the end, as in `Assets/`, only its contents are
+  installed.
+- **INTO**: The folder of the package for the entries after it. At first it is `bin` for `BINARIES`
+  and `PROGRAMS`, and `share/<NAME>` for `FILES` and `DIRECTORIES`.
+- **EXCLUDE**: Files and folders to leave out of `DIRECTORIES`, such as `"*.psd"`.
+- **DEPENDENCIES**: Packages for the config to find first, each in quotes, such as
+  `"fmt 10 CONFIG"`. The config finds the packages behind the exported libraries by itself, without
+  a version. List one to set the version or components, or when CMake cannot tell which package
+  provides a target, which stops with a message.
+- **VERSION**: Default: the version of the project.
+- **COMPATIBILITY**: The requests that the version satisfies, as for CMake's
+  `write_basic_package_version_file()`. Default: `SameMinorVersion` before 1.0, when a minor version
+  may break its users, and `SameMajorVersion` from then on.
+- **LICENSE**, **README**: Go to `share/<NAME>`, and into the archives.
+- **ARCHIVES**: The [CPack generators](https://cmake.org/cmake/help/latest/manual/cpack-generators.7.html)
+  that `cpack` uses, such as `ZIP`, `TGZ`, `DEB` or `NSIS`. One package of a build can have it.
+  Without effect if another project embeds this one.
+- **RUNTIME_DEPENDENCIES AUTO**: Also install the shared libraries of other packages that the
+  programs need, except for those of the system. This needs CMake 3.21 and a build for the same
+  system. `RUNTIME_SEARCH_DIRS` helps to find them, and `RUNTIME_EXCLUDE_REGEXES` leaves some out by
+  their path. Check that you may redistribute them.
+- **RUNTIME_COMPONENT**, **DEVELOPMENT_COMPONENT**: Other names for the components `Runtime` and
+  `Development`. `cmake --install build --component Runtime` leaves out what only developers need.
+- **SYMBOLS_COMPONENT**: A component for the `.pdb` files of MSVC, which are left out otherwise.
+
+All lists accept [platform keywords](#platform-conditional-entries). Everything is an ordinary
+`install()` rule, so further ones can stand beside it.
+
+#### `targets_package_files()`
+
+Add files to a package from the `CMakeLists.txt` that has them, or to another component. The call can
+come before or after `targets_package()`.
+
+```cmake
+targets_package_files(
+    PACKAGE <name>
+    [FILES [INTO <folder>] <file-or-rule>...]
+    [DIRECTORIES [INTO <folder>] <folder-or-rule>...]
+    [PROGRAMS [INTO <folder>] <file-or-rule>...]
+    [EXCLUDE <pattern>...]
+    [DESTINATION <folder>]
+    [COMPONENT <component>]
+)
+```
+
+- **DESTINATION**: The folder for entries without `INTO`. The default is that of `targets_package()`.
+- **COMPONENT**: Default: the runtime component of the package.
+
+#### `targets_distribution()`
+
+Describe the archives and installers of a build in more detail than `ARCHIVES` does, for example with
+several packages. Call it once, at the end of the top-level `CMakeLists.txt`.
+
+```cmake
+targets_distribution(
+    NAME <name>
+    [PACKAGES <name>...]
+    [COMPONENTS <component>...]
+    [GENERATORS <generator>...]
+    [VERSION <version>]
+    [VENDOR <name>]
+    [DESCRIPTION <text>]
+    [LICENSE <file>]
+    [README <file>]
+)
+```
+
+- **PACKAGES**: The packages to include, with all of their components but the symbols. Default:
+  everything that the build installs.
+- **COMPONENTS**: A choice of components instead. Packages that share the name of a component travel
+  together.
+- **GENERATORS**: As `ARCHIVES` above. CMake stops if the tool for `NSIS`, `DEB` or `RPM` is missing.
+
+`CPACK_*` variables that are set before the call take precedence. Archives have no folder around
+their files. `set(CPACK_COMPONENT_INCLUDE_TOPLEVEL_DIRECTORY ON)` adds one, which does not work for
+`DEB` and `RPM`.
 
 ### Inspection
 
@@ -1434,5 +1540,5 @@ targets including imports and simple LINK_ONLY expressions. Arbitrary generator
 expressions remain unevaluated. `targets_inventory(OUTPUT path)` writes sorted JSON
 with arrays of raw target properties, including generator expressions.
 `targets_validate(NO_CYCLES NO_TEST_DEPENDENCIES NO_UNRESOLVED_DEPENDENCIES NO_ABSOLUTE_INSTALL_PATHS)`
-checks visible edges and install include paths. Static link cycles are supported.
-Package registration separately checks export closure and file destinations.
+checks visible edges, and that exported libraries name no include directory or library file of this
+computer. Static link cycles are supported.

@@ -32,10 +32,11 @@ configure_package_config_file(
     "${CMAKE_CURRENT_BINARY_DIR}/TargetsConfig.cmake"
     INSTALL_DESTINATION share/targets
 )
+# Before 1.0, a new minor version may break the projects that use the rules.
 write_basic_package_version_file(
     "${CMAKE_CURRENT_BINARY_DIR}/TargetsConfigVersion.cmake"
     VERSION ${PROJECT_VERSION}
-    COMPATIBILITY SameMajorVersion
+    COMPATIBILITY SameMinorVersion
 )
 
 install(

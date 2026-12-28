@@ -1,0 +1,10 @@
+# A shared library and a program from another project, without Targets.
+cmake_minimum_required(VERSION 3.20)
+project(glue LANGUAGES CXX)
+add_library(glue SHARED glue.cpp)
+set_target_properties(glue PROPERTIES WINDOWS_EXPORT_ALL_SYMBOLS ON)
+target_include_directories(glue INTERFACE "$<INSTALL_INTERFACE:include>")
+add_executable(gluer gluer.cpp)
+install(TARGETS glue gluer EXPORT glueConfig RUNTIME DESTINATION bin LIBRARY DESTINATION lib ARCHIVE DESTINATION lib)
+install(EXPORT glueConfig NAMESPACE glue:: DESTINATION lib/cmake/glue)
+install(FILES glue.h DESTINATION include)

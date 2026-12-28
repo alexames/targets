@@ -25,6 +25,20 @@ The schema rules and `embed_binary()` work the same way now:
   `protobuf_cpp_library()` used to be C++17 in any case, and now are at least that.
 - `embed_binary()` makes the `.cpp` files during the build.
 
+### Packages
+
+- Before 1.0, a version of Targets satisfies only requests for the same minor version. Ask for the
+  version that you use, as in `find_package(Targets 0.16 CONFIG REQUIRED)`.
+- The same now goes for the packages of your project. `COMPATIBILITY SameMajorVersion` in
+  `targets_package()` keeps the former rule.
+- `INSTALL` on a program also installs its `DATA` and the shared libraries that it needs. Remove
+  `install()` rules that did this.
+- What `INSTALL` and `EXPORT` install has the components `Runtime` and `Development`. It had none, so
+  scripts that install the component `Unspecified` need a change.
+- The config finds external packages by itself. Remove `find_dependency()` calls that you added, or
+  keep them in `DEPENDENCIES` if they ask for a version.
+- `targets_package_files()` stops if the package does not exist, or a file.
+
 ## Upgrading from 0.13.0
 
 Targets 0.14.0 checks declared inputs on every build. There is no

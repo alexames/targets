@@ -890,16 +890,11 @@ function(cpp_target)
   # visibility) attribute for the current build. CXX_VISIBILITY_PRESET hidden +
   # VISIBILITY_INLINES_HIDDEN give non-Windows toolchains the same "nothing exported unless
   # annotated" behavior MSVC has by default, so the macro is meaningful everywhere. The
-  # generated header's directory is added to the target's PUBLIC includes; when the target is
-  # also installed/exported it flows through the same BUILD/INSTALL_INTERFACE wrapping and
-  # header install as the hand-written headers below, so downstream consumers still find
-  # <target>_export.h.
+  # generated header's directory is added to the target's PUBLIC includes, and an installation
+  # holds <target>_export.h beside the other public headers.
   if(args_EXPORT_HEADER AND args_TYPE STREQUAL "LIBRARY")
     include(GenerateExportHeader)
     set(_export_header_dir "${CMAKE_CURRENT_BINARY_DIR}/${args_TARGET}.export")
-    # Create the directory now so it exists at configure time: the install(DIRECTORY ...)
-    # rule for exported headers skips directories that are not present when it is generated.
-    file(MAKE_DIRECTORY "${_export_header_dir}")
     string(TOLOWER "${args_TARGET}" _export_header_base)
     generate_export_header(${args_TARGET}
       EXPORT_FILE_NAME "${_export_header_dir}/${_export_header_base}_export.h")
@@ -937,18 +932,10 @@ function(cpp_target)
       get_filename_component(absolute "${dir}" ABSOLUTE)
       get_filename_component(header_root "${args_HEADER_DIR}" ABSOLUTE)
       if(NOT absolute STREQUAL header_root)
-        if(_do_install)
-          list(APPEND _public_include_entries "$<BUILD_INTERFACE:${absolute}>")
-        else()
-          list(APPEND _public_include_entries "${absolute}")
-        endif()
+        list(APPEND _public_include_entries "${absolute}")
       endif()
     endif()
   endforeach()
-  if(_do_install)
-    include(GNUInstallDirs)
-    list(APPEND _public_include_entries "$<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>")
-  endif()
   target_include_directories(${args_TARGET} ${scope} ${_public_include_entries})
   if(NOT args_INTERFACE)
     _targets_serves_headers(serves_private "${args_SOURCE_DIR}" ${private_files})
@@ -1207,16 +1194,7 @@ function(cpp_target)
     TARGETS_OTHER_DEPS "${PUBLIC_DEPENDENCIES_OTHER};${PRIVATE_DEPENDENCIES_OTHER}")
   _targets_check_inputs("${args_TARGET}" ${public_rules} ${private_rules})
 
-  # Generate install/export rules when requested. The public-include wrapping above already made
-  # the target export-safe and collected its header directories; this installs the artifact and
-  # headers and, when an export set is named, adds the target to it and emits the package config
-  # so downstream find_package(<Project>) resolves the namespaced target. The namespace matches
-  # the build-tree alias derived above.
   if(_do_install)
-    _targets_install_target(
-      TARGET ${args_TARGET}
-      EXPORT "${_export_set}"
-      NAMESPACE "${namespace}"
-    )
+    _targets_plan_install("${args_TARGET}" "${_export_set}")
   endif()
 endfunction()

@@ -307,9 +307,8 @@ optional.
 targets_configure(SOURCE_ROOT src CXX_STANDARD 20 TESTING COMPILER_CACHE AUTO
   DEPENDENCIES "fmt CONFIG")
 targets_import_all()
-targets_package(NAME Engine LIBRARIES Engine::Audio::Mixer BINARIES Player
-  DEPENDENCIES "fmt CONFIG" LICENSE LICENSE)
-targets_distribution(NAME Engine PACKAGES Engine GENERATORS ZIP TGZ)
+targets_package(NAME Engine LIBRARIES Engine::Audio::Mixer BINARIES Engine::Player::Player
+  DIRECTORIES Assets LICENSE LICENSE ARCHIVES ZIP TGZ)
 ```
 
 See the [project and package reference](docs/API.md#project-and-package-rules),

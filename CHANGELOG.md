@@ -25,8 +25,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the names of rules that make their files (#155).
 - `flatbuffer_cpp_library(BINARY_SCHEMA_FLAGS)`, and the property `FLATBUFFERS_BINARY_SCHEMAS` with
   the paths of the binary schemas (#155).
+- `targets_package` describes a whole package: `FILES`, `DIRECTORIES` and the files of rules,
+  `INTO <folder>` for where they go, `EXCLUDE` for what to leave out, and `ARCHIVES` for `cpack`.
+  `BINARIES` also takes plugins and programs of other packages (#166).
 
 ### Changed
+
+- **Breaking:** packages before 1.0, and Targets itself, only satisfy requests for the same minor
+  version. A project that asks for `find_package(Targets 0.15)` has to ask for 0.16. `COMPATIBILITY`
+  overrides this for a package (#169).
+- `INSTALL` and `EXPORT` install the same files as `targets_package`. Programs bring their `DATA` and
+  the shared libraries of the build, everything has the component `Runtime` or `Development`, and
+  installed programs find their libraries (#167).
+- `targets_package_files` can come before `targets_package`. A package that nothing declares is an
+  error, and so is a file that does not exist (#168).
 
 - `targets_codegen` shares its implementation with `genrule()`. It leaves results alone that are
   equal to the previous ones, so Ninja does not rebuild what uses them, and messages of the tool
@@ -82,8 +94,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The include check no longer prints GCC's advice about include guards (#150).
 - MSVC builds under a path with non-ASCII characters no longer fail the include check.
 - A public header outside `HEADER_DIR` is installed under each name that `INCLUDES PUBLIC`
-  gives it. One that no public directory holds is an error in `targets_package` and a warning
-  with `INSTALL`, which used to skip it silently.
+  gives it. One that no public directory holds is an error. It used to be left out silently.
+- The config of a package finds the external packages that its libraries need. Without them,
+  `find_package` failed in projects that did not find them first (#165).
+- `targets_package(RUNTIME_DEPENDENCIES AUTO)` no longer ships `kernel32.dll` and other DLLs of
+  Windows.
+- `LICENSE LICENSE` and `README README` work (#170).
+- `targets_validate(NO_ABSOLUTE_INSTALL_PATHS)` reports library files, too.
 - `embed_binary` accepts empty files, reports two files that would get the same name, and gives its
   library an alias and an IDE folder (#152).
 
