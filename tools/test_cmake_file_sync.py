@@ -2,6 +2,8 @@
 Unit tests for the CMake file synchronizer module.
 """
 
+import os
+import re
 import shutil
 import subprocess
 import sys
@@ -21,7 +23,7 @@ from cmake_file_sync import (
     TargetChanges,
     run_git_command,
     get_git_status,
-    check_git_ignored,
+    find_ignored_directories,
     get_file_at_revision,
     find_cmake_lists,
     resolve_file_path,
@@ -317,19 +319,20 @@ cpp_library(
         "old_header.hpp"
 )
 '''
-        with tempfile.NamedTemporaryFile(mode='w', suffix='.txt', delete=False) as f:
-            f.write(cmake_content)
-            temp_path = Path(f.name)
-
-        try:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            cmake_path = Path(tmpdir) / 'CMakeLists.txt'
+            cmake_path.write_text(cmake_content)
             renames = {'old_header.hpp': 'new_header.hpp'}
-            result = update_cmake_content(temp_path, renames)
+
+            # Without the default folder, the project must have another one, which may not be known.
+            self.assertFalse(update_cmake_content(cmake_path, renames).has_changes)
+
+            (Path(tmpdir) / 'Include').mkdir()
+            result = update_cmake_content(cmake_path, renames)
 
             self.assertTrue(result.success)
             self.assertTrue(result.has_changes)
             self.assertIn('"new_header.hpp"', result.updated_content)
-        finally:
-            temp_path.unlink()
 
     def test_update_flatbuffer_schema(self):
         cmake_content = '''
@@ -375,11 +378,21 @@ class TestFindCmakeLists(unittest.TestCase):
             subdir.mkdir()
             (subdir / 'CMakeLists.txt').write_text('add_library(mylib src.cpp)')
 
-            # Mock git check-ignore to not ignore anything
-            with patch('cmake_file_sync.check_git_ignored', return_value=False):
-                files = find_cmake_lists(tmppath)
+            files = find_cmake_lists(tmppath)
 
             self.assertEqual(len(files), 2)
+
+    def test_a_build_directory_is_left_out(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            for name in ('CMakeLists.txt', 'build/CMakeCache.txt',
+                         'build/_deps/other-src/CMakeLists.txt'):
+                (root / name).parent.mkdir(parents=True, exist_ok=True)
+                (root / name).touch()
+            self.assertEqual(find_cmake_lists(root), [root / 'CMakeLists.txt'])
+            # A project can be built in its own directory.
+            (root / 'CMakeCache.txt').touch()
+            self.assertEqual(find_cmake_lists(root), [root / 'CMakeLists.txt'])
 
     def test_nonexistent_directory(self):
         files = find_cmake_lists(Path('/nonexistent/path'))
@@ -489,12 +502,70 @@ class TestGitMove(unittest.TestCase):
             self.assertEqual((self.root / 'Source/B/CMakeLists.txt').read_text(),
                              files['Source/B/CMakeLists.txt'])
 
+    def start(self, tmpdir, names):
+        """A repository with a library of these files."""
+        self.root = Path(tmpdir)
+        self.path = self.root / 'CMakeLists.txt'
+        self.write(*names)
+        for number, name in enumerate(names):
+            (self.root / name).write_text(f'// {number} {"x" * 40}\n' * 9)
+        self.git('init', '-q')
+        self.git('add', '-A')
+        self.git('commit', '-q', '-m', 'Files')
+
+    def write(self, *names):
+        entries = ''.join(f'  "{name}"\n' for name in names)
+        self.path.write_text(f'cpp_library(TARGET Lib SOURCES PRIVATE\n{entries})\n', encoding='utf-8')
+
+    def entries(self, folder='.'):
+        """Run the script, and return the entries that it leaves."""
+        script = Path(__file__).parent / 'cmake_file_sync.py'
+        subprocess.run([sys.executable, '-B', str(script), '--source-dir', str(folder), '--write'],
+                       cwd=self.root, check=True, capture_output=True)
+        return re.findall('"(.*)"', self.path.read_text(encoding='utf-8'))
+
+    def test_a_name_can_have_any_character(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            self.start(tmpdir, ['gr\u00f6\u00dfe.cpp', 'a -> b.cpp' if os.name != 'nt' else 'a b.cpp'])
+            self.git('mv', 'gr\u00f6\u00dfe.cpp', 'ma\u00df.cpp')
+            self.git('mv', 'a -> b.cpp' if os.name != 'nt' else 'a b.cpp', 'c d.cpp')
+            self.assertEqual(self.entries(), ['ma\u00df.cpp', 'c d.cpp'])
+
+    def test_a_new_file_can_have_the_old_name(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            self.start(tmpdir, ['widget.cpp'])
+            self.git('mv', 'widget.cpp', 'widget_win.cpp')
+            self.assertEqual(self.entries(), ['widget_win.cpp'])
+            (self.root / 'widget.cpp').write_text('int common;\n')
+            self.write('widget_win.cpp', 'widget.cpp')
+            self.assertEqual(self.entries(), ['widget_win.cpp', 'widget.cpp'])
+
+    def test_a_file_can_take_the_name_of_another_that_moved(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            self.start(tmpdir, ['one.cpp', 'two.cpp', 'four.cpp'])
+            status = GitStatus(renames={'two.cpp': 'three.cpp', 'one.cpp': 'two.cpp'})
+            (self.root / 'two.cpp').rename(self.root / 'three.cpp')
+            (self.root / 'one.cpp').rename(self.root / 'two.cpp')
+            for _ in range(2):
+                sync_cmake_file(self.path, status)
+                self.assertEqual(re.findall('"(.*)"', self.path.read_text()),
+                                 ['two.cpp', 'three.cpp', 'four.cpp'])
+
+    @unittest.skipIf(os.name == 'nt', 'needs symbolic links')
+    def test_a_checkout_can_be_reached_through_a_link(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            (Path(tmpdir) / 'real').mkdir()
+            (Path(tmpdir) / 'link').symlink_to('real')
+            self.start(tmpdir + '/real', ['one.cpp'])
+            self.git('mv', 'one.cpp', 'two.cpp')
+            self.assertEqual(self.entries(Path(tmpdir) / 'link'), ['two.cpp'])
+
 
 class TestGetGitStatus(unittest.TestCase):
     """Tests for the get_git_status function."""
 
     def test_parse_rename(self):
-        mock_output = "R  old_file.cpp -> new_file.cpp\n"
+        mock_output = "R  new_file.cpp\0old_file.cpp\0"
 
         with patch('cmake_file_sync.run_git_command') as mock_run:
             mock_run.return_value = MagicMock(returncode=0, stdout=mock_output, stderr='')
@@ -504,7 +575,7 @@ class TestGetGitStatus(unittest.TestCase):
         self.assertEqual(status.renames.get('old_file.cpp'), 'new_file.cpp')
 
     def test_parse_multiple_renames(self):
-        mock_output = "R  a.cpp -> b.cpp\nR  x.hpp -> y.hpp\n"
+        mock_output = "R  b.cpp\0a.cpp\0 M other.cpp\0R  y.hpp\0x.hpp\0"
 
         with patch('cmake_file_sync.run_git_command') as mock_run:
             mock_run.return_value = MagicMock(returncode=0, stdout=mock_output, stderr='')
@@ -515,7 +586,7 @@ class TestGetGitStatus(unittest.TestCase):
         self.assertEqual(status.renames['x.hpp'], 'y.hpp')
 
     def test_parse_modified_files(self):
-        mock_output = " M modified_file.cpp\n"
+        mock_output = " M modified_file.cpp\0"
 
         with patch('cmake_file_sync.run_git_command') as mock_run:
             mock_run.return_value = MagicMock(returncode=0, stdout=mock_output, stderr='')
@@ -531,26 +602,25 @@ class TestGetGitStatus(unittest.TestCase):
         self.assertFalse(status.has_renames)
 
 
-class TestCheckGitIgnored(unittest.TestCase):
-    """Tests for the check_git_ignored function."""
+class TestFindIgnoredDirectories(unittest.TestCase):
+    """Tests for the find_ignored_directories function."""
 
-    def test_git_directory_always_ignored(self):
-        result = check_git_ignored(Path('/project/.git/config'))
-        self.assertTrue(result)
+    def test_without_git(self):
+        with patch('cmake_file_sync.run_git_command', side_effect=GitError('no git')):
+            self.assertEqual(find_ignored_directories(Path('/project'), ['.git', 'src']), {'.git'})
 
-    def test_ignored_path(self):
-        with patch('cmake_file_sync.run_git_command') as mock_run:
-            mock_run.return_value = MagicMock(returncode=0)  # 0 = ignored
-            result = check_git_ignored(Path('/project/build'))
-
-        self.assertTrue(result)
-
-    def test_not_ignored_path(self):
-        with patch('cmake_file_sync.run_git_command') as mock_run:
-            mock_run.return_value = MagicMock(returncode=1)  # 1 = not ignored
-            result = check_git_ignored(Path('/project/src'))
-
-        self.assertFalse(result)
+    @unittest.skipUnless(shutil.which('git'), 'needs git')
+    def test_the_repository_of_the_directory_decides(self):
+        """Not that of the directory in which the script was started."""
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            subprocess.run(['git', 'init', '-q', str(root)], check=True, capture_output=True)
+            (root / '.gitignore').write_text('/build/\n')
+            for name in ('build', 'sub/build', 'sub/src'):
+                (root / name).mkdir(parents=True)
+            self.assertEqual(find_ignored_directories(root, ['.git', 'build', 'sub']),
+                             {'.git', 'build'})
+            self.assertEqual(find_ignored_directories(root / 'sub', ['build', 'src']), set())
 
 
 class TestGetFileAtRevision(unittest.TestCase):
@@ -787,7 +857,7 @@ cpp_library(
 
             # Create CMakeLists.txt
             cmake_path = tmppath / 'CMakeLists.txt'
-            cmake_path.write_text(cmake_content)
+            cmake_path.write_text(cmake_content, newline='\n')
 
             # Only create existing.cpp, not missing.cpp
             (tmppath / 'existing.cpp').write_text('')
@@ -813,7 +883,7 @@ cpp_library(
         with tempfile.TemporaryDirectory() as tmpdir:
             tmppath = Path(tmpdir)
             cmake_path = tmppath / 'CMakeLists.txt'
-            cmake_path.write_text(cmake_content)
+            cmake_path.write_text(cmake_content, newline='\n')
 
             # Create exactly the file listed
             (tmppath / 'main.cpp').write_text('')
@@ -839,7 +909,7 @@ cpp_library(
         with tempfile.TemporaryDirectory() as tmpdir:
             tmppath = Path(tmpdir)
             cmake_path = tmppath / 'CMakeLists.txt'
-            cmake_path.write_text(cmake_content)
+            cmake_path.write_text(cmake_content, newline='\n')
 
             # No git renames
             git_status = GitStatus()
@@ -866,7 +936,7 @@ cpp_library(
         with tempfile.TemporaryDirectory() as tmpdir:
             tmppath = Path(tmpdir)
             cmake_path = tmppath / 'CMakeLists.txt'
-            cmake_path.write_text(cmake_content)
+            cmake_path.write_text(cmake_content, newline='\n')
 
             # Only create existing.cpp
             (tmppath / 'existing.cpp').write_text('')
@@ -995,7 +1065,7 @@ class TestBracketArgumentEntries(unittest.TestCase):
             for name in present:
                 (root / name).write_text('')
             cmake_path = root / 'CMakeLists.txt'
-            cmake_path.write_text(self.CONTENT)
+            cmake_path.write_text(self.CONTENT, newline='\n')
             return sync_cmake_with_filesystem(cmake_path)
 
     def test_an_existing_file_in_a_bracket_argument_is_kept(self):
@@ -1009,7 +1079,7 @@ class TestBracketArgumentEntries(unittest.TestCase):
         content = 'cpp_library(TARGET L SOURCES PRIVATE [[a$b.cpp]] [[c\\d.cpp]])'
         with tempfile.TemporaryDirectory() as tmpdir:
             cmake_path = Path(tmpdir) / 'CMakeLists.txt'
-            cmake_path.write_text(content)
+            cmake_path.write_text(content, newline='\n')
             result = sync_cmake_with_filesystem(cmake_path)
         self.assertEqual(result.updated_content, content)
 
@@ -1070,7 +1140,7 @@ class TestSyncPreservesFileListStructure(unittest.TestCase):
                 path.parent.mkdir(parents=True, exist_ok=True)
                 path.write_text('')
             cmake_path = root / 'CMakeLists.txt'
-            cmake_path.write_text(self.CONTENT)
+            cmake_path.write_text(self.CONTENT, newline='\n')
             return sync_cmake_with_filesystem(cmake_path)
 
     def test_only_the_missing_entries_are_removed(self):
@@ -1116,7 +1186,7 @@ class TestSyncPreservesFileListStructure(unittest.TestCase):
                 path.parent.mkdir(parents=True, exist_ok=True)
                 path.write_text('')
             cmake_path = root / 'CMakeLists.txt'
-            cmake_path.write_text(content)
+            cmake_path.write_text(content, newline='\n')
             updated = sync_cmake_with_filesystem(cmake_path).updated_content
         data = updated.split('DATA')[1]
         self.assertIn('"Deleted.cpp"', data)
@@ -1153,7 +1223,7 @@ class TestSyncAcrossSeveralTargets(unittest.TestCase):
             (root / 'first_kept.cpp').write_text('')
             (root / 'second_kept.cpp').write_text('')
             cmake_path = root / 'CMakeLists.txt'
-            cmake_path.write_text(self.CONTENT)
+            cmake_path.write_text(self.CONTENT, newline='\n')
             result = sync_cmake_with_filesystem(cmake_path)
 
         self.assertNotIn('first_gone.cpp', result.updated_content)
@@ -1178,7 +1248,7 @@ class TestValuesSpelledLikeArguments(unittest.TestCase):
                 path.parent.mkdir(parents=True, exist_ok=True)
                 path.write_text('')
             cmake_path = root / 'CMakeLists.txt'
-            cmake_path.write_text(content)
+            cmake_path.write_text(content, newline='\n')
             return sync_cmake_with_filesystem(cmake_path)
 
     def test_a_quoted_entry_spelled_like_a_bracket_is_kept(self):
@@ -1240,10 +1310,59 @@ class TestTargetDirectories(unittest.TestCase):
                 'project(P)\ntargets_configure(TESTING HEADER_DIR public CXX_STANDARD 20)\n')
             self._tree(tmpdir, 'Source/A/public/Here.hpp')
             cmake_path = root / 'Source' / 'A' / 'CMakeLists.txt'
-            cmake_path.write_text('cpp_library(TARGET A SOURCES PUBLIC Here.hpp Gone.hpp)\n')
+            cmake_path.write_text('cpp_library(TARGET A SOURCES PUBLIC Here.hpp Gone.hpp)\n',
+                                  newline='\n')
             result = sync_cmake_with_filesystem(cmake_path)
             self.assertEqual(result.updated_content,
                              'cpp_library(TARGET A SOURCES PUBLIC Here.hpp )\n')
+
+    def test_a_header_is_only_missing_from_a_folder_that_is_certain(self):
+        library = 'cpp_library(TARGET Core SOURCES PUBLIC core.h gone.h PRIVATE core.cpp)\n'
+        settings = 'targets_configure(HEADER_DIR %s CXX_STANDARD 20)\n'
+        for name, files, certain in (
+                ('a variable', {'CMakeLists.txt': 'project(P)\n' + settings
+                                % '"${CMAKE_CURRENT_SOURCE_DIR}/headers"',
+                                'headers/core.h': ''}, True),
+                ('capitals', {'CMakeLists.txt': 'PROJECT(P)\n'
+                              + settings.replace('targets', 'TARGETS') % 'headers',
+                              'Core/headers/core.h': ''}, True),
+                ('an included file', {'CMakeLists.txt': 'project(P)\ninclude(cmake/settings.cmake)\n',
+                                      'cmake/settings.cmake': settings
+                                      % '${CMAKE_CURRENT_LIST_DIR}/../headers',
+                                      'headers/core.h': ''}, True),
+                ('a call that this tool does not see', {
+                    'CMakeLists.txt': 'project(P)\ninclude(Settings)\n',
+                    'Core/headers/core.h': ''}, False),
+                ('another variable', {'CMakeLists.txt': 'project(P)\n' + settings % '${HEADERS}',
+                                      'Core/Include/other.h': ''}, False)):
+            with self.subTest(name=name), tempfile.TemporaryDirectory() as tmpdir:
+                for path, text in {**files, 'Core/CMakeLists.txt': library, 'Core/core.cpp': ''}.items():
+                    (Path(tmpdir) / path).parent.mkdir(parents=True, exist_ok=True)
+                    (Path(tmpdir) / path).write_text(text, newline='\n')
+                result = sync_cmake_with_filesystem(Path(tmpdir) / 'Core/CMakeLists.txt')
+                self.assertEqual(result.updated_content,
+                                 library.replace('gone.h ', ' ') if certain else library)
+
+    def test_a_call_in_a_function_is_left_alone(self):
+        text = ('function(add_tool name)\n  cpp_binary(TARGET ${name} SOURCES main.cpp)\nendfunction()\n'
+                'MACRO(add_lib)\n  cpp_library(TARGET Lib SOURCES PRIVATE lib.cpp)\nENDMACRO()\n'
+                'CPP_BINARY(TARGET App SOURCES app.cpp gone.cpp)\n')
+        with tempfile.TemporaryDirectory() as tmpdir:
+            path = Path(tmpdir) / 'CMakeLists.txt'
+            path.write_text(text, newline='\n')
+            (Path(tmpdir) / 'app.cpp').touch()
+            self.assertEqual(sync_cmake_with_filesystem(path).updated_content,
+                             text.replace(' gone.cpp', ' '))
+
+    def test_the_rest_of_the_file_keeps_its_bytes(self):
+        text = (b'# Gr\xf6\xdfe\r\nproject(P)\n'
+                b'cpp_library(TARGET A SOURCES PRIVATE\r\n  a.cpp\n  gone.cpp\r\n)\n')
+        with tempfile.TemporaryDirectory() as tmpdir:
+            path = Path(tmpdir) / 'CMakeLists.txt'
+            path.write_bytes(text)
+            (Path(tmpdir) / 'a.cpp').touch()
+            self.assertTrue(sync_cmake_file(path).success)
+            self.assertEqual(path.read_bytes(), text.replace(b'  gone.cpp\r\n', b''))
 
     def test_relative_header_dir_is_taken_from_the_cmake_directory(self):
         with tempfile.TemporaryDirectory() as tmpdir:
@@ -1321,7 +1440,7 @@ class TestTargetDirectories(unittest.TestCase):
                 root = self._tree(tmpdir, 'Gen Src/A.cpp')
                 self._tree(tmpdir, 'Gen Src/B.cpp')
                 cmake_path = root / 'CMakeLists.txt'
-                cmake_path.write_text(content)
+                cmake_path.write_text(content, newline='\n')
                 with self.assertLogs('cmake_file_sync', 'WARNING') as logs:
                     result = sync_cmake_with_filesystem(cmake_path)
                 self.assertEqual(result.updated_content, content)
@@ -1369,7 +1488,7 @@ class TestUnexpandedEntries(unittest.TestCase):
             for name in ('My File.cpp', 'A.cpp', 'B.cpp', 'C.cpp', 'D.cpp'):
                 (root / name).write_text('')
             cmake_path = root / 'CMakeLists.txt'
-            cmake_path.write_text(self.CONTENT)
+            cmake_path.write_text(self.CONTENT, newline='\n')
             result = sync_cmake_with_filesystem(cmake_path)
         self.assertEqual(result.updated_content,
                          self.CONTENT.replace('            Deleted.cpp\n', ''))

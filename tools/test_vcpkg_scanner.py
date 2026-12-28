@@ -18,6 +18,7 @@ from vcpkg_scanner import (
     extract_package_name,
     extract_package_name_from_list_file,
     get_cmake_target_name,
+    is_certain,
     parse_cmake_targets_from_file,
     parse_vcpkg_list_file,
     scan_include_directory,
@@ -208,6 +209,25 @@ class TestSelectBestTarget(unittest.TestCase):
     def test_single_target(self):
         result = _select_best_target(["spdlog::spdlog"], "spdlog")
         self.assertEqual(result, "spdlog::spdlog")
+
+
+class TestIsCertain(unittest.TestCase):
+    """Tests for is_certain function."""
+
+    def test_the_name_of_the_package_decides(self):
+        for targets, package, certain in (
+                (["fmt::fmt", "fmt::fmt-header-only"], "fmt", True),
+                (["GTest::gtest", "GTest::gtest_main"], "gtest", True),
+                (["protobuf::protoc", "protobuf::libprotobuf"], "protobuf", True),
+                (["CLI11::CLI11"], "cli11", True),
+                (["Single::other"], "single", True),
+                (["absl::strings", "absl::status"], "abseil", False),
+                ([], "zlib", False)):
+            with self.subTest(package=package):
+                best = _select_best_target(targets, package)
+                self.assertEqual(is_certain(best, targets, package), certain)
+        self.assertEqual(_select_best_target(["protobuf::protoc", "protobuf::libprotobuf"], "protobuf"),
+                         "protobuf::libprotobuf")
 
 
 class TestParseVcpkgListFile(unittest.TestCase):

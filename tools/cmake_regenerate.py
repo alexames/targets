@@ -5,6 +5,9 @@ CMake Dependency Regenerator
 Scans CMakeLists.txt files, analyzes #include statements in source files,
 and regenerates dependencies based on which targets provide which headers.
 
+It removes a dependency only if it could read all files of the target, and it
+leaves calls in a function or macro alone.
+
 Usage:
     python cmake_regenerate.py --namespace MyProject --source-dir Source --vcpkg-installed build/vcpkg_installed/x64-windows
 
@@ -15,31 +18,36 @@ import argparse
 import os
 import re
 import sys
-from dataclasses import dataclass, field
-from itertools import chain
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Dict, List, Optional, Set, Tuple, Union
 
+from cmake_file_sync import find_cmake_lists
 from cmake_parser import (
     ALL_RULE_KEYWORDS,
     LITERAL_KEYWORD,
     PLATFORM_SENTINELS,
     VISIBILITY_KEYWORDS,
+    CMakeParseError,
     CppBinary,
     CppTest,
     CppLibrary,
     CppTarget,
     FlatbuffersCppTarget,
+    Statement,
     Token,
+    add_project_settings,
+    escape_unprintable_output,
     names_unknown_keyword,
     parse,
-    parse_cpp_target,
+    parse_target,
     GeneratedFiles,
     names_rule,
-    parse_flatbuffer_cpp_library,
     parse_genrule,
-    project_header_dir,
+    read_cmake_file,
+    resolve_entry,
     strip_quotes,
+    write_cmake_file,
 )
 from vcpkg_scanner import (
     scan_include_directory,
@@ -52,27 +60,38 @@ from vcpkg_scanner import (
 # Include Parsing
 # =============================================================================
 
-C_INCLUDE_RE = re.compile(r'^#include\s*"([^"]+)"')
-C_INCLUDE_ANGLE_RE = re.compile(r'^#include\s*<([^>]+)>')
+C_INCLUDE_RE = re.compile(r'^\s*#\s*(?:include|import)\s*"([^"]+)"')
+C_INCLUDE_ANGLE_RE = re.compile(r'^\s*#\s*(?:include|import)\s*<([^>]+)>')
+# An include that names a macro, and the import of a module. Only a compiler knows what these mean.
+C_OPAQUE_RE = re.compile(r'^\s*#\s*include\s+[A-Za-z_]|^\s*(?:export\s+)?import\b\s*[\w:<"]')
 FBS_INCLUDE_RE = re.compile(r'^\s*include\s*"([^"]+)"\s*;')
 
 
 def parse_c_includes(file_path: Path) -> List[str]:
     """Parse #include "..." and #include <...> statements from a C/C++ file."""
-    includes = []
     try:
-        with open(file_path, 'r', encoding='utf-8', errors='ignore') as f:
-            for line in f:
-                match = C_INCLUDE_RE.match(line)
-                if match:
-                    includes.append(match.group(1))
-                else:
-                    match = C_INCLUDE_ANGLE_RE.match(line)
-                    if match:
-                        includes.append(match.group(1))
-    except (IOError, OSError) as e:
+        return read_c_includes(file_path)[0]
+    except OSError as e:
         print(f"Warning: Could not read {file_path}: {e}", file=sys.stderr)
-    return includes
+        return []
+
+
+def read_c_includes(file_path: Path) -> Tuple[List[str], bool]:
+    """Read the names that a C/C++ file includes, and whether these are all.
+
+    Raises:
+        OSError: when the file cannot be read.
+    """
+    includes = []
+    complete = True
+    with open(file_path, 'r', encoding='utf-8-sig', errors='ignore') as f:
+        for line in f:
+            match = C_INCLUDE_RE.match(line) or C_INCLUDE_ANGLE_RE.match(line)
+            if match:
+                includes.append(match.group(1))
+            elif C_OPAQUE_RE.match(line):
+                complete = False
+    return includes, complete
 
 
 def parse_fbs_includes(file_path: Path) -> List[str]:
@@ -104,12 +123,18 @@ class TargetRegistry:
     """
     # Map from header path to target that provides it
     header_to_target: Dict[str, 'CppTarget'] = field(default_factory=dict)
+    # Map from the full path of a file to the target that lists it, and whether it offers the file
+    path_to_target: Dict[str, Tuple['CppTarget', bool]] = field(default_factory=dict)
     # Map from target name to target
     targets: Dict[str, 'CppTarget'] = field(default_factory=dict)
     # Map from the name of a rule to the files that it makes
     rules: Dict[str, GeneratedFiles] = field(default_factory=dict)
     # Names that other calls declare, or may declare, as targets
     other_names: Set[str] = field(default_factory=set)
+    # Expressions for the names of targets that a variable is a part of
+    name_patterns: Set[str] = field(default_factory=set)
+    # Files that could not be read, whose targets are therefore not known
+    skipped: List[Path] = field(default_factory=list)
     # Root source directory
     source_root: Path = field(default_factory=lambda: Path("."))
     namespace: str = ""
@@ -119,12 +144,24 @@ class TargetRegistry:
         self.targets[target.target] = target
 
         for header in self._get_target_headers(target):
-            if header in self.header_to_target:
+            if header not in self.header_to_target:
+                self.header_to_target[header] = target
+            elif self.header_to_target[header].target != target.target:
                 existing = self.header_to_target[header]
                 print(f"Warning: Header '{header}' already registered by '{existing.target}', "
                       f"ignoring registration from '{target.target}'", file=sys.stderr)
-            else:
-                self.header_to_target[header] = target
+
+        if isinstance(target, CppTarget) and not target.third_party:
+            for path in self.list_files(target, target.sources, target.source_directory):
+                self.path_to_target.setdefault(path, (target, False))
+            for path in self.list_files(target, target.headers, target.header_directory):
+                self.path_to_target[path] = (target, True)
+
+    def list_files(self, target: CppTarget, entries: List[str], directory_of) -> List[str]:
+        """The full paths of those entries of a file list that this tool can resolve."""
+        here = self.source_root / (target.cmake_lists_path or "")
+        paths = [resolve_entry(entry, directory_of(self.source_root), here) for entry in entries]
+        return [full_path(path) for path in paths if path is not None]
 
     def _get_target_headers(self, target: Union[CppTarget, FlatbuffersCppTarget]) -> List[str]:
         """Get all headers provided by a target."""
@@ -167,6 +204,47 @@ class TargetRegistry:
         """Find which target provides a given header."""
         return self.header_to_target.get(header)
 
+    def belongs(self, dependency: str, package_target: CppTarget) -> bool:
+        """Whether a dependency is one of the targets of a package.
+
+        Args:
+            dependency: A dependency as a target declares it.
+            package_target: The registered target of the package.
+        """
+        if dependency == package_target.target or dependency in package_target.package_targets:
+            return True
+        parts = [plain_name(part) for part in dependency.split('::')]
+        package = plain_name(package_target.package)
+        return bool(package) and len(parts) > 1 and package in parts + [''.join(parts)]
+
+    def may_reach(self, dependency: str, includes: Set[Tuple[str, str]]) -> bool:
+        """Whether includes that no target offers by these names may still need a dependency.
+
+        Args:
+            dependency: The dependency of a target.
+            includes: Files of that target, each with the name of a header that it includes.
+        """
+        target = self.targets.get(self.resolve(dependency))
+        if target is None:
+            return False
+        # An include directory can shorten the name, and the folder of the headers can be a part of it.
+        names = ['/' + header.lower() for header in self._get_target_headers(target)]
+        folder = None
+        if isinstance(target, CppTarget) and not target.third_party:
+            folder = target.header_directory(self.source_root)
+            names += [path.lower() for path
+                      in self.list_files(target, target.headers, target.header_directory)]
+        for file, include in includes:
+            lister, _ = self.path_to_target.get(full_path(Path(file).parent / include), (None, False))
+            if lister is target:
+                return True
+            end = '/' + include.replace('\\', '/').lower()
+            if any(name.endswith(end) for name in names):
+                return True
+            if folder is not None and (folder / include).is_file():
+                return True  # It is among the headers of the target, which does not list it.
+        return False
+
     def resolve(self, dependency: str) -> str:
         """The name of the registered target that a dependency means, or the dependency itself."""
         name = dependency.split('::')[-1]
@@ -186,8 +264,10 @@ class TargetRegistry:
             return False
         if self.resolve(dependency) in self.targets:
             return True
+        name = dependency.split('::')[-1]
         return (bool(self.namespace) and dependency.startswith(self.namespace + '::')
-                and dependency.split('::')[-1] not in self.other_names)
+                and not self.skipped and name not in self.other_names
+                and not any(re.fullmatch(pattern, name) for pattern in self.name_patterns))
 
     def rename_target(self, old_name: str, new_name: str) -> bool:
         """Rename a registered target, updating all header mappings."""
@@ -195,6 +275,8 @@ class TargetRegistry:
             return False
         target = self.targets.pop(old_name)
         target.target = new_name
+        # The author knows the name, which the scan of a package can only guess.
+        target.guessed = False
         self.targets[new_name] = target
         # Update header_to_target mappings (they reference the same object, so
         # the .target field is already updated)
@@ -214,9 +296,35 @@ class TargetRegistry:
         return '::'.join(components)
 
 
+def plain_name(name: str) -> str:
+    """The part of a name that packages and their targets have in common."""
+    name = re.sub(r'[^a-z0-9]', '', name.lower())
+    return name[3:] if name.startswith('lib') and len(name) > 3 else name
+
+
+def full_path(path: Path) -> str:
+    """A path to compare with others."""
+    return os.path.normcase(os.path.abspath(path)).replace('\\', '/')
+
+
 # =============================================================================
 # Dependency Analysis
 # =============================================================================
+
+@dataclass
+class Analysis:
+    """What the files of a target tell about its dependencies."""
+    # Names of registered targets, or dependencies as the target declares them
+    public: Set[str] = field(default_factory=set)
+    private: Set[str] = field(default_factory=set)
+    # Declared dependencies that are needed, but which group they belong to cannot be told
+    kept: Set[str] = field(default_factory=set)
+    # (file, include) for every include that no target offers
+    unknown: Set[Tuple[str, str]] = field(default_factory=set)
+    # (package, file, include) for those that need a package whose target is a guess
+    unnamed: Set[Tuple[str, str, str]] = field(default_factory=set)
+    # What can include more than this tool sees
+    unread: List[str] = field(default_factory=list)
 
 def unresolved_directories(
     target: Union[CppTarget, FlatbuffersCppTarget],
@@ -241,28 +349,40 @@ def unresolved_directories(
     ) if directory is None]
 
 
-def list_includes(directory: Optional[Path],
-                  names: List[str]) -> List[Tuple[str, str]]:
+# Files that a list can hold and that include nothing
+OTHER_EXTENSIONS = {'.rc', '.ico', '.def', '.manifest', '.natvis', '.txt', '.md', '.json'}
+
+
+def list_includes(
+    entries: List[str],
+    directory: Optional[Path],
+    here: Path,
+    unread: List[str]
+) -> List[Tuple[str, str]]:
     """Read the includes of one of a target's file lists.
 
     Args:
-        directory: What the list's names resolve against, from
-            CppTarget.header_directory or source_directory, or None when the
-            list's HEADER_DIR or SOURCE_DIR cannot be read as CMake does: it
-            holds a variable only a configure could expand, an escape or a
-            `;`. Nothing is read for None.
-        names: The list's entries, as the target declares them.
+        entries: The entries of the list, as the target declares them.
+        directory: What they resolve against, from CppTarget.header_directory
+            or source_directory.
+        here: Directory of the CMakeLists.txt.
+        unread: Gets the entries that this tool cannot read, and files that
+            can include more than it sees.
 
     Returns:
         (file, include) pairs, one per include each file holds, with the
         file spelled as resolved.
     """
-    if directory is None:
-        return []
     includes: List[Tuple[str, str]] = []
-    for name in names:
-        path = directory / name
-        includes.extend((str(path), inc) for inc in parse_c_includes(path))
+    for entry in entries:
+        path = resolve_entry(entry, directory, here)
+        try:
+            found, complete = read_c_includes(path) if path is not None else ([], False)
+        except OSError:
+            found, complete = [], False
+        includes.extend((str(path), inc) for inc in found)
+        if not complete and os.path.splitext(entry)[1].lower() not in OTHER_EXTENSIONS:
+            unread.append(entry)
     return includes
 
 
@@ -270,128 +390,160 @@ def analyze_target_dependencies(
     target: Union[CppTarget, FlatbuffersCppTarget],
     registry: TargetRegistry,
     verbose: bool = False
-) -> Tuple[Set[str], Set[str], Set[Tuple[str, str]]]:
-    """
-    Analyze a target's source files to determine dependencies.
-
-    Returns:
-        Tuple of (public_dependencies, private_dependencies, unknown_includes)
-        where unknown_includes is a set of (source_file, include_path) tuples
-    """
-    public_deps: Set[str] = set()
-    private_deps: Set[str] = set()
-    unknown_includes: Set[Tuple[str, str]] = set()
-
+) -> Analysis:
+    """Analyze a target's source files to determine dependencies."""
+    result = Analysis()
     if target.third_party:
-        return public_deps, private_deps, unknown_includes
+        return result
 
     source_root = registry.source_root
+    here = source_root / (target.cmake_lists_path or "")
 
-    # Analyze headers (determine public dependencies)
+    # What public files include needs a public dependency, and what others do a private one.
     header_includes: List[Tuple[str, str]] = []
-    if isinstance(target, FlatbuffersCppTarget):
-        for schema in registry.split_generated(target.schemas)[0]:
-            if target.cmake_lists_path:
-                schema_path = source_root / target.cmake_lists_path / schema
-            else:
-                schema_path = source_root / schema
-            for inc in parse_fbs_includes(schema_path):
-                header_includes.append((str(schema_path), inc))
-    else:
-        headers, generated = registry.split_generated(target.headers)
-        header_includes = list_includes(target.header_directory(source_root), headers)
-
-    # Analyze sources (determine private dependencies)
     source_includes: List[Tuple[str, str]] = []
-    if isinstance(target, CppTarget):
+    if isinstance(target, FlatbuffersCppTarget):
+        schemas, made = registry.split_generated(target.schemas)
+        for schema in schemas:
+            path = resolve_entry(schema, here, here)
+            if path is None or not path.is_file():
+                result.unread.append(schema)
+            else:
+                header_includes += [(str(path), inc) for inc in parse_fbs_includes(path)]
+    else:
+        headers, made_headers = registry.split_generated(target.headers)
         sources, made = registry.split_generated(target.sources)
-        generated = set(generated + made)
-        source_includes = list_includes(target.source_directory(source_root), sources)
-        header_includes = [entry for entry in header_includes if entry[1] not in generated]
-        source_includes = [entry for entry in source_includes if entry[1] not in generated]
+        made += made_headers
+        header_includes = list_includes(headers, target.header_directory(source_root), here,
+                                        result.unread)
+        source_includes = list_includes(sources, target.source_directory(source_root), here,
+                                        result.unread)
+        for group, entry in target.precompiled:
+            includes = header_includes if group == 'public' else source_includes
+            name = entry.strip('<>"')
+            path = resolve_entry(name, here, here)
+            if path is not None and path.is_file():
+                includes += list_includes([name], here, here, result.unread)
+            if path is None:
+                result.unread.append(entry)
+            else:
+                includes.append((str(here / "CMakeLists.txt"), name))
+    # Nothing tells what the files that rules make include.
+    result.unread += made
 
-    # Resolve header includes to public dependencies
     target_sources = target.sources if isinstance(target, CppTarget) else []
+    for includes, group in ((header_includes, result.public), (source_includes, result.private)):
+        for src_file, inc in includes:
+            # A header that lies where the name leads from the file comes before others of that name.
+            beside = Path(src_file).parent / inc
+            lister, offered = registry.path_to_target.get(full_path(beside), (None, False))
+            provider = lister if offered else registry.find_target_for_header(inc)
+            if inc in made or target.target in [other.target for other in (lister, provider) if other]:
+                continue
+            if provider is not None:
+                _add_provider(target, provider, (src_file, inc), group, registry, result)
+            elif inc not in target_sources:
+                result.unknown.add((src_file, inc))
+                if lister is None and beside.is_file():
+                    result.unread.append(inc)
+    result.private -= result.public
 
-    for src_file, inc in header_includes:
-        dep_target = registry.find_target_for_header(inc)
-        if dep_target and dep_target.target != target.target:
-            public_deps.add(dep_target.target)
-        elif not dep_target and inc not in target_sources:
-            unknown_includes.add((src_file, inc))
-
-    # Resolve source includes to private dependencies
-    for src_file, inc in source_includes:
-        dep_target = registry.find_target_for_header(inc)
-        if dep_target:
-            if dep_target.target != target.target and dep_target.target not in public_deps:
-                private_deps.add(dep_target.target)
-        elif inc not in target_sources and inc not in [h for _, h in header_includes]:
-            unknown_includes.add((src_file, inc))
-
-    if verbose and (public_deps or private_deps):
+    if verbose and (result.public or result.private):
         print(f"  {target.target}:")
-        if public_deps:
-            print(f"    Public: {', '.join(sorted(public_deps))}")
-        if private_deps:
-            print(f"    Private: {', '.join(sorted(private_deps))}")
+        if result.public:
+            print(f"    Public: {', '.join(sorted(result.public))}")
+        if result.private:
+            print(f"    Private: {', '.join(sorted(result.private))}")
 
-    return public_deps, private_deps, unknown_includes
+    return result
+
+
+def _add_provider(
+    target: Union[CppTarget, FlatbuffersCppTarget],
+    provider: Union[CppTarget, FlatbuffersCppTarget],
+    include: Tuple[str, str],
+    group: Set[str],
+    registry: TargetRegistry,
+    result: Analysis
+) -> None:
+    """Note that an include needs the target that offers the header.
+
+    A package can have several targets, and the scan does not know which of them has a header, or
+    not even their names. Those that the target already declares are taken to be right.
+    """
+    if provider.third_party and provider.package:
+        declared = [dependency for dependency in target.get_all_dependencies()
+                    if registry.belongs(dependency, provider)]
+        if len(declared) == 1:
+            group.add(registry.resolve(declared[0]))
+            return
+        if declared:
+            result.kept.update(registry.resolve(dependency) for dependency in declared)
+            return
+        if provider.guessed:
+            result.unnamed.add((provider.package, *include))
+            return
+    group.add(provider.target)
 
 
 def regenerate_target(
     target: Union[CppTarget, FlatbuffersCppTarget],
     registry: TargetRegistry,
     verbose: bool = False
-) -> Tuple[Union[CppTarget, FlatbuffersCppTarget], Set[Tuple[str, str]]]:
+) -> Tuple[Union[CppTarget, FlatbuffersCppTarget], Analysis]:
     """
     Regenerate a target with updated dependencies.
 
     A target whose HEADER_DIR or SOURCE_DIR cannot be read as CMake does --
     one holding a variable only a configure could expand, an escape or a `;`
     -- is returned as it is, with a warning: its files cannot be read, and
-    dependencies computed without them would be wrong.
+    dependencies computed without them would be wrong. If only some of its
+    files cannot be read, it gets the dependencies that the others need and
+    loses none.
 
     Returns:
-        Tuple of (new_target, unknown_includes)
+        Tuple of the new target and what its files told
     """
     unresolved = unresolved_directories(target, registry.source_root)
     if unresolved:
         print(f"Warning: {target.target}: {' and '.join(unresolved)} cannot "
               f"be resolved without CMake, so its dependencies are "
               f"left as declared", file=sys.stderr)
-        return target, set()
+        return target, Analysis()
 
-    public_deps, private_deps, unknown = analyze_target_dependencies(target, registry, verbose)
+    found = analyze_target_dependencies(target, registry, verbose)
+    needed = found.public | found.private | found.kept
+    unneeded = [d for d in target.get_all_dependencies()
+                if registry.judges(d) and registry.resolve(d) not in needed
+                and not registry.may_reach(d, found.unknown)]
+    if unneeded and found.unread:
+        some = ', '.join(sorted(set(found.unread))[:3])
+        print(f"Warning: {target.target}: No include needs {', '.join(unneeded)}, but this tool "
+              f"cannot tell what {some} includes, so nothing is removed", file=sys.stderr)
+        unneeded = []
+
+    def regenerated(declared: List[str], added: Set[str], elsewhere: Set[str]) -> List[str]:
+        """The declared dependencies in their order, and then the new ones."""
+        kept = [registry.resolve(d) if registry.judges(d) else d
+                for d in declared if d not in unneeded]
+        kept = [d for d in dict.fromkeys(kept) if d not in elsewhere]
+        return kept + sorted(added.difference(kept))
 
     if isinstance(target, FlatbuffersCppTarget):
-        kept = [d for d in target.dependencies if not registry.judges(d)]
-        all_deps = sorted(public_deps | private_deps) + kept
+        return replace(target, dependencies=regenerated(
+            target.dependencies, found.public | found.private, set())), found
 
-        new_target = FlatbuffersCppTarget(
-            cmake_lists_path=target.cmake_lists_path,
-            target=target.target,
-            schemas=target.schemas,
-            dependencies=all_deps,
-            statement=target.statement
-        )
-    else:
-        cls = type(target)
-        public_kept = [d for d in target.public_dependencies if not registry.judges(d)]
-        private_kept = [d for d in target.private_dependencies if not registry.judges(d)]
-
-        new_target = cls(
-            cmake_lists_path=target.cmake_lists_path,
-            target=target.target,
-            sources=target.sources,
-            headers=target.headers,
-            public_dependencies=sorted(public_deps) + public_kept,
-            private_dependencies=sorted(private_deps) + private_kept,
-            working_directory=target.working_directory,
-            statement=target.statement
-        )
-
-    return new_target, unknown
+    # A dependency that only sources seem to need stays public unless every header was read.
+    public = found.public
+    if found.unread:
+        public = public | {registry.resolve(d) for d in target.public_dependencies
+                           if registry.resolve(d) in found.private}
+    return replace(
+        target,
+        public_dependencies=regenerated(target.public_dependencies, public,
+                                        found.private - public),
+        private_dependencies=regenerated(target.private_dependencies, found.private - public,
+                                         public)), found
 
 
 # =============================================================================
@@ -475,10 +627,14 @@ def _unrewritable_reason(
         A clause for a warning, or None when the rewrite is safe.
     """
     if dep_range is not None:
-        for token in tokens[dep_range[0]:dep_range[1]]:
+        block = tokens[dep_range[0]:dep_range[1]]
+        last = [token for token in block if not token.value.startswith('#')][-1]
+        for token in block:
             value = strip_quotes(token.value)
             if value in PLATFORM_SENTINELS or value == LITERAL_KEYWORD:
                 return f"its DEPENDENCIES hold {value}"
+            if value.startswith('#') and token.line <= last.line:
+                return "its DEPENDENCIES hold a comment"
     blocks = sum(1 for token in tokens[start_index + 1:end_index]
                  if token.value == 'DEPENDENCIES')
     if blocks > 1:
@@ -556,6 +712,26 @@ def _is_up_to_date(
             and names(target.get_all_dependencies()) == names(new_target.get_all_dependencies()))
 
 
+def _describe_change(
+    target: Union[CppTarget, FlatbuffersCppTarget],
+    new_target: Union[CppTarget, FlatbuffersCppTarget],
+    registry: TargetRegistry,
+) -> str:
+    """What the author has to change in a call that this tool leaves as it is."""
+    def names(dependencies: List[str]) -> Set[str]:
+        return {registry.resolve(dependency) for dependency in dependencies}
+
+    old, new = names(target.get_all_dependencies()), names(new_target.get_all_dependencies())
+    changes = [("Add", new - old), ("Remove", old - new)]
+    if isinstance(target, CppLibrary):
+        public, private = names(new_target.public_dependencies), names(new_target.private_dependencies)
+        changes += [("Make PUBLIC:", public & names(target.private_dependencies)),
+                    ("Make PRIVATE:", private & names(target.public_dependencies))]
+    return "".join(
+        f" {verb} {', '.join(sorted(_written_dependency(target, name, registry) for name in some))}."
+        for verb, some in changes if some)
+
+
 def _generate_deps_text(
     target: Union[CppTarget, FlatbuffersCppTarget],
     registry: TargetRegistry,
@@ -569,7 +745,7 @@ def _generate_deps_text(
         indent: What the lines start with, or None for a block on one line.
     """
     def written(dependencies: List[str]) -> List[str]:
-        return sorted(_written_dependency(target, dep, registry) for dep in dependencies)
+        return [_written_dependency(target, dep, registry) for dep in dependencies]
 
     if isinstance(target, FlatbuffersCppTarget):
         groups = [("", written(target.dependencies))]
@@ -671,7 +847,8 @@ def _dependencies_edit(
 def write_cmake_lists(
     cmake_path: Path,
     tokens: List[Token],
-    new_targets: Dict[str, Union[CppTarget, FlatbuffersCppTarget]],
+    changes: List[Tuple[Union[CppTarget, FlatbuffersCppTarget],
+                        Union[CppTarget, FlatbuffersCppTarget]]],
     registry: TargetRegistry,
     dry_run: bool = False
 ) -> None:
@@ -682,108 +859,49 @@ def write_cmake_lists(
     including INCLUDES, COMMAND_ARGUMENTS, WORKING_DIRECTORY, CMake variables, etc.
     A call _unrewritable_reason names is left unchanged, with a warning on
     stderr.
-    """
-    try:
-        original_text = cmake_path.read_bytes().decode('utf-8')
-    except (IOError, OSError):
-        return
 
+    Args:
+        cmake_path: The file.
+        tokens: Its tokens, comments included.
+        changes: The targets of its calls, each with what regenerate_target
+            made of it.
+        registry: Knows how to write a dependency.
+        dry_run: Show the changes instead of writing them.
+    """
+    original_text = read_cmake_file(cmake_path)
+    newline = '\r\n' if original_text.count('\r\n') * 2 > original_text.count('\n') else '\n'
     replacements = []
 
-    i = 0
-    while i < len(tokens):
-        tok = tokens[i]
-        if tok.value in ('cpp_library', 'cpp_binary', 'cpp_test', 'flatbuffer_cpp_library'):
-            target_name = None
-            paren_open_idx = None
-            paren_close_idx = None
-
-            j = i + 1
-            while j < len(tokens):
-                if tokens[j].value == '(':
-                    paren_open_idx = j
-                    break
-                if not tokens[j].value.startswith('#'):
-                    break
-                j += 1
-
-            if paren_open_idx is None:
-                i += 1
-                continue
-
-            depth = 1
-            k = paren_open_idx + 1
-            while k < len(tokens) and depth > 0:
-                if tokens[k].value == '(':
-                    depth += 1
-                elif tokens[k].value == ')':
-                    depth -= 1
-                    if depth == 0:
-                        paren_close_idx = k
-                elif tokens[k].value == 'TARGET':
-                    m = k + 1
-                    while m < len(tokens) and tokens[m].value.startswith('#'):
-                        m += 1
-                    if m < len(tokens):
-                        target_name = tokens[m].value
-                k += 1
-
-            if target_name is None or paren_close_idx is None:
-                i += 1
-                continue
-
-            if target_name not in new_targets or _is_up_to_date(
-                    registry.targets[target_name], new_targets[target_name], registry):
-                i = paren_close_idx + 1
-                continue
-
-            new_target = new_targets[target_name]
-            dep_range = _find_dependencies_range(tokens, paren_open_idx, paren_close_idx)
-            reason = _unrewritable_reason(tokens, paren_open_idx,
-                                          paren_close_idx, dep_range)
-            if reason is not None:
-                print(f"Warning: {target_name}: {reason}, so its "
-                      f"dependencies are left as declared", file=sys.stderr)
-                i = paren_close_idx + 1
-                continue
-            replacements.append(_dependencies_edit(
-                original_text, tokens, paren_open_idx, paren_close_idx, dep_range, new_target,
-                registry))
-            i = paren_close_idx + 1
-        else:
-            i += 1
+    for target, new_target in changes:
+        if _is_up_to_date(target, new_target, registry):
+            continue
+        start, end = target.statement.paren_open.index, target.statement.paren_close.index
+        dep_range = _find_dependencies_range(tokens, start, end)
+        reason = _unrewritable_reason(tokens, start, end, dep_range)
+        if reason is not None:
+            print(f"Warning: {target.target}: {reason}, so its dependencies are left as declared."
+                  f"{_describe_change(target, new_target, registry)}", file=sys.stderr)
+            continue
+        replacements.append(_dependencies_edit(
+            original_text, tokens, start, end, dep_range, new_target, registry))
 
     result = original_text
     for start, end, replacement in sorted(replacements, reverse=True):
-        result = result[:start] + replacement + result[end:]
+        result = result[:start] + replacement.replace('\n', newline) + result[end:]
 
     if result != original_text:
         if dry_run:
             import difflib
-            print("".join(difflib.unified_diff(
-                original_text.splitlines(True), result.splitlines(True),
-                fromfile=str(cmake_path), tofile=str(cmake_path))))
+            print("\n".join(difflib.unified_diff(
+                original_text.splitlines(), result.splitlines(),
+                fromfile=str(cmake_path), tofile=str(cmake_path), lineterm='')))
         else:
-            if '\r\n' in original_text:
-                result = result.replace('\r\n', '\n').replace('\n', '\r\n')
-            cmake_path.write_bytes(result.encode('utf-8'))
+            write_cmake_file(cmake_path, result)
 
 
 # =============================================================================
 # Directory Scanning
 # =============================================================================
-
-def find_cmake_lists(source_dir: Path) -> List[Path]:
-    """Find all CMakeLists.txt files in a directory tree."""
-    cmake_files = []
-    for root, _, files in os.walk(source_dir):
-        if 'CMakeLists.txt' in files:
-            cmake_files.append(Path(root) / 'CMakeLists.txt')
-    return cmake_files
-
-
-CPP_RULES = {'cpp_library': CppLibrary, 'cpp_binary': CppBinary, 'cpp_test': CppTest}
-
 
 def parse_cmake_directory(
     cmake_path: Path,
@@ -797,9 +915,10 @@ def parse_cmake_directory(
         Tuple of (tokens, targets)
     """
     try:
-        contents = cmake_path.read_bytes().decode('utf-8')
-    except (IOError, OSError) as e:
+        script = parse(read_cmake_file(cmake_path))
+    except (OSError, CMakeParseError) as e:
         print(f"Warning: Could not read {cmake_path}: {e}", file=sys.stderr)
+        registry.skipped.append(cmake_path)
         return [], []
 
     # Calculate relative path from source root
@@ -809,29 +928,40 @@ def parse_cmake_directory(
     except ValueError:
         relative_path = str(cmake_dir).replace('\\', '/')
 
-    script = parse(contents)
     targets = []
-
-    for statement in script.statements:
-        if statement.name.value in CPP_RULES:
-            target = parse_cpp_target(CPP_RULES[statement.name.value], relative_path, statement)
-            target.header_dir = target.header_dir or project_header_dir(cmake_dir)
-            targets.append(target)
-            registry.register_target(target)
-        elif statement.name.value == 'flatbuffer_cpp_library':
-            target = parse_flatbuffer_cpp_library(relative_path, statement)
-            targets.append(target)
-            registry.register_target(target)
-        elif statement.name.value in ('genrule', 'targets_codegen'):
-            rule = parse_genrule(statement)
-            registry.rules[rule.target] = rule
-        else:
-            # The name of a target is after TARGET in most rules, and otherwise comes first.
-            words = [strip_quotes(token.value) for token in statement.arguments]
-            registry.other_names.update(
-                words[:1] + [after for word, after in zip(words, words[1:]) if word == 'TARGET'])
+    calls = script.calls()
+    for statement in calls:
+        try:
+            target = parse_target(relative_path, statement)
+            if target is not None:
+                targets.append(target)
+                continue
+            if statement.command in ('genrule', 'targets_codegen'):
+                rule = parse_genrule(statement)
+                registry.rules[rule.target] = rule
+                continue
+        except CMakeParseError as e:
+            print(f"Warning: {cmake_path}: {e}", file=sys.stderr)
+            registry.skipped.append(cmake_path)
+        # Any word can be the name of a target, such as one that a function of the project declares.
+        registry.other_names.update(strip_quotes(token.value) for token in statement.arguments)
+    add_project_settings(targets, cmake_dir)
+    for target in targets:
+        registry.register_target(target)
+    _note_name_patterns(script.statements, registry)
 
     return script.tokens, targets
+
+
+def _note_name_patterns(statements: List[Statement], registry: TargetRegistry) -> None:
+    """Note the names after TARGET that a variable is a part of, as in a function or a loop."""
+    for statement in statements:
+        words = [strip_quotes(token.value) for token in statement.arguments]
+        for word, name in zip(words, words[1:]):
+            if word == 'TARGET' and '$' in name:
+                pattern = '.+'.join(re.escape(part) for part in re.split(r'\$\{[^{}]*\}', name))
+                if pattern != '.+':
+                    registry.name_patterns.add(pattern)
 
 
 # =============================================================================
@@ -920,6 +1050,7 @@ Examples:
     if args.write and args.dry_run:
         parser.error('--write conflicts with --dry-run')
     args.dry_run = not args.write
+    escape_unprintable_output()
 
     # Create registry
     registry = TargetRegistry(source_root=args.source_dir, namespace=args.namespace)
@@ -988,15 +1119,26 @@ Examples:
     # Regenerate dependencies
     print("Analyzing dependencies...")
     all_unknown: Set[Tuple[str, str]] = set()
-    new_targets: Dict[str, Union[CppTarget, FlatbuffersCppTarget]] = {}
+    all_unnamed: Set[Tuple[str, str, str]] = set()
+    changes: Dict[Path, List] = {}
 
-    for target_name, target in registry.targets.items():
-        if target.third_party:
-            new_targets[target_name] = target
-        else:
-            new_target, unknown = regenerate_target(target, registry, args.verbose)
-            new_targets[target_name] = new_target
-            all_unknown.update(unknown)
+    for cmake_path, (_, targets) in cmake_data.items():
+        changes[cmake_path] = []
+        for target in targets:
+            new_target, found = regenerate_target(target, registry, args.verbose)
+            changes[cmake_path].append((target, new_target))
+            all_unknown.update(found.unknown)
+            all_unnamed.update(found.unnamed)
+
+    # Report packages whose targets are not certain
+    if all_unnamed:
+        print()
+        print("These includes need a package, but the name of its target is not certain. Add the "
+              "target yourself, or give its name with --target-override:")
+        for package, src, inc in sorted(all_unnamed):
+            guess = next(target.target for target in registry.targets.values()
+                         if isinstance(target, CppTarget) and target.package == package)
+            print(f"  {src}: '{inc}' of the package {package} ({guess}=...)")
 
     # Report unknown includes
     if all_unknown:
@@ -1011,7 +1153,7 @@ Examples:
     # Write updated CMakeLists.txt files
     print()
     for cmake_path, (tokens, _) in cmake_data.items():
-        write_cmake_lists(cmake_path, tokens, new_targets, registry, dry_run=args.dry_run)
+        write_cmake_lists(cmake_path, tokens, changes[cmake_path], registry, dry_run=args.dry_run)
 
     print()
     print("Done!")

@@ -24,6 +24,7 @@ from cmake_parser import (
     parse_arguments,
     parse_targets,
 )
+from vcpkg_scanner import _select_best_target, is_certain
 from cmake_regenerate import (
     _find_dependencies_range,
     C_INCLUDE_RE,
@@ -560,8 +561,8 @@ cpp_library(
 ''')[0]
         self._write('Lib/Lib.hpp', '#include "Dep/Dep.hpp"\n')
 
-        public, private, _ = analyze_target_dependencies(lib, self.registry)
-        self.assertEqual((public, private), ({'Dep'}, set()))
+        found = analyze_target_dependencies(lib, self.registry)
+        self.assertEqual((found.public, found.private), ({'Dep'}, set()))
 
     def test_a_source_dir_target_has_its_sources_read(self):
         lib = self._declare('Lib/CMakeLists.txt', '''
@@ -575,8 +576,8 @@ cpp_library(
 ''')[0]
         self._write('Lib/Private/Lib.cpp', '#include "Dep/Dep.hpp"\n')
 
-        public, private, _ = analyze_target_dependencies(lib, self.registry)
-        self.assertEqual((public, private), (set(), {'Dep'}))
+        found = analyze_target_dependencies(lib, self.registry)
+        self.assertEqual((found.public, found.private), (set(), {'Dep'}))
 
     def test_an_unresolvable_header_dir_keeps_the_declared_dependencies(self):
         lib = self._declare('Lib/CMakeLists.txt', '''
@@ -598,10 +599,10 @@ cpp_library(
 
         stderr = io.StringIO()
         with contextlib.redirect_stderr(stderr):
-            regenerated, unknown = regenerate_target(lib, self.registry)
+            regenerated, found = regenerate_target(lib, self.registry)
         self.assertIs(regenerated, lib)
         self.assertEqual(regenerated.public_dependencies, ['Composer::Dep'])
-        self.assertEqual(unknown, set())
+        self.assertEqual(found.unknown, set())
         self.assertIn('Lib: HEADER_DIR cannot be resolved', stderr.getvalue())
 
     def test_a_dependency_holding_a_reference_survives_a_rewrite(self):
@@ -630,7 +631,7 @@ cpp_library(
         regenerated, _ = regenerate_target(lib, self.registry)
         cmake_path = self.root / 'Lib' / 'CMakeLists.txt'
         write_cmake_lists(cmake_path, parse(text).tokens,
-                          {'Lib': regenerated}, self.registry)
+                          [(lib, regenerated)], self.registry)
 
         rewritten_text = cmake_path.read_text(encoding='utf-8')
         rewritten = parse_targets(rewritten_text)[0]
@@ -681,10 +682,9 @@ class TestDependenciesRange(unittest.TestCase):
         self.root = Path(self.tmp.name)
         self.addCleanup(self.tmp.cleanup)
         self.registry = TargetRegistry(namespace="Composer", source_root=self.root)
-        dep = self.root / 'Dep' / 'CMakeLists.txt'
-        dep.parent.mkdir(parents=True)
-        dep.write_text('cpp_library(TARGET Dep SOURCES PUBLIC "Dep/Dep.hpp")\n',
-                       encoding='utf-8')
+        self.write('Dep/Include/Dep/Dep.hpp', '')
+        dep = self.write('Dep/CMakeLists.txt',
+                         'cpp_library(TARGET Dep SOURCES PUBLIC "Dep/Dep.hpp")\n')
         parse_cmake_directory(dep, self.root, self.registry)
 
     def range_values(self, text):
@@ -706,26 +706,31 @@ class TestDependenciesRange(unittest.TestCase):
             return None
         return [token.value for token in script.tokens[found[0]:found[1]]]
 
-    def rewrite(self, text):
-        """Regenerate Lib's dependencies from `Lib.cpp`, which includes Dep.
+    def write(self, name, text):
+        path = self.root / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding='utf-8')
+        return path
+
+    def rewrite(self, text, source='#include "Dep/Dep.hpp"\n'):
+        """Regenerate the dependencies of the targets in the folder Lib.
 
         Args:
             text: Lib's CMakeLists.txt.
+            source: Lib.cpp, which includes Dep by default.
 
         Returns:
             The file as write_cmake_lists leaves it.
         """
-        cmake_path = self.root / 'Lib' / 'CMakeLists.txt'
-        cmake_path.parent.mkdir(parents=True, exist_ok=True)
-        cmake_path.write_text(text, encoding='utf-8')
-        (self.root / 'Lib' / 'Lib.cpp').write_text('#include "Dep/Dep.hpp"\n',
-                                                   encoding='utf-8')
-        (self.root / 'Lib' / 'App.cpp').write_text('', encoding='utf-8')
-        tokens, targets = parse_cmake_directory(cmake_path, self.root,
-                                                self.registry)
-        regenerated, _ = regenerate_target(targets[0], self.registry)
-        write_cmake_lists(cmake_path, tokens,
-                          {regenerated.target: regenerated}, self.registry)
+        cmake_path = self.write('Lib/CMakeLists.txt', text)
+        self.write('Lib/Lib.cpp', source)
+        self.write('Lib/App.cpp', '')
+        tokens, self.parsed = parse_cmake_directory(cmake_path, self.root,
+                                                    self.registry)
+        write_cmake_lists(
+            cmake_path, tokens,
+            [(target, regenerate_target(target, self.registry)[0]) for target in self.parsed],
+            self.registry)
         return cmake_path.read_text(encoding='utf-8')
 
     def test_every_rule_keyword_ends_the_block(self):
@@ -836,9 +841,10 @@ class TestDependenciesRange(unittest.TestCase):
             '        PUBLIC fmt::fmt Composer::Other::Messages\n'
             '        PRIVATE ws2_32 Composer::Other::Plain Composer::Gone\n)\n')
         lib = parse_targets(rewritten)[0]
-        self.assertEqual(lib.public_dependencies, ['Composer::Other::Messages', 'fmt::fmt'])
+        # What stays keeps its order, which can matter to a linker.
+        self.assertEqual(lib.public_dependencies, ['fmt::fmt', 'Composer::Other::Messages'])
         self.assertEqual(lib.private_dependencies,
-                         ['Composer::Dep::Dep', 'Composer::Other::Plain', 'ws2_32'])
+                         ['ws2_32', 'Composer::Other::Plain', 'Composer::Dep::Dep'])
 
     def test_dependencies_for_some_platforms_stay_as_declared(self):
         for words in ('WINDOWS winlib::winlib', 'LITERAL WINDOWS'):
@@ -857,8 +863,100 @@ class TestDependenciesRange(unittest.TestCase):
         cmake_path.write_text(text, encoding='utf-8')
         tokens, targets = parse_cmake_directory(cmake_path, self.root, self.registry)
         regenerated, _ = regenerate_target(targets[0], self.registry)
-        write_cmake_lists(cmake_path, tokens, {'Lib': regenerated}, self.registry)
+        write_cmake_lists(cmake_path, tokens, [(targets[0], regenerated)], self.registry)
         self.assertIn('Lib.cpp DEPENDENCIES PRIVATE Mine)', cmake_path.read_text(encoding='utf-8'))
+
+    def test_an_include_counts_however_it_is_written(self):
+        text = 'cpp_library(TARGET Lib SOURCES PRIVATE Lib.cpp DEPENDENCIES PRIVATE Composer::Dep::Dep)\n'
+        for include in ('\ufeff#include "Dep/Dep.hpp"', '#if 1\n  #  include <Dep/Dep.hpp>\n#endif',
+                        '#include "../Dep/Include/Dep/Dep.hpp"', '#import "Dep/Dep.hpp"',
+                        # An include directory can shorten the name.
+                        '#include "Dep.hpp"'):
+            stderr = io.StringIO()
+            with self.subTest(include=include), contextlib.redirect_stderr(stderr):
+                self.assertEqual(self.rewrite(text, source=include + '\n'), text)
+                self.assertEqual(stderr.getvalue(), '')
+
+    def test_a_header_that_its_library_does_not_list_counts(self):
+        text = 'cpp_library(TARGET Lib SOURCES PRIVATE Lib.cpp DEPENDENCIES PRIVATE Composer::Dep::Dep)\n'
+        self.write('Dep/Include/Dep/New.hpp', '')
+        self.assertEqual(self.rewrite(text, source='#include "Dep/New.hpp"\n'), text)
+        self.assertNotIn('DEPENDENCIES', self.rewrite(text, source='#include "Dep/Nowhere.hpp"\n'))
+
+    def test_a_precompiled_header_counts(self):
+        self.write('Lib/pch.h', '#include "Dep/Dep.hpp"\n')
+        for header in ('Dep/Dep.hpp', '<Dep/Dep.hpp>', 'pch.h'):
+            text = (f'cpp_library(TARGET Lib SOURCES PRIVATE Lib.cpp PRECOMPILE_HEADERS PRIVATE {header} '
+                    'DEPENDENCIES PRIVATE Composer::Dep::Dep)\n')
+            with self.subTest(header=header):
+                self.assertEqual(self.rewrite(text, source=''), text)
+
+    def test_nothing_is_removed_if_not_every_file_can_be_read(self):
+        self.write('Lib/hidden.h', '#include "Dep/Dep.hpp"\n')
+        for sources, source in (
+                ('Lib.cpp ${MORE}', ''), ('Lib.cpp "$<$<CONFIG:Debug>:Debug.cpp>"', ''),
+                ('Lib.cpp gone.cpp', ''), ('Lib.cpp Made', ''), ('Lib.cpp', '#include DEP_HEADER\n'),
+                ('Lib.cpp', 'import widgets;\n'), ('Lib.cpp', '#include "hidden.h"\n')):
+            text = (f'genrule(TARGET Made TOOL make.py OUTPUTS made.cpp)\n'
+                    f'cpp_library(TARGET Lib SOURCES PRIVATE {sources} DEPENDENCIES PUBLIC Composer::Dep::Dep)\n')
+            stderr = io.StringIO()
+            with self.subTest(sources=sources, source=source), contextlib.redirect_stderr(stderr):
+                self.assertEqual(self.rewrite(text, source=source), text)
+                self.assertIn('Lib: No include needs Composer::Dep::Dep, but this tool cannot tell what ',
+                              stderr.getvalue())
+
+    def test_each_of_two_calls_with_one_name_gets_its_own(self):
+        self.write('Lib/Win.cpp', '')
+        text = ('if(WIN32)\n  cpp_binary(TARGET App SOURCES Win.cpp)\nelse()\n'
+                '  cpp_binary(TARGET App SOURCES Lib.cpp)\nendif()\n')
+        self.assertEqual(self.rewrite(text),
+                         text.replace('Lib.cpp)', 'Lib.cpp DEPENDENCIES Composer::Dep::Dep)'))
+
+    def test_a_call_in_a_function_is_left_alone(self):
+        text = ('function(add_tool name)\n'
+                '  cpp_library(TARGET ${name}Lib SOURCES PRIVATE Lib.cpp)\nendfunction()\n'
+                'my_library(NAME Other)\nadd_tool(Net)\n'
+                'cpp_library(TARGET Lib SOURCES PRIVATE Lib.cpp DEPENDENCIES PRIVATE\n'
+                '  Composer::Dep::Dep Composer::Lib::NetLib Composer::Lib::Other%s)\n')
+        self.assertEqual(self.rewrite(text % ' Composer::Lib::Gone'), text.replace(
+            'PRIVATE\n  Composer::Dep::Dep Composer::Lib::NetLib Composer::Lib::Other%s',
+            'PRIVATE Composer::Dep::Dep Composer::Lib::NetLib Composer::Lib::Other'))
+
+    def test_a_comment_in_the_block_keeps_it(self):
+        for block in ('    # The order matters.\n    Composer::Gone\n', '    Composer::Gone  # Old\n'):
+            text = f'cpp_binary(\n  TARGET App\n  SOURCES Lib.cpp\n  DEPENDENCIES\n{block})\n'
+            stderr = io.StringIO()
+            with self.subTest(block=block), contextlib.redirect_stderr(stderr):
+                self.assertEqual(self.rewrite(text), text)
+                self.assertIn('App: its DEPENDENCIES hold a comment, so its dependencies are left as '
+                              'declared. Add Composer::Dep::Dep. Remove Composer::Gone.',
+                              stderr.getvalue())
+
+    def test_targets_of_a_package(self):
+        for package, targets, declared, expected in (
+                # Nothing tells the name of the target.
+                ('zlib', [], '', ''), ('zlib', [], 'ZLIB::ZLIB', 'ZLIB::ZLIB'),
+                ('openssl', [], 'OpenSSL::SSL OpenSSL::Crypto', 'OpenSSL::SSL OpenSSL::Crypto'),
+                # Any of several targets can have the header.
+                ('abseil', ['absl::strings', 'absl::status'], '', ''),
+                ('abseil', ['absl::strings', 'absl::status'], 'absl::status', 'absl::status'),
+                ('fmt', ['fmt::fmt', 'fmt::fmt-header-only'], '', 'fmt::fmt'),
+                ('fmt', ['fmt::fmt', 'fmt::fmt-header-only'], 'fmt::fmt-header-only',
+                 'fmt::fmt-header-only')):
+            with self.subTest(package=package, declared=declared):
+                self.setUp()
+                best = _select_best_target(targets, package)
+                self.registry.register_target(CppLibrary(
+                    cmake_lists_path=None, target=best, sources=[], headers=['some/header.h'],
+                    public_dependencies=[], private_dependencies=[], third_party=True,
+                    package=package, package_targets=targets,
+                    guessed=not is_certain(best, targets, package)))
+                text = 'cpp_binary(TARGET Lib SOURCES Lib.cpp%s)\n'
+                before, after = (text % (names and ' DEPENDENCIES ' + names)
+                                 for names in (declared, expected))
+                self.assertEqual(self.rewrite(before, source='#include <some/header.h>\n'), after)
+                _, found = regenerate_target(self.parsed[0], self.registry)
+                self.assertEqual(bool(found.unnamed), not expected)
 
     def test_the_header_dir_of_the_project_counts(self):
         (self.root / 'CMakeLists.txt').write_text(
@@ -947,7 +1045,7 @@ class TestDependenciesRange(unittest.TestCase):
         tokens, targets = parse_cmake_directory(cmake_path, self.root,
                                                 self.registry)
         regenerated, _ = regenerate_target(targets[0], self.registry)
-        write_cmake_lists(cmake_path, tokens, {'Schemas': regenerated},
+        write_cmake_lists(cmake_path, tokens, [(targets[0], regenerated)],
                           self.registry)
         rewritten = cmake_path.read_text(encoding='utf-8')
         self.assertNotIn('Composer::Gone', rewritten)
