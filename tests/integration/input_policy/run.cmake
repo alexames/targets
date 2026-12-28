@@ -28,7 +28,7 @@ function(expect)
 endfunction()
 
 build(Passing)
-if(result)
+if(result OR log MATCHES "Multiple include guards")
   message(FATAL_ERROR "Passing: ${log}")
 endif()
 
@@ -53,7 +53,14 @@ expect("Transitive includes leaf[.]h: [^ ]+ requires a direct PRIVATE dependency
   "WrongScope includes leaf[.]h: [^ ]+ requires a direct PUBLIC dependency on Policy::Leaf"
   "Neighbor includes undeclared[.]h: undeclared file"
   "PlainMissing includes third_party/zip/zip[.]h: [^ ]+ requires a direct dependency on zip"
-  "PlainScope includes ../third_party/zip/zip[.]h: [^ ]+ requires a direct PUBLIC dependency on zip")
+  "PlainScope includes ../third_party/zip/zip[.]h: [^ ]+ requires a direct PUBLIC dependency on zip"
+  "shadow[.]cpp:2: Shadow includes config[.]h: undeclared file [^ ]+hoarder/config[.]h[.] Declare it in SOURCES of Policy::Hoarder[.] It takes the place of [^ ]+settings/config[.]h of Policy::Settings[.]"
+  "standard[.]cpp:2: Standard includes version: [^ ]+hoarder/version takes the place of the standard header <version>"
+  "Ambiguous includes backend[.]h: ambiguous include, of [^ ]+here/backend[.]h of Policy::BackendHere or [^ ]+elsewhere/backend[.]h of Policy::BackendElsewhere"
+  "OldMissing includes old[.]h: undeclared file [^ ]+ Declare it in SOURCES[^,]*, or depend on old[.]"
+  "ByInclude includes one[.]h: undeclared file"
+  "ByOption includes one[.]h: undeclared file"
+  "UncheckedMissing includes unchecked/undeclared[.]h: undeclared file [^ ]+ Declare it in SOURCES, or depend on Unchecked::Unchecked")
 
 # Visual Studio and Xcode run no compiler launcher, so only these generators follow a compile.
 if(generator MATCHES "Ninja|Makefiles")
@@ -61,8 +68,9 @@ if(generator MATCHES "Ninja|Makefiles")
   if(NOT result)
     message(FATAL_ERROR "The violations that only a compile shows built: ${log}")
   endif()
-  expect("Command: Command: undeclared file"
-    "PlatformCompiled: PlatformCompiled: [^ ]+ is declared for another platform")
+  expect("command[.]cpp: Command includes rogue[.]h: undeclared file"
+    "compile[.]cpp: PlatformCompiled includes elsewhere[.]h: [^ ]+ is declared for another platform"
+    "pch_rogue[.]h:2: PrecompiledRogue includes rogue[.]h: undeclared file")
 endif()
 file(READ "${work}/compiler" compiler)
 if(compiler STREQUAL "GNU")
@@ -71,6 +79,16 @@ if(compiler STREQUAL "GNU")
     message(FATAL_ERROR "Expected the warning without the trace's advice: ${log}")
   endif()
 endif()
+
+# The users of a header notice that it is private now.
+execute_process(COMMAND "${CMAKE_COMMAND}" -Dmoved=ON "${work}" COMMAND_ERROR_IS_FATAL ANY)
+foreach(user MovedLabel MovedExpression MovedNative)
+  build(${user})
+  if(NOT result)
+    message(FATAL_ERROR "${user} still builds: ${log}")
+  endif()
+  expect("${user} includes moved[.]h: private file [^ ]+ belongs to Moving")
+endforeach()
 
 build(targets_audit)
 if(NOT result)

@@ -13,7 +13,9 @@ The build checks each `#include` of a project file, see `INCLUDE_CHECKS` in
 | `requires a direct PRIVATE dependency on` ... | Add the library to `DEPENDENCIES PRIVATE` of the target. It may be linked already, through another library. It still has to be listed, because the file includes it directly. |
 | `requires a direct PUBLIC dependency on` ... | The include is in a `PUBLIC` header. Add the library to `DEPENDENCIES PUBLIC`, or move the include into a `.cpp` file if the header does not need it. |
 | `requires a direct dependency on` ... | The same for a program or test, whose list is plain. |
-| `undeclared file` ... | Add the header to `SOURCES` of the target that it belongs to. |
+| `undeclared file` ... | Add the header to `SOURCES` of the target that it belongs to. If it is a leftover that hides a declared header of the same name, delete it. |
+| `ambiguous include, of` ... | Two dependencies declare a header of this name. Include it with more of its path, or depend on only one of them. |
+| `takes the place of the standard header` ... | The folder of this file is on the include path, so the compiler takes it for a header of C++ or the system. Rename it, or keep the headers in a folder without it. Windows and macOS ignore case: `VERSION` hides `<version>`. |
 | `private file` ... `belongs to` ... | It is under `SOURCES PRIVATE` of another target. Use what that target has under `PUBLIC`. Make the file `PUBLIC` only if it is meant for others. |
 | `public header includes its own private file` ... | Whoever uses the public header needs the other one, too. Move it to `PUBLIC`, or the include into a `.cpp` file. |
 | `is declared for another platform` | The file is behind a keyword such as `WINDOWS`. List it for this platform, too, or put the include into code for the other one. |

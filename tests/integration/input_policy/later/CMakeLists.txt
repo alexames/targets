@@ -1,0 +1,6 @@
+project(Later LANGUAGES CXX)
+set(files PUBLIC moved.h other.h)
+if(moved)
+  set(files PUBLIC other.h PRIVATE moved.h)
+endif()
+cpp_library(TARGET Moving SOURCE_DIR "${root}/moving" HEADER_DIR "${root}/moving" SOURCES ${files})

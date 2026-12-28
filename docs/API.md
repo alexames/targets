@@ -738,22 +738,31 @@ reason. So Targets checks every `#include` of a file in the project:
 - A target may include its own files, and the `PUBLIC` headers of its direct dependencies. The
   `PRIVATE` files of a dependency are off limits, and so are the headers of *its* dependencies,
   until the target lists them itself.
-- What you link with `target_link_libraries()` counts as well.
+- Files from `target_sources()` and libraries from `target_link_libraries()` count as well. A
+  directory under `INCLUDES` does not declare the files in it.
 - A library that no rule made, from `add_library()` or a package, declares its headers with its
-  include directories. Headers outside the project are not checked.
+  include directories. A target may also get it from its dependencies, as in plain CMake. Headers
+  outside the project are not checked.
 - A header that is declared for another platform is accepted in the code for that platform.
+- A name stands for the file that the compiler finds first. So it is an error if an undeclared file
+  hides a declared one, or if two dependencies declare the same name.
 
 A violation is an error that names the file, the line, and the target to depend on. The check has
 two parts. Before a target compiles, a scan reads its files and reports every include that breaks a
 rule, also in inactive `#if` branches. Then a compiler launcher follows each compile, which finds
 names that a macro puts together. This second part needs Ninja, or Makefiles with GCC or Clang. **All
-other builds rely on the scan**, such as those of Visual Studio, Xcode, NMake and clang-cl.
+other builds rely on the scan**: those of Visual Studio, Xcode, NMake and clang-cl, and those with
+several configurations before CMake 3.25.
 
 `cmake --build build --target targets_audit --config Release` checks all targets at once. Generate
 missing files first.
 
+Keep files with the name of a standard header out of the folders of your headers. On Windows and
+macOS, a file `VERSION` beside them is what `#include <version>` finds, even in the standard library.
+
 `targets_configure(INCLUDE_CHECKS OFF)` turns the check off, for example while a project moves to
-Targets. It catches mistakes, and is no sandbox for the tools of a build.
+Targets. `HEADER_DIR` and `SOURCE_DIR` are then open to every include. The check catches mistakes, and
+is no sandbox for the tools of a build.
 
 ### Header-only libraries
 

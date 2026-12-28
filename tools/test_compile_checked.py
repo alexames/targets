@@ -35,10 +35,10 @@ class Project(unittest.TestCase):
         fields.update(dict.fromkeys(
             ("ALIAS", "HEADER_ROOT", "SOURCE_ROOT", "PUBLIC_HEADERS", "PRIVATE_FILES", "EXPORT_HEADER",
              "OTHER_PUBLIC", "OTHER_PRIVATE", "PUBLIC_ROOTS", "PRIVATE_ROOTS", "PUBLIC_DEPS",
-             "PRIVATE_DEPS", "OTHER_DEPS"), ""))
+             "PRIVATE_DEPS", "OTHER_DEPS", "UNCERTAIN_DEPS"), ""))
         for key, value in record.items():
             entries = [value] if isinstance(value, str) else value
-            if not key.endswith("DEPS"):
+            if not key.endswith("DEPS") and key != "CHECKED":
                 entries = [str(self.root / entry) for entry in entries]
             fields[key] = ";".join(entries)
         self.fields.append(f"{kind}={name}\n" + "".join(f"{k}={v}\n" for k, v in fields.items()))
@@ -61,8 +61,10 @@ class Project(unittest.TestCase):
             f"sys.{stream}.buffer.write(pathlib.Path({output!r}).read_bytes())\n"
             "pathlib.Path('arguments.txt').write_text(repr(sys.argv[1:]), encoding='utf-8')\n"
             f"sys.exit({status})\n"))
-        return subprocess.run([*LAUNCHER, policy, target, mode, sys.executable, compiler, *arguments],
-                              cwd=self.root, capture_output=True)
+        result = subprocess.run([*LAUNCHER, policy, target, mode, sys.executable, compiler, *arguments],
+                                cwd=self.root, capture_output=True)
+        result.message = result.stderr.decode(errors="replace").replace(os.sep, "/")
+        return result
 
 
 class LauncherTest(Project):
@@ -103,6 +105,9 @@ class LauncherTest(Project):
                  b"a.cpp:1: warning: kept\nMultiple include guards may be useful for:\n"
                  + header + b"\n/usr/include/x.h\n")
         result = self.compile("A", trace)
+        self.assertEqual((result.returncode, result.stderr), (0, b"a.cpp:1: warning: kept\n"))
+        # The files in a precompiled header are not in the trace.
+        result = self.compile("A", b"a.cpp:1: warning: kept\nEn-t\xc3\xaate :\n" + header + b"\n")
         self.assertEqual((result.returncode, result.stderr), (0, b"a.cpp:1: warning: kept\n"))
 
     def test_keeps_the_trace_of_msvc(self):
@@ -157,6 +162,72 @@ class LauncherTest(Project):
         self.assertEqual(self.compile("A", trace, arguments=[f"-I{self.root.parent}"]).returncode, 1)
 
 
+    def test_names_the_include_line(self):
+        self.target("A", PRIVATE_FILES=self.file("a.cpp", '// First\n#include "sub/../lib/b.h"\n'),
+                    PRIVATE_DEPS="B")
+        self.target("B", PUBLIC_HEADERS=self.file("b.h", '#pragma once\n#include <lib/c.h>\n'))
+        b, c = str(self.root / "b.h"), self.file("lib/c.h")
+        result = self.compile("A", f". {b}\n.. {c}\n".encode(), arguments=["-c", "a.cpp"])
+        self.assertIn("b.h:2: B includes lib/c.h: undeclared file", result.message)
+        result = self.compile("A", f". {self.file('lib/b.h')}\n".encode(), arguments=["-c", "a.cpp"])
+        self.assertIn("a.cpp:2: A includes sub/../lib/b.h: undeclared file", result.message)
+
+    def test_explains_a_displaced_standard_header(self):
+        self.target("A", PRIVATE_FILES=self.file("a.cpp", "#include <cstring>\n"), PRIVATE_ROOTS=".")
+        header = self.file("string.h")
+        trace = f". {self.root.parent / 'cstring'}\n.. {header}\n".encode()
+        for status in 1, 0:
+            result = self.compile("A", trace, status=status, arguments=["-c", "a.cpp"])
+            self.assertEqual(result.returncode, 1)
+            self.assertIn("a.cpp: ", result.message)
+            self.assertIn("string.h takes the place of the standard header <string.h>", result.message)
+        # What a package includes is its own business, and so is a header that a rule offers.
+        trace = f". {self.root.parent / 'cstring'}\n.. {self.file('other.h')}\n".encode()
+        self.assertEqual(self.compile("A", trace, arguments=["-c", "a.cpp"]).returncode, 0)
+        self.target("B", PRIVATE_FILES="a.cpp", PRIVATE_DEPS="C")
+        self.target("C", PUBLIC_HEADERS="string.h")
+        trace = f". {self.root.parent / 'cstring'}\n.. {header}\n".encode()
+        self.assertEqual(self.compile("B", trace, arguments=["-c", "a.cpp"]).returncode, 0)
+
+    def test_accepts_the_files_of_automoc(self):
+        self.target("A", PRIVATE_FILES=["a.cpp", "a.h"])
+        moc = self.file("A_autogen/mocs_compilation.cpp")
+        trace = f". {moc}\n.. {self.file('a.h')}\n".encode()
+        self.assertEqual(self.compile("A", trace).returncode, 0)
+        trace = f". {moc}\n.. {self.file('b.h')}\n".encode()
+        self.assertIn(b"A includes b.h: undeclared file", self.compile("A", trace).stderr)
+
+    def test_skips_the_files_of_unchecked_rules(self):
+        self.target("A", PRIVATE_FILES="a.cpp", PRIVATE_DEPS="B")
+        self.target("B", PUBLIC_HEADERS="lib/b.h", HEADER_ROOT="lib", PUBLIC_ROOTS="lib", CHECKED="FALSE")
+        header, inner = self.root / "lib/b.h", self.file("lib/inner.h")
+        self.assertEqual(self.compile("A", f". {header}\n.. {inner}\n".encode()).returncode, 0)
+
+    def test_reads_paths_without_symbolic_links(self):
+        real = Path(self.file("real/a.h")).parent
+        link = self.root / "link"
+        if os.name == "nt":
+            subprocess.run(["cmd", "/c", "mklink", "/J", str(link), str(real)], check=True, capture_output=True)
+        else:
+            link.symlink_to(real)
+        self.target("A", PRIVATE_FILES=["link/a.cpp", "link/a.h"], PROJECT_SOURCE_DIR="link",
+                    PROJECT_BINARY_DIR="build")
+        self.assertEqual(self.compile("A", f". {real / 'a.h'}\n".encode()).returncode, 0)
+        result = self.compile("A", f". {self.file('real/b.h')}\n".encode())
+        self.assertIn("link/b.h", result.message)
+
+    @unittest.skipUnless(os.name == "nt", "Only Windows runs these files with a shell")
+    def test_runs_a_batch_file(self):
+        self.target("A")
+        check_inputs.Scan(self.map()).write_policy(str(self.root / "policy.txt"), "A")
+        for name in "wrap.cmd", "wrap per.bat":
+            self.file(name, "@echo [%~1] [%2] [%3]\n@exit /b 5\n")
+            result = subprocess.run([*LAUNCHER, "policy.txt", "A", MSVC, str(self.root / name), "a b", "c", "d&e"],
+                                    cwd=self.root, capture_output=True)
+            self.assertEqual((result.returncode, result.stderr), (5, b""))
+            self.assertIn(b'[a b] [c] ["d&e"]', result.stdout)
+
+
 class ScanTest(Project):
     @unittest.skipIf(os.name == "nt", "norm() does this on Windows")
     def test_finds_a_file_by_another_case(self):
@@ -164,7 +235,7 @@ class ScanTest(Project):
         other = self.root / "include"
         self.target("A", PUBLIC_HEADERS="Include/a.h", PUBLIC_ROOTS="Include")
         self.target("B", PRIVATE_FILES=self.file("b.cpp", '#include "a.h"\n'), HEADER_ROOT="include",
-                    PRIVATE_DEPS="A")
+                    PRIVATE_ROOTS="include", PRIVATE_DEPS="A")
         if not other.exists():
             other.mkdir()
             (other / "a.h").touch()
@@ -193,11 +264,79 @@ class ScanTest(Project):
         self.target("A", PRIVATE_FILES="a.cpp", PRIVATE_DEPS="zlib")
         self.target("B", PRIVATE_FILES="a.cpp")
         self.assertEqual(self.audit("A"), [])
-        self.assertIn("dependency on the library that provides", "".join(self.audit("B")))
+        self.assertIn("requires a direct PRIVATE dependency on fmt or zlib", "".join(self.audit("B")))
 
-    def test_ignores_comments(self):
-        text = '// #include "x.h"\n/* #include "x.h"\n*/ #include "y.h"\nconst char* s = "/*"; \n#include "z.h"\n'
-        self.assertEqual([(line, name) for line, _, name in check_inputs.includes(text)], [(3, "y.h"), (5, "z.h")])
+    def test_reads_include_lines(self):
+        for text, expected in (
+                ('// #include "x.h"\n/* #include "x.h"\n*/ #include "y.h"\nconst char* s = "/*"; \n#include "z.h"\n',
+                 [(3, "y.h"), (5, "z.h")]),
+                ('auto s = R"(\n#include "x.h"\n)";\nauto t = R"--(\n)"\n#include "x.h"\n)--";\n#include "y.h"\n',
+                 [(8, "y.h")]),
+                ("char q = '\"', r = '\\'';\n#include \"y.h\"\nint n = 1'000'000; /*\n#include \"x.h\" */\n",
+                 [(2, "y.h")]),
+                ("int n = 0x1'f; // '\n#include <y.h>\nauto c = u8'\"';\n#include <z.h>\n", [(2, "y.h"), (4, "z.h")]),
+                ('#define LONG \\\n  one \\\n  two\n#include "y.h"\n// comment \\\n#include "x.h"\n#include "z.h"\n',
+                 [(4, "y.h"), (7, "z.h")]),
+                ('#define HEADER "y.h"\n# include HEADER\n#import <z.h>\n', [(2, "y.h"), (3, "z.h")])):
+            self.assertEqual([(line, name) for line, _, name in check_inputs.includes(text)], expected, text)
+
+    def test_follows_the_order_of_the_include_path(self):
+        self.file("hoarder/config.h")
+        self.target("Hoarder", PUBLIC_HEADERS="hoarder/own.h", HEADER_ROOT="hoarder", PUBLIC_ROOTS="hoarder")
+        self.target("Settings", PUBLIC_HEADERS=self.file("settings/config.h"), PUBLIC_ROOTS="settings")
+        self.target("User", PUBLIC_HEADERS="user.h", PUBLIC_DEPS=["Hoarder", "Settings"])
+        self.file("a.cpp", "#include <config.h>\n")
+        self.target("A", PRIVATE_FILES="a.cpp", PRIVATE_DEPS=["Hoarder", "Settings"])
+        self.target("B", PRIVATE_FILES="a.cpp", PRIVATE_DEPS=["Settings", "Hoarder"])
+        self.target("C", PRIVATE_FILES="a.cpp", PRIVATE_DEPS=["User", "Settings"])
+        for target in "A", "C":
+            problem = "".join(self.audit(target))
+            self.assertIn("hoarder/config.h. Declare it in SOURCES of Hoarder. It takes the place of", problem)
+            self.assertIn("settings/config.h of Settings.", problem)
+        self.assertEqual(self.audit("B"), [])
+
+    def test_names_a_file_in_the_place_of_a_standard_header(self):
+        self.file("lib/version")
+        self.file("a.cpp", "#include <vector>\n#include <version>\n")
+        self.target("Lib", PUBLIC_HEADERS="lib/lib.h", HEADER_ROOT="lib", PUBLIC_ROOTS="lib")
+        self.target("A", PRIVATE_FILES="a.cpp", PRIVATE_DEPS="Lib")
+        self.target("B", PRIVATE_FILES="a.cpp")
+        problems = self.audit("A")
+        self.assertEqual(len(problems), 1)
+        self.assertRegex(problems[0], "a.cpp:2: A includes version: .*lib/version takes the place of the standard")
+        self.assertEqual(self.audit("B"), [])
+
+    def test_asks_which_of_two_files_is_meant(self):
+        self.file("a.cpp", "#include <backend.h>\n")
+        for name in "Here", "There":
+            self.target(name, PUBLIC_HEADERS=self.file(f"{name}/backend.h"), PUBLIC_ROOTS=name)
+        self.target("A", PRIVATE_FILES="a.cpp", PRIVATE_DEPS=["Here", "There"])
+        # An expression chooses between these two.
+        self.target("B", PRIVATE_FILES="a.cpp", PRIVATE_DEPS=["Here", "There"], UNCERTAIN_DEPS="There")
+        self.assertRegex("".join(self.audit("A")),
+                         "ambiguous include, of .*Here/backend.h of Here or .*There/backend.h of There")
+        self.assertEqual(self.audit("B"), [])
+
+    def test_knows_the_code_of_other_platforms(self):
+        self.file("a.cpp", "#ifdef _WIN32\n#include <windows_api.h>\n#endif\n")
+        self.target("Api", PUBLIC_HEADERS=self.file("api/windows_api.h"), PUBLIC_ROOTS="api")
+        self.target("A", PRIVATE_FILES="a.cpp", OTHER_DEPS="Api")
+        self.target("B", PRIVATE_FILES="a.cpp")
+        self.target("C", PRIVATE_FILES=self.file("c.cpp", '#include "c_windows.h"\n'),
+                    OTHER_PRIVATE=self.file("c_windows.h"))
+        self.target("D", PRIVATE_FILES=self.file("d.cpp", '#include "c_windows.h"\n'))
+        self.assertEqual(self.audit("A"), [])
+        self.assertIn("requires a direct PRIVATE dependency on Api", "".join(self.audit("B")))
+        self.assertEqual(self.audit("C"), [])
+        self.assertIn("private file", "".join(self.audit("D")))
+
+    def test_offers_both_remedies_where_folders_meet(self):
+        self.file("lib/stray.h")
+        self.file("a.cpp", "#include <stray.h>\n")
+        self.target("plain", "plain", PUBLIC_ROOTS="lib")
+        self.target("Lib", PUBLIC_HEADERS="lib/lib.h", HEADER_ROOT="lib", PUBLIC_ROOTS="lib")
+        self.target("A", PRIVATE_FILES="a.cpp", PRIVATE_DEPS="Lib")
+        self.assertIn("Declare it in SOURCES of Lib, or depend on plain.", "".join(self.audit("A")))
 
 
 if __name__ == "__main__":

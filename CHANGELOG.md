@@ -73,9 +73,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   tree is outside the source tree, and diagnostics, `__FILE__` and `compile_commands.json` name
   the real file (#146).
 - The include checks take account of headers and dependencies declared for other platforms
-  (#148), of libraries that plain CMake or a package provides inside the project (#149) and of
-  dependencies added with `target_link_libraries()`. A changed target is checked again together
-  with its direct dependents, not the whole project.
+  (#148), of libraries that plain CMake or a package provides inside the project (#149), and of what
+  `target_link_libraries()` and `target_sources()` add. A changed target is checked again together
+  with those that depend on it, not the whole project.
+- The include checks look up names in the order of the compiler. They report an undeclared file that
+  hides a declared header or one of the standard library, and name the file and line of an include.
 - Compiles start faster. The include check reads a small policy per target and skips the virtual
   environment or Microsoft Store alias in front of `TARGETS_PYTHON`, and ccache 4.8 and later
   gets its settings without a second process (#151).
@@ -113,7 +115,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `SOVERSION` works without `VERSION`. It used to be ignored.
 - `PROPERTIES` takes values that are empty or lists, such as `PROPERTIES PREFIX ""`. They used to be an
   error or to end up as another property.
-- Precompiled headers no longer fail the include check on Windows with Ninja (#147).
+- Precompiled headers no longer fail the include check on Windows with Ninja (#147), and neither do the
+  files of `AUTOMOC`.
+- The include check understands raw strings, quote characters and continued lines.
 - The include check no longer prints GCC's advice about include guards (#150).
 - MSVC builds under a path with non-ASCII characters no longer fail the include check.
 - The include check accepts a file by another case where the file system does, also on Windows drives

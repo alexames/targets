@@ -22,6 +22,8 @@ endfunction()
 # project's own scripts run with it. The scripts of this package need nothing but the standard
 # library, so they skip whatever stands in front of the interpreter: virtual environments,
 # version managers and the Microsoft Store each start one more process for every compile.
+#
+# With OPTIONAL, out is empty if there is none.
 function(_targets_python out)
   set(doc "Python 3.8 or newer, for the include checks and the generators")
   find_program(TARGETS_PYTHON NAMES python3 python NO_CMAKE_FIND_ROOT_PATH DOC "${doc}")
@@ -47,7 +49,10 @@ function(_targets_python out)
   if(NOT python)
     _targets_probe_python(python "${TARGETS_PYTHON}")
   endif()
-  if(NOT python)
+  if(NOT python AND ARGN STREQUAL "OPTIONAL")
+    set(${out} "" PARENT_SCOPE)
+    return()
+  elseif(NOT python)
     message(FATAL_ERROR
       "Targets needs Python 3.8 or newer for its include checks and generators, but "
       "TARGETS_PYTHON is '${TARGETS_PYTHON}', which does not run it. Install Python, or set "

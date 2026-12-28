@@ -6,6 +6,9 @@ This starts once per compile, so it imports only os and sys. <policy> is what ch
 wrote for the target: its own record and those of the targets whose headers it can reach. An
 include that the policy does not allow is judged again by the map of the whole project, which
 either names the problem or clears it.
+
+An error of the compiler gets an explanation if a file of the project took the place of a standard
+header.
 """
 import os
 import sys
@@ -26,13 +29,17 @@ def values(record, key):
 
 
 class Policy:
-    """Who declares each file, and which targets each target may include."""
+    """Who declares each file, and which targets each target may include.
+
+    The records describe the targets of the rules. The plain ones are the other libraries, whose
+    include directories stand for the files that they provide.
+    """
 
     def __init__(self, filename, clean=norm):
         self.records = {}
         self.plain = {}
         self.clean = clean
-        header = record = {}
+        self.header = record = {}
         with open(filename, encoding="utf-8", errors="surrogateescape") as lines:
             for line in lines:
                 key, _, value = line.rstrip("\n").partition("=")
@@ -42,15 +49,20 @@ class Policy:
                     record = self.plain[value] = {}
                 else:
                     record[key] = value
-        self.map = header.get("map", filename)
+        self.map = self.header.get("map", filename)
         self.owners = {}
         for target, record in self.records.items():
             for scope, key in (("PRIVATE", "PRIVATE_FILES"), ("PUBLIC", "PUBLIC_HEADERS"),
                                ("PUBLIC", "EXPORT_HEADER")):
+                if record.get("TYPE") == "EXECUTABLE":
+                    scope = "PRIVATE"  # Nothing links a program, whichever list its header is in.
                 for path in values(record, key):
                     self.owners.setdefault(clean(path), {})[target] = scope
 
     def canonical(self, path):
+        return path
+
+    def show(self, path):
         return path
 
     def project(self, target):
@@ -59,9 +71,14 @@ class Policy:
         return tuple(self.clean(record[key]) + os.sep
                      for key in ("PROJECT_SOURCE_DIR", "PROJECT_BINARY_DIR"))
 
-    def deps(self, target, public):
+    def links(self, target, public):
+        """The direct dependencies of a target, or of its consumers."""
         found = values(self.records[target], "PUBLIC_DEPS")
-        return found if public else found + values(self.records[target], "PRIVATE_DEPS")
+        return found if public else values(self.records[target], "PRIVATE_DEPS") + found
+
+    def allowed(self, target, public):
+        """The targets whose headers a file may include."""
+        return self.links(target, public)
 
     def check(self, target, public, path):
         """Return why target may not include a file, or None when it may."""
@@ -71,38 +88,52 @@ class Policy:
     def judge(self, target, public, path, owners):
         if target in owners:
             if public and owners[target] == "PRIVATE":
-                return f"public header includes its own private file {path}"
+                return f"public header includes its own private file {self.show(path)}"
             return None
         exposed = [owner for owner in owners if owners[owner] == "PUBLIC"]
         if not exposed:
-            return f"private file {path} belongs to {', '.join(sorted(owners))}"
-        if not set(exposed).isdisjoint(self.deps(target, public)):
+            return f"private file {self.show(path)} belongs to {', '.join(sorted(owners))}"
+        if not set(exposed).isdisjoint(self.allowed(target, public)):
             return None
-        labels = [self.records[owner].get("ALIAS") or owner for owner in sorted(exposed)]
-        return self.missing(target, public, path, " or ".join(labels))
+        return self.missing(target, public, path, " or ".join(map(self.label, sorted(exposed))))
+
+    def label(self, target):
+        return self.records.get(target, {}).get("ALIAS") or target
 
     def missing(self, target, public, path, label):
         kind = "PUBLIC dependency" if public else "PRIVATE dependency"
         if self.records[target].get("TYPE") == "EXECUTABLE":
             kind = "dependency"
-        return f"{path} requires a direct {kind} on {label}"
+        return f"{self.show(path)} requires a direct {kind} on {label}"
 
     def unowned(self, target, public, path):
-        return f"undeclared file {path}. Declare it in SOURCES."
+        """Return why target may not include a file that no rule declares, or None when it may."""
+        if self.provided(target, path):
+            return None
+        length = self.closest(path, self.plain.values())
+        if length and length >= self.closest(path, self.records.values()):
+            return None
+        return f"undeclared file {self.show(path)}"
+
+    def generated(self, target, path):
+        """Whether CMake wrote a file on behalf of a target, whose own includes are in it."""
+        folders = path.split(os.sep)
+        return CMAKE_FILES in folders or os.path.normcase(f"{target}_autogen") in folders
 
     def provided(self, target, path):
         """Whether CMake or a package manager put a file below the project."""
         for root in self.project(target):
             if path.startswith(root):
-                folders = path[len(root):].split(os.sep)[:-1]
-                return CMAKE_FILES in folders or any(name in folders for name in PACKAGES)
+                inner = path[len(root):]
+                return self.generated(target, inner) or any(name in inner.split(os.sep)[:-1]
+                                                            for name in PACKAGES)
         return False
 
-    def closest(self, path, records):
+    def closest(self, path, records, keys=("HEADER_ROOT", "SOURCE_ROOT", "PUBLIC_ROOTS", "PRIVATE_ROOTS")):
         """The length of the longest include directory of any record that holds a file."""
         longest = 0
         for record in records:
-            for key in ("HEADER_ROOT", "SOURCE_ROOT", "PUBLIC_ROOTS", "PRIVATE_ROOTS"):
+            for key in keys:
                 for root in values(record, key):
                     root = self.clean(root)
                     if len(root) > longest and path.startswith(root + os.sep):
@@ -110,9 +141,9 @@ class Policy:
         return longest
 
 
-def quote(argument):
-    """Quote one argument the way the Microsoft C runtime reads a command line."""
-    if argument and not any(character in argument for character in ' \t"'):
+def quote(argument, special=""):
+    """Quote one argument as the Microsoft C runtime reads a command line."""
+    if argument and not any(character in argument for character in ' \t"' + special):
         return argument
     result, slashes = '"', 0
     for character in argument:
@@ -126,11 +157,15 @@ def quote(argument):
 
 def spawn(command):
     """Start a program on Windows, where the standard streams are inherited."""
-    program, arguments = command[0], [quote(item) for item in command]
+    program = command[0]
     if not os.path.dirname(program):
         import shutil  # spawnv does not search PATH.
         program = shutil.which(program) or program
-    return os.spawnv(os.P_NOWAIT, program, arguments)
+    if program.lower().endswith((".bat", ".cmd")):
+        # Windows runs these with the shell, which removes the outer quotes of what follows /c.
+        line = " ".join(quote(item, "&|<>^()") for item in command)
+        return os.spawnv(os.P_NOWAIT, os.environ["COMSPEC"], ["cmd.exe", "/d", "/s", "/c", f'"{line}"'])
+    return os.spawnv(os.P_NOWAIT, program, [quote(item) for item in command])
 
 
 def run(command, descriptor):
@@ -174,11 +209,16 @@ def decode(name):
 
 
 def trace(policy, target, mode, output):
-    """Split compiler output into the text to print and the project's (includer, file) pairs."""
+    """Split compiler output into the text to print and (includer, file) pairs.
+
+    The files are those of the project. The includer is empty for the file that is compiled, and
+    None for one outside of the project. Such a file has a pair only for what a rule does not offer.
+    """
     msvc = mode.startswith("msvc:")
     prefix = mode[5:] or "Note: including file: "
     prefixes = {prefix.encode(), prefix.encode("oem", "replace")} if os.name == "nt" else {prefix.encode()}
     project = policy.project(target)
+    real = [entry.split("|") for entry in values(policy.records[target], "REAL_DIRS")]
     known = {}  # Path as the compiler spells it -> path, or None outside the project
     lines = []
     edges = {}
@@ -200,28 +240,35 @@ def trace(policy, target, mode, output):
         name = name.strip()
         if name not in known:
             path = norm(os.path.abspath(decode(name)))
+            for resolved, spelled in real:
+                if path.startswith(resolved):
+                    path = spelled + path[len(resolved):]
+                    break
             known[name] = path if path in policy.owners or path.startswith(project) else None
         path = known[name]
         del stack[level:]
         includer = stack[-1] if stack else ""
         stack.append(path)
-        if path is not None and includer is not None:
-            edges[includer, path] = None
+        if path is None:
+            continue
+        if includer is None:
+            owners = policy.owners.get(path, {})
+            if target in owners or "PUBLIC" in owners.values():
+                continue
+        edges[includer, path] = None
     if not msvc:
-        # GCC ends its trace with a heading and the files that lack an include guard.
-        for index, line in enumerate(lines):
-            if line.strip() in known:
-                lines[index] = b""
-                if index and lines[index - 1]:
-                    lines[index - 1] = b""
+        # GCC ends its trace with a heading and the files that lack an include guard. Those of a
+        # precompiled header are only there.
+        end = len(lines)
+        while end and (lines[end - 1].strip() in known or os.path.isfile(lines[end - 1].strip())):
+            end -= 1
+        if end < len(lines):
+            del lines[max(end - 1, 0):]
     return b"".join(lines), list(edges)
 
 
-def include_dirs(command):
-    """The include directories that a compile command names."""
-    flags = ("-isystem", "-iquote", "-idirafter", "-imsvc", "-external:I", "-I")
-    if os.name == "nt":
-        flags += ("/external:I", "/I")
+def expand(command):
+    """The arguments of a compile command, with those in response files."""
     arguments = []
     for argument in command:
         if argument.startswith("@") and os.path.isfile(argument[1:]):
@@ -230,6 +277,14 @@ def include_dirs(command):
                 arguments += shlex.split(file.read().replace("\\", "/"))
         else:
             arguments.append(argument)
+    return arguments
+
+
+def include_dirs(command):
+    """The include directories that a compile command names."""
+    flags = ("-isystem", "-iquote", "-idirafter", "-imsvc", "-external:I", "-I")
+    flags += ("/external:I", "/I") if os.name == "nt" else ("-iframework", "-F")
+    arguments = expand(command)
     dirs = []
     for index, argument in enumerate(arguments):
         for flag in flags:
@@ -241,32 +296,37 @@ def include_dirs(command):
 
 
 def violations(policy, target, edges, command):
-    """Judge the includes of one compile."""
-    problems = set()
+    """Return an (includer, file, target, problem) for each include that a compile may not have."""
+    problems = {}
     dirs = None
     for includer, path in edges:
-        includer, path = policy.canonical(includer), policy.canonical(path)
+        path = policy.canonical(path)
+        if includer is None:
+            if path in policy.owners or policy.unowned(target, False, path):
+                problems[None, path, target, "hides a standard header"] = None
+            continue
+        includer = policy.canonical(includer)
         owners = policy.owners.get(includer, {})
-        if not includer or target in owners or CMAKE_FILES in includer.split(os.sep):
+        if not includer or target in owners or policy.generated(target, includer):
             owners = {target: owners.get(target)}
-        elif not owners:
-            continue  # Inside a file that no rule declares.
+        elif any(policy.records[owner].get("CHECKED") == "FALSE" for owner in owners):
+            continue
+        # The scan judges every target that declares the includer. Here, one that may include
+        # the file is enough, because the compile does not show which of them it went through.
+        # A file that no rule declares may include anything.
+        issues = [(owner, policy.check(owner, owners[owner] == "PUBLIC", path)) for owner in owners]
+        if not issues or not all(issue for _, issue in issues):
+            continue
         if path not in policy.owners:
-            if policy.provided(target, path):
-                continue
-            # A plain CMake target or a package can provide the file. The closest include
-            # directory decides, so one that covers the whole project hides no undeclared file.
+            # The map does not know every directory that a plain library adds. The closest one
+            # decides, so one that covers the whole project hides no undeclared file.
             if dirs is None:
                 dirs = include_dirs(command)
             closest = max((len(root) for root in dirs if path.startswith(root + os.sep)), default=0)
             if closest > policy.closest(path, policy.records.values()):
                 continue
-        # The scan judges every target that declares the includer. Here, one that may include
-        # the file is enough, because the compile does not show which of them it went through.
-        issues = [(owner, policy.check(owner, owners[owner] == "PUBLIC", path)) for owner in owners]
-        if all(issue for _, issue in issues):
-            problems.add(f"{includer or target}: {issues[0][0]}: {issues[0][1]}")
-    return sorted(problems)
+        problems[(includer, path, *issues[0])] = None
+    return list(problems)
 
 
 def main(filename, target, mode, *command):
@@ -280,16 +340,16 @@ def main(filename, target, mode, *command):
     stream = sys.stdout if msvc else sys.stderr
     stream.buffer.write(text)
     stream.flush()
-    if status:
-        return status
-    problems = violations(policy, target, edges, command)
-    if problems:
+    if status:  # Whatever else is wrong can wait.
+        edges = [edge for edge in edges if edge[0] is None]
+    if violations(policy, target, edges, command):
         sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-        from check_inputs import Inputs
-        problems = violations(Inputs(policy.map), target, edges, command)
-    if problems:
-        return "Targets include violations:\n" + "\n".join(problems)
-    return 0
+        from check_inputs import explain
+        problems = explain(policy.map, target, edges, command)
+        if problems:
+            sys.stderr.write("Targets include violations:\n" + "\n".join(problems) + "\n")
+            return status or 1
+    return status
 
 
 if __name__ == "__main__":
