@@ -1533,6 +1533,9 @@ add_test(NAME embedding COMMAND "${CMAKE_COMMAND}" "-Drepo=${PROJECT_SOURCE_DIR}
 add_test(NAME packaging COMMAND "${CMAKE_COMMAND}" "-Drepo=${PROJECT_SOURCE_DIR}"
   "-Dwork=${CMAKE_CURRENT_BINARY_DIR}/packaging"
   -P "${CMAKE_CURRENT_LIST_DIR}/integration/packaging/run.cmake")
+add_test(NAME package_details COMMAND "${CMAKE_COMMAND}" "-Drepo=${PROJECT_SOURCE_DIR}"
+  "-Dwork=${CMAKE_CURRENT_BINARY_DIR}/package_details"
+  -P "${CMAKE_CURRENT_LIST_DIR}/integration/package_details/run.cmake")
 add_error_test(packaging_errors nothing "requires NAME, and LIBRARIES, BINARIES, FILES")
 add_error_test(packaging_errors unknown_provider "Name the package under DEPENDENCIES, as in \"<package>")
 add_error_test(packaging_errors bad_dependency "invalid entry 'a[)]message[(]b' under DEPENDENCIES")
@@ -1566,6 +1569,14 @@ add_error_test(packaging_errors own_cpack "calls include[(]CPack[)] itself")
 add_error_test(packaging_errors two_distributions "is the second distribution of this build")
 add_error_test(packaging_errors unknown_distribution "The packages so far: Engine")
 add_error_test(packaging_errors absolute_library "other.lib in INTERFACE_LINK_LIBRARIES")
+add_error_test(packaging_errors unknown_component
+  "nothing is installed with the component Tool. The components of this build: Runtime")
+add_error_test(packaging_errors version "has the VERSION v1.2. find_package[(][)] compares numbers")
+add_error_test(packaging_errors name_of_targets "These consist of letters, digits and")
+add_error_test(packaging_errors own_module "they do not have the FindOdd.cmake of this project")
+if(CMAKE_VERSION VERSION_GREATER_EQUAL 3.21)
+  add_error_test(packaging_errors scan_nothing "need. This call has none")
+endif()
 
 add_test(NAME target_creation COMMAND "${CMAKE_COMMAND}"
   -P "${CMAKE_CURRENT_LIST_DIR}/unit/test_target_creation.cmake")

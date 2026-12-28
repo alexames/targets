@@ -1,0 +1,33 @@
+# Details of packages. Each directory is a project of its own. run.cmake writes the sources: for a
+# library X, X.cpp and include/X.h with a function of that name.
+cmake_minimum_required(VERSION 3.20)
+project(Details VERSION 3.1 LANGUAGES CXX)
+include("${repo}/cmake/Targets.cmake")
+targets_configure(SOURCE_ROOT .)
+set(places SOURCE_DIR "${CMAKE_SOURCE_DIR}" HEADER_DIR "${CMAKE_SOURCE_DIR}/include")
+
+# After the first build, the folder exists. It still comes from the rule.
+genrule(TARGET Pages TOOL make_pages.cmake INPUTS book.txt OUTPUT_DIRECTORIES pages
+  ARGUMENTS "-Dfrom=<INPUT>" "-Dto=<OUTPUT_DIRECTORY>")
+cpp_binary(TARGET Reader SOURCES main.cpp DATA links/file.txt links/folder PROPERTIES INSTALL_RPATH "")
+
+# Two calls describe one package.
+set(archives ARCHIVES ZIP)
+if(mode STREQUAL "distribution")
+  set(archives "")
+  targets_distribution(NAME Everything VERSION 7.0 COMPONENTS Runtime Tools GENERATORS TGZ
+    VENDOR "The Vendor" CONTACT "The \"Contact\"" DESCRIPTION "What it is; and more"
+    LICENSE LICENSE README README)
+endif()
+targets_package(NAME Details BINARIES Reader LICENSE LICENSE README README)
+targets_package(NAME Details DIRECTORIES "${CMAKE_CURRENT_BINARY_DIR}/pages" "~drafts" ${archives})
+targets_package_files(PACKAGE Details COMPONENT Tools DESTINATION extra
+  DIRECTORIES docs PROGRAMS script.sh EXCLUDE "*.tmp")
+get_target_property(rpath Reader INSTALL_RPATH)
+if(NOT rpath STREQUAL "")
+  message(SEND_ERROR "Reader wants no INSTALL_RPATH, but has ${rpath}")
+endif()
+
+foreach(part headers two needs parts names embedding left_out cycle)
+  add_subdirectory(${part})
+endforeach()

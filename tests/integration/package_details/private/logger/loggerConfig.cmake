@@ -1,0 +1,6 @@
+include(CMakeFindDependencyMacro)
+find_dependency(format CONFIG)
+if(NOT TARGET logger::logger)
+  add_library(logger::logger INTERFACE IMPORTED)
+  set_target_properties(logger::logger PROPERTIES INTERFACE_COMPILE_DEFINITIONS HAS_LOGGER=1)
+endif()

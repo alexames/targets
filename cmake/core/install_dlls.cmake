@@ -26,6 +26,7 @@ function(_targets_install_dlls context folder files dlls search excluded own com
     list(APPEND folders "${directory}")
   endforeach()
   list(REMOVE_DUPLICATES folders)
+  string(TOLOWER "${excluded}" excluded_names)  # That is how CMake compares the names of DLLs.
   set(system "[/\\\\][Ww][Ii][Nn][Dd][Oo][Ww][Ss][/\\\\][Ss][Yy][Ss][Tt][Ee][Mm]32[/\\\\]")
   file(GET_RUNTIME_DEPENDENCIES
     LIBRARIES ${files}
@@ -33,7 +34,7 @@ function(_targets_install_dlls context folder files dlls search excluded own com
     RESOLVED_DEPENDENCIES_VAR found
     UNRESOLVED_DEPENDENCIES_VAR missing
     CONFLICTING_DEPENDENCIES_PREFIX copies
-    PRE_EXCLUDE_REGEXES "^api-ms-" "^ext-ms-" ${excluded}
+    PRE_EXCLUDE_REGEXES "^api-ms-" "^ext-ms-" ${excluded_names}
     # Windows comes without the runtime library of the compiler.
     POST_INCLUDE_REGEXES
       "[/\\\\]([Mm][Ss][Vv][Cc][Pp]|[Vv][Cc][Rr][Uu][Nn][Tt][Ii][Mm][Ee])[0-9][^/\\\\]*$"

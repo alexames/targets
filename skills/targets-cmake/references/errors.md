@@ -25,6 +25,10 @@ The build checks each `#include` of a project file, see `INCLUDE_CHECKS` in
 | Message | What to do |
 | --- | --- |
 | `unrecognized argument(s)`, `unexpected arguments` | A misspelled argument, or a second value for one that takes a single value. Check the version of Targets if the argument is in this skill. |
+| `which is probably meant as the keyword` ... | Correct the word. If it is a value, write `LITERAL` in front of it. |
+| `there is a target of that name already` | The name of a target is unique in the whole build. Choose another one. |
+| `as data, which does not exist` | Check the path, which is relative to the `CMakeLists.txt`. If a rule makes the file, move that rule up. |
+| `both have a test called` ... | CTest tells tests apart by their names alone. Rename one of them. |
 | `Nothing links an executable, so its lists take no visibility` | Remove `PUBLIC` and `PRIVATE` from this `cpp_binary()` or `cpp_test()`. |
 | `ahead of the first PUBLIC or PRIVATE` | Put one of them in front of the first entry of a library's list. |
 | `offers consumers nothing` | The library has no public file, dependency or setting, and nothing to compile. Usually its sources are missing. |
@@ -53,7 +57,7 @@ The build checks each `#include` of a project file, see `INCLUDE_CHECKS` in
 | Message | What to do |
 | --- | --- |
 | `which requires unexported target` ... | An installed library links a library of the project that is not installed. Add it to `LIBRARIES`. |
-| `but it is not known which package that comes from` | Find the package with `targets_configure(DEPENDENCIES "fmt CONFIG")`, or name it under `DEPENDENCIES` of `targets_package()`. |
+| `it is not known which package that comes from` | Find the package with `targets_configure(DEPENDENCIES "fmt CONFIG")`, or name it under `DEPENDENCIES` of `targets_package()`. |
 | `but no PUBLIC include directory of the library holds it` | A public header is outside of `HEADER_DIR`. Move it, or add its directory to `INCLUDES PUBLIC`. |
 | `which has INSTALL or EXPORT and so belongs to the package` ... | Remove `INSTALL` or `EXPORT` from the rule, or give `targets_package()` the `NAME` of the project. |
 | `has two files for` ... | Two programs have different `DATA` files of one name. Give each a folder with `INTO` in `targets_package()`. |
