@@ -176,8 +176,8 @@ The arguments mean the same as for [`cpp_library()`](#cpp_library), with these d
 - All files are relative to `SOURCE_DIR`, headers too.
 - `DATA` is copied beside the program. It finds the files by their relative names when it is started
   in its own folder.
-- `WORKING_DIRECTORY` and `COMMAND_ARGUMENTS` are for the debugger of Visual Studio. The arguments are
-  one text: `"--level 3"`.
+- `WORKING_DIRECTORY` and `COMMAND_ARGUMENTS` are for the debugger of Visual Studio. The default is the
+  folder of the program, as in other IDEs. The arguments are one text: `"--level 3"`.
 
 On Windows, the DLLs that a program needs are [copied beside it](#shared-libraries-on-windows).
 

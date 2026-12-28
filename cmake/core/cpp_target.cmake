@@ -521,11 +521,11 @@ macro(_targets_parse_cpp_rule START TYPE OWN_OPTIONS OWN_VALUES OWN_LISTS)
     FOLDER                    # IDE folder path (default: derived from NAMESPACE_ROOT)
     SOURCE_DIR                # Source directory (default: CMAKE_CURRENT_LIST_DIR)
     HEADER_DIR                # Header directory (default: CMAKE_CURRENT_LIST_DIR/Include)
-    WORKING_DIRECTORY         # Debugger working directory (executables only)
+    WORKING_DIRECTORY         # Debugger working directory (default: that of the executable)
     COMMAND_ARGUMENTS         # Debugger command arguments (executables only)
     CXX_STANDARD              # C++ standard (default: 23)
     VERSION                   # Semantic version, e.g. "1.2.3" (libraries only)
-    SOVERSION                 # ABI version (libraries only, with VERSION)
+    SOVERSION                 # ABI version (libraries only)
     UNITY_BUILD_BATCH_SIZE    # Files per unity chunk (default: 16)
     NAMESPACE_ROOT            # Root for namespace generation (default: PROJECT_SOURCE_DIR/Source)
     WARNINGS                  # Opt-in warning level: off | default | strict
@@ -1104,19 +1104,21 @@ function(_targets_add_cpp_target rule)
     set_property(TARGET ${args_TARGET} PROPERTY TARGETS_HEADER_ONLY FALSE)
   endif()
 
-  if(args_TYPE STREQUAL "LIBRARY" AND NOT "${args_VERSION}" STREQUAL "")
-    set_target_properties(${args_TARGET} PROPERTIES VERSION "${args_VERSION}")
-    if(NOT "${args_SOVERSION}" STREQUAL "")
-      set_target_properties(${args_TARGET} PROPERTIES SOVERSION "${args_SOVERSION}")
-    endif()
+  if(args_TYPE STREQUAL "LIBRARY")
+    foreach(key VERSION SOVERSION)
+      if(NOT "${args_${key}}" STREQUAL "")
+        set_property(TARGET ${args_TARGET} PROPERTY ${key} "${args_${key}}")
+      endif()
+    endforeach()
   endif()
 
-  if(args_TYPE STREQUAL "EXECUTABLE" AND args_WORKING_DIRECTORY)
-    set_target_properties(
-      ${args_TARGET}
-      PROPERTIES
-        VS_DEBUGGER_WORKING_DIRECTORY "${args_WORKING_DIRECTORY}"
-    )
+  if(args_TYPE STREQUAL "EXECUTABLE")
+    # Start where the DATA is, as other IDEs do.
+    if(NOT args_WORKING_DIRECTORY)
+      set(args_WORKING_DIRECTORY "$<TARGET_FILE_DIR:${args_TARGET}>")
+    endif()
+    set_property(TARGET ${args_TARGET} PROPERTY
+      VS_DEBUGGER_WORKING_DIRECTORY "${args_WORKING_DIRECTORY}")
   endif()
 
   if(args_TYPE STREQUAL "EXECUTABLE" AND args_COMMAND_ARGUMENTS)

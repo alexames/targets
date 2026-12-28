@@ -158,6 +158,14 @@ elseif(SCENARIO STREQUAL "data_stage")
   if(NOT TARGET DataStageApp)
     message(FATAL_ERROR "data_stage: DataStageApp target was not created")
   endif()
+  # The debugger of Visual Studio starts the program where its data is.
+  cpp_binary(TARGET ElsewhereApp SOURCE_DIR "${CMAKE_CURRENT_BINARY_DIR}" SOURCES "${_src}"
+    WORKING_DIRECTORY "C:/elsewhere")
+  get_property(_folder TARGET DataStageApp PROPERTY VS_DEBUGGER_WORKING_DIRECTORY)
+  get_property(_elsewhere TARGET ElsewhereApp PROPERTY VS_DEBUGGER_WORKING_DIRECTORY)
+  if(NOT _folder STREQUAL "$<TARGET_FILE_DIR:DataStageApp>" OR NOT _elsewhere STREQUAL "C:/elsewhere")
+    message(FATAL_ERROR "data_stage: the debugger starts in ${_folder} and ${_elsewhere}")
+  endif()
   message(FATAL_ERROR "DATA_STAGE_OK: DATA file + directory staging wired")
 
 elseif(SCENARIO STREQUAL "header_only")
