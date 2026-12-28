@@ -12,7 +12,7 @@
 
 | If your project | then |
 | --- | --- |
-| asks for `find_package(Targets 0.15 ...)` | ask for 0.16. Before 1.0, a version of Targets satisfies only requests for the same minor version. |
+| uses something that is new in 0.16 | ask for that version: `find_package(Targets 0.16 CONFIG REQUIRED)`. A request for 0.15 finds it, too. |
 | has `PRIVATE` in a `cpp_binary()` or `cpp_test()` | delete the word. These lists are [plain](API.md#public-and-private). This works with 0.15.0, too. |
 | sets `CMAKE_CXX_STANDARD` | check that it is the one you want. The rules used to ignore it and to compile as C++23. |
 | installs data or shared libraries of a program itself | remove those `install()` rules if the program has `INSTALL`. See [packages](#packages). |
@@ -57,9 +57,8 @@ The schema rules and `embed_binary()` work the same way now:
 
 ### Packages
 
-- The packages of your project follow the same rule as Targets: before 1.0, they satisfy only requests
-  for the same minor version. `COMPATIBILITY SameMajorVersion` in `targets_package()` keeps the former
-  rule.
+- Before 1.0, a package satisfies only requests for the same minor version: 1.2 for 1.0, but not 0.2 for
+  0.1. `COMPATIBILITY SameMajorVersion` in `targets_package()` keeps the former rule.
 - `INSTALL` on a program also installs its `DATA` and the shared libraries that it needs.
 - What `INSTALL` and `EXPORT` install has the components `Runtime` and `Development`. It had none.
 - The config finds external packages by itself. Remove `find_dependency()` calls that you added, or

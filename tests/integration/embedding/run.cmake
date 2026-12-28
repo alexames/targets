@@ -15,14 +15,12 @@ run("${CMAKE_COMMAND}" -S "${repo}" -B "${work}/targets" -DTARGETS_BUILD_EXAMPLE
   -DTARGETS_BUILD_TESTS=OFF)
 run("${CMAKE_COMMAND}" --install "${work}/targets" --config Release --prefix "${work}/prefix")
 include("${repo}/cmake/TargetsVersion.cmake")
+# A project gets this version or a later one with the same major number.
 string(REGEX MATCH "^([0-9]+)[.]([0-9]+)" version "${TARGETS_VERSION}")
-set(refused 99.0)
-if(CMAKE_MATCH_1 EQUAL 0)
-  # Before 1.0, each minor version stands for itself.
-  math(EXPR before "${CMAKE_MATCH_2}-1")
-  math(EXPR after "${CMAKE_MATCH_2}+1")
-  set(refused "0.${before}\\;0.${after}\\;1.0")
-endif()
+math(EXPR major "${CMAKE_MATCH_1}+1")
+math(EXPR minor "${CMAKE_MATCH_2}+1")
+set(refused "${CMAKE_MATCH_1}.${minor}\\;${major}.0")
+set(version "${CMAKE_MATCH_1}.0")
 
 foreach(mode subdirectory fetch siblings installed)
   run("${CMAKE_COMMAND}" -S "${CMAKE_CURRENT_LIST_DIR}" -B "${work}/${mode}" -Dmode=${mode}

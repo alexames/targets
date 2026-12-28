@@ -41,9 +41,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
-- **Breaking:** packages before 1.0, and Targets itself, only satisfy requests for the same minor
-  version. A project that asks for `find_package(Targets 0.15)` has to ask for 0.16. `COMPATIBILITY`
-  overrides this for a package (#169).
+- **Breaking:** a package of a version before 1.0 only satisfies requests for the same minor version.
+  `COMPATIBILITY` overrides this. Targets itself still satisfies requests for earlier 0.x versions
+  (#169).
 - `INSTALL` and `EXPORT` install the same files as `targets_package`. Programs bring their `DATA` and
   the shared libraries of the build, everything has the component `Runtime` or `Development`, and
   installed programs find their libraries (#167).
