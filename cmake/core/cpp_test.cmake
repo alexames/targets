@@ -49,8 +49,10 @@ function(_targets_acquire_gtest)
     endif()
   endif()
 
-  # Provides gtest_discover_tests, which cpp_test() calls below.
+  # Provides gtest_discover_tests, which cpp_test() calls below. Before CMake 3.29, that reads the
+  # path of a script from a variable, which this function has to pass on.
   include(GoogleTest)
+  set_property(GLOBAL PROPERTY _targets_gtest_script "${_GOOGLETEST_DISCOVER_TESTS_SCRIPT}")
 
   set_property(GLOBAL PROPERTY _TARGETS_GTEST_ACQUIRED TRUE)
 endfunction()
@@ -305,6 +307,7 @@ function(cpp_test)
   if(_t_ARGS)
     list(APPEND _discover_args EXTRA_ARGS ${_t_ARGS})
   endif()
+  get_property(_GOOGLETEST_DISCOVER_TESTS_SCRIPT GLOBAL PROPERTY _targets_gtest_script)
   gtest_discover_tests(${_discover_args})
 
   # Apply the TIMEOUT (from TIMEOUT/SIZE) and LABELS attributes to every discovered test, and --

@@ -1,160 +1,101 @@
 # Contributing to Targets
 
-Thanks for your interest in improving **Targets**! Issues and pull requests are welcome.
-Please open an issue to discuss substantial changes before starting, so we can agree on
-the approach.
+Issues and pull requests are welcome. Please open an issue before you start on a larger change, so that
+we can agree on the approach.
 
-Targets is a pure-CMake library: it ships as CMake modules under [`cmake/`](cmake/) and
-has no compiled runtime code. Keep that in mind when contributing — most changes are to
-`.cmake` modules, their examples, and their tests.
+Targets consists of CMake modules and a few Python scripts that they run during a build. There is
+nothing to compile.
 
-## Repository layout
+## Layout
 
-```
-targets/
-├── cmake/
-│   ├── Targets.cmake              # entry point — includes every module
-│   ├── TargetsVersion.cmake       # single source of truth for the version
-│   ├── TargetsConfig.cmake.in     # package config template (find_package)
-│   ├── dummy.cpp                  # placeholder TU for source-less targets
-│   ├── core/
-│   │   ├── cpp_target.cmake        # the engine behind all core rules
-│   │   ├── cpp_library.cmake       # cpp_library wrapper
-│   │   ├── cpp_binary.cmake        # cpp_binary wrapper
-│   │   ├── cpp_test.cmake          # cpp_test wrapper (+ GTest integration)
-│   │   ├── genrule.cmake           # genrule: files that a tool makes
-│   │   ├── install_export.cmake    # install/export rules (INSTALL/EXPORT)
-│   │   ├── toolchain_hygiene.cmake # WARNINGS/WERROR/SANITIZERS/LTO translation
-│   │   └── platform_parser.cmake   # platform-conditional argument filtering
-│   ├── dependencies/
-│   │   ├── import_dependencies.cmake  # namespace-based subdirectory import
-│   │   └── find_targets.cmake         # recursive target discovery
-│   ├── codegen/
-│   │   ├── flatbuffer_cpp_library.cmake
-│   │   └── protobuf_cpp_library.cmake  # protobuf_cpp_library + grpc_cpp_library
-│   └── utils/
-│       ├── set_folder_for_targets.cmake
-│       ├── embed_binary.cmake
-│       └── compiler_cache.cmake     # targets_enable_compiler_cache (ccache/sccache)
-├── examples/                      # buildable usage examples
-├── tests/                         # CTest suite (script-mode + configure-mode)
-├── ports/targets/                 # vcpkg overlay port
-├── docs/                          # API reference & migration guide
-└── CMakeLists.txt                 # builds examples + tests, install rules
-```
+| Folder | |
+| --- | --- |
+| `cmake/Targets.cmake` | Loads all modules. `find_package(Targets)` ends up here, too. |
+| `cmake/core/` | The C++ rules, `genrule()`, settings, packages, and the checks |
+| `cmake/codegen/` | Rules for FlatBuffers, Protobuf and gRPC |
+| `cmake/dependencies/` | Labels, and which directories take part |
+| `cmake/utils/` | Compiler cache, `embed_binary()`, and maintenance |
+| `tools/` | Python scripts that run during a build, others for maintenance, and their tests |
+| `docs/` | The reference and the guides |
+| `skills/` | The skill for coding agents |
+| `examples/` | A small project for each feature |
+| `tests/` | The test suite |
+| `ports/targets/` | The port for vcpkg |
+
+`cpp_library()`, `cpp_binary()` and `cpp_test()` are thin wrappers around `cpp_target()`, which creates
+every compiled target. The rules that generate code use `genrule()` and `cpp_library()`.
 
 ## Design goals
 
-Keep changes aligned with the project's design goals:
-
-1. **Declarative** — one rule call fully describes a target.
-2. **Work with CMake, not around it** — rules expand to ordinary targets and properties so
-   a user can still apply any `target_*` command afterward. Don't reinvent what CMake does
-   natively.
-3. **Consistent `PUBLIC`/`PRIVATE` visibility** across `INCLUDES`, `DEFINITIONS`, and
-   `DEPENDENCIES` of a library. Executables take plain lists.
-4. **IDE-first** — source groups and folder organization are set up automatically.
-5. **Distributable** via vcpkg and `find_package`.
-
-Prefer options that read declaratively and translate to standard CMake. Reject anything
-that fights CMake idioms or merely duplicates a one-line native call.
+1. **Declarative.** One call describes a target completely, with named arguments.
+2. **Work with CMake, not around it.** Rules make ordinary targets and properties, so that
+   `target_*()` commands still work afterwards. Do not repeat what CMake does in one line.
+3. **Hermetic.** Everything that a rule reads is declared, and everything that it writes is in the build
+   directory.
+4. **Consistent.** The same word means the same in every rule. `PUBLIC` and `PRIVATE` are for
+   libraries, and programs take plain lists.
+5. **For IDEs, too.** Folders and source groups need no extra work.
+6. **Easy to get**, with vcpkg and `find_package()`.
 
 ## Building and testing
 
-Configure and build the examples and tests out of source (never build inside the repo):
+Build outside of the repository:
 
-```bash
-cmake -B build -S . -DTARGETS_BUILD_EXAMPLES=ON -DTARGETS_BUILD_TESTS=ON
-cmake --build build --config Release
-ctest --test-dir build -C Release --output-on-failure
+```sh
+cmake -S . -B ../targets-build
+cmake --build ../targets-build --config Release
+ctest --test-dir ../targets-build -C Release --output-on-failure -j 8
+python -B -m unittest discover -s tools
 ```
 
-For logic that does not need a compiler (for example the platform parser), prefer a
-script-mode test you can run directly:
+- `-DTARGETS_BUILD_EXAMPLES=OFF` leaves out the examples, and `-DTARGETS_BUILD_TESTS=OFF` the tests. Without
+  the examples, nothing needs a network connection.
+- The tests are listed in `tests/CMakeLists.txt`. Most of them configure a small project in
+  `tests/integration` and check its targets, or look for an error message. Those with a `run.cmake`
+  also build and change it. Tests in `tests/unit` need no compiler, and run with `cmake -P`.
+- `ctest -R <pattern>` runs some of them.
+- The documentation is tested as well: links, signatures and examples. The complete examples are
+  built. They begin with a comment that names their file. What the text does not show is in
+  `tests/published`.
 
-```bash
-cmake -P tests/unit/test_parse_platforms.cmake
-```
+CI runs all of this on Linux, macOS and Windows, and with the oldest CMake that Targets supports.
+It also uses the installation and the port in a separate project.
 
-- `TARGETS_BUILD_EXAMPLES` (ON) and `TARGETS_BUILD_TESTS` (ON) toggle the example and test
-  builds.
-- Script-mode (`cmake -P`) tests are fast and need no toolchain — prefer them for pure
-  logic.
-- For behavior that needs a real target (library type, link libraries, folders, aliases),
-  a configure-mode test — a tiny `project(x LANGUAGES NONE)` that calls a rule and asserts
-  `get_target_property` results, or checks for an expected `FATAL_ERROR` via
-  `PASS_REGULAR_EXPRESSION` — is the cheapest reliable harness.
+## Branches and pull requests
 
-Continuous integration ([`.github/workflows/ci.yml`](.github/workflows/ci.yml)) runs four
-jobs on ubuntu-latest, windows-latest, and macos-latest:
+- Never commit to `main`. Start a branch from an up-to-date `main`, and open a pull request.
+- Name it after the kind of change and the issue, such as `bug/issue-14-static-shared-exclusive`:
+  - `bug/` for fixes
+  - `feature/` for new rules or features
+  - `doc/` for documentation
+  - `refactor/` for changes inside
+  - `test/` for tests
+- Keep commits small. Everything should work after each of them.
+- Describe a pull request under **Summary**, **Changes** and **Testing**, and name the issue that it
+  resolves: `Closes #<N>`.
 
-- **build-examples** — builds every example and runs the executable, shared-library, and
-  data-file ones.
-- **test-suite** — configures with `TARGETS_BUILD_TESTS=ON` and runs the full `ctest`
-  suite.
-- **install-export** — installs the `install_export` example and consumes it from a
-  separate project via `find_package(WidgetKit CONFIG REQUIRED)`.
-- **consume-port** — installs the in-repo vcpkg port and consumes it via
-  `find_package(Targets CONFIG REQUIRED)`.
+## Conventions
 
-plus one that runs on ubuntu-latest only:
+- Indent by 2 spaces. Write commands in lower case, and `endfunction()` and `endif()` without
+  arguments.
+- Names of private functions start with `_targets_`.
+- Modules start with `include_guard(GLOBAL)`, and `cmake/Targets.cmake` includes them. Only the first
+  directory that loads Targets sees variables of a module, so put constants into functions.
+- Parse arguments with `cmake_parse_arguments(PARSE_ARGV 0 ...)`. Stop with a `FATAL_ERROR` if a required
+  one is missing or an unknown one is left over, and name the rule, the target and the argument.
+- Quote paths, and write `foreach(... IN LISTS ...)`.
+- Check the version before you use a feature that CMake 3.20 does not have.
 
-- **cmake-floor** — configures and builds the examples with the exact CMake version the
-  project declares as its minimum, since every other job installs the newest release.
-  Whatever the examples reach that needs more than the floor fails here. They do not call
-  `cpp_test` and find no schema compilers, so those rules' own version guards are covered by
-  **test-suite** rather than by this job.
+## Adding a rule
 
-Local testing usually covers only one OS, so rely on CI for cross-platform coverage and
-report your local results honestly in the PR.
+1. Put it into the fitting folder below `cmake/`, and include it from `cmake/Targets.cmake`.
+2. Add an example, and tests for what it does and for its errors.
+3. Describe it in `docs/API.md` with its signature and a table of its arguments, and mention it in the
+   README and the skill if it is for everybody.
+4. Add it to the [changelog](CHANGELOG.md).
 
-## Branching and pull requests
-
-- Never commit to `main` directly. Branch from an up-to-date `main` and open a pull
-  request.
-- Name branches with a prefix matching the change type:
-  - `bug/` — bug fixes
-  - `feature/` — new rules or features
-  - `doc/` — documentation-only changes
-  - `refactor/` — internal restructuring
-  - `test/` — test-only changes
-
-  Include the issue number and a short slug, e.g. `bug/issue-14-static-shared-exclusive`.
-- Keep commits small and focused; each commit should leave the tree in a working state.
-- Write PR descriptions with **Summary / Changes / Testing** sections and reference the
-  issue being resolved (`Closes #<N>`).
-
-## Coding conventions
-
-- **Indentation:** 2 spaces. Use lowercase command names and explicit `endfunction()` /
-  `endif()` closers.
-- **Private helpers:** prefix internal functions and macros with `_targets_`. The public
-  API is unprefixed (`cpp_library`, `cpp_binary`, `cpp_test`, ...).
-- **Argument parsing:** use `cmake_parse_arguments(PARSE_ARGV 0 ...)`. Validate required
-  arguments and reject unknown ones (`<prefix>_UNPARSED_ARGUMENTS`) with clear
-  `FATAL_ERROR` messages that name the rule and the offending argument.
-- **Always quote paths**, and iterate with `foreach(... IN LISTS ...)` so empty elements
-  are tolerated.
-- New modules should use `include_guard(GLOBAL)` and be `include()`d from
-  `cmake/Targets.cmake`.
-
-## Adding a new rule
-
-When you add a rule:
-
-1. Put it in the appropriate `cmake/<category>/` directory and `include()` it from
-   `cmake/Targets.cmake`.
-2. Validate required arguments and reject unknown ones.
-3. Add an example under [`examples/`](examples/) and a test under [`tests/`](tests/)
-   (script-mode if possible, otherwise a configure-mode assertion — and a negative test
-   for expected `FATAL_ERROR`s).
-4. Document it in [`README.md`](README.md) and [`docs/API.md`](docs/API.md) in the same
-   change.
-5. Make sure it is exercised by CI on all three operating systems.
-
-Any change to the public API must update `README.md` and `docs/API.md` alongside the code.
+A change of an existing rule needs the last three as well.
 
 ## License
 
-By contributing, you agree that your contributions are licensed under the project's
-[MIT License](LICENSE).
+Your contributions are licensed under the [MIT License](LICENSE) of the project.

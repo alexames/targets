@@ -72,14 +72,12 @@ message(STATUS "consume_port: found Targets via the installed port and defined t
 
 targets_tools_dir(tools)
 foreach(asset cmake_parser.py cmake_regenerate.py cmake_file_sync.py vcpkg_scanner.py
-    ../docs/API.md ../claude/skills/targets-author/SKILL.md ../claude/skills/targets-audit/SKILL.md)
+    ../docs/API.md ../docs/GENERATED_FILES.md ../skills/targets-cmake/SKILL.md)
   if(NOT EXISTS "${tools}/${asset}")
     message(FATAL_ERROR "Missing installed asset ${asset}")
   endif()
 endforeach()
-foreach(pass RANGE 1 2)
-  targets_deploy_claude_skills(DESTINATION "${CMAKE_CURRENT_BINARY_DIR}/skills")
-endforeach()
-if(NOT EXISTS "${CMAKE_CURRENT_BINARY_DIR}/skills/targets-author/SKILL.md")
+targets_deploy_skills(DESTINATION "${CMAKE_CURRENT_BINARY_DIR}/skills")
+if(NOT EXISTS "${CMAKE_CURRENT_BINARY_DIR}/skills/targets-cmake/SKILL.md")
   message(FATAL_ERROR "Missing deployed skill")
 endif()

@@ -4,11 +4,12 @@ Guidance for Claude Code (and human contributors) working in this repository.
 
 ## What this project is
 
-**Targets** is a pure-CMake library (no compiled runtime code) that provides
+**Targets** is a CMake library (no compiled runtime code) that provides
 declarative, Bazel-like build rules for C++ projects on top of idiomatic modern CMake.
-Everything ships as CMake modules under [`cmake/`](cmake/). Consumers `include(Targets)`
-(or `find_package(Targets)`) and then call rules like `cpp_library`, `cpp_binary`,
-`cpp_test`, and `flatbuffer_cpp_library`.
+It ships as CMake modules under [`cmake/`](cmake/) and the Python scripts in
+[`tools/`](tools/) that builds run. Consumers `include(Targets)` (or
+`find_package(Targets)`) and then call rules like `cpp_library`, `cpp_binary`, `cpp_test`,
+`genrule`, and `targets_package`.
 
 ### Design goals (keep changes aligned with these)
 
@@ -20,6 +21,8 @@ Everything ships as CMake modules under [`cmake/`](cmake/). Consumers `include(T
    `DEPENDENCIES` of a library. Executables take plain lists.
 4. **IDE-first** — source groups and `FOLDER` organization are set up automatically.
 5. **Distributable** via vcpkg and `find_package`.
+6. **Hermetic and cached** — inputs are declared and checked, and every output is in the
+   build tree.
 
 When adding features, prefer options that read declaratively and translate to standard
 CMake. Reject anything that fights CMake idioms or merely duplicates a one-line native
@@ -37,15 +40,23 @@ call.
   LITERAL escapes a sentinel. Keep script-mode parser coverage host independent.
 - `cmake/core/cpp_test.cmake` acquires Google Test lazily. Keep BUILD_TESTING=OFF
   offline. Check the forwarded keyword tables when changing cpp_target.
-- `cmake/core/rules.cmake` contains test, generation and custom-rule helpers.
-  Schema-specific generation lives under cmake/codegen.
+- `cmake/core/genrule.cmake` implements genrule and what other rules make of its name. The
+  schema rules under cmake/codegen and `embed_binary` run their tools through it and create
+  their library with cpp_library. The steps run in `tools/run_generator.py`.
+- `cmake/core/inputs.cmake` checks includes with `tools/check_inputs.py` (a scan per target)
+  and `tools/compile_checked.py` (a launcher per compile).
+- `cmake/core/rules.cmake` contains targets_test, validation and helpers for custom rules.
 - `cmake/dependencies/` implements same-project import and discovery.
-- `cmake/core/resources.cmake` handles data staging. Legacy INSTALL and EXPORT live
-  in install_export.cmake. Explicit packages and distribution live in package.cmake.
+- `cmake/core/resources.cmake` handles data staging. `install_export.cmake` installs targets
+  for INSTALL and EXPORT and for `targets_package`, which lives in package.cmake together with
+  archives. The work happens at the end of a directory.
 - `cmake/utils/` contains binary embedding, compiler caching and maintenance helpers.
-- `tools/` contains optional Python scripts. Check keyword coverage on API changes.
-- `docs/API.md` documents the public API. Keep README and examples current.
-- `CMakeLists.txt` installs the modules, tools, skills and reference. The overlay port
+- `tools/` contains the scripts of the build and optional ones for maintenance. Check keyword
+  coverage in cmake_parser.py on API changes.
+- `docs/API.md` documents the public API, with a signature for each function. Keep README, the
+  guides, the skill in `skills/targets-cmake` and examples current. `tests/published` compares
+  the signatures with the rules, checks links and calls, and builds the complete examples.
+- `CMakeLists.txt` installs the modules, tools, skills and docs. The overlay port
   in ports/targets uses that installation and vcpkg config fixup. Exercise both the
   direct install and the port with a consumer when changing the layout.
 
@@ -85,5 +96,5 @@ features. Preserve native CMake behavior and existing rule defaults.
 3. Validate required args + reject unknown args (`args_UNPARSED_ARGUMENTS`).
 4. Add an example under `examples/` and a test under `tests/` (script-mode if possible,
    else configure-mode assertions).
-5. Document it in `README.md` and `docs/API.md`.
+5. Document it in `docs/API.md`, and in `README.md` and the skill if it is for everybody.
 6. Make sure it's exercised by CI on all three OSes.

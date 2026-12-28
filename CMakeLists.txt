@@ -75,7 +75,6 @@ install(
     DESTINATION share/targets
 )
 
-install(DIRECTORY claude/skills DESTINATION share/targets/claude)
-install(FILES docs/API.md docs/MIGRATION.md docs/CUSTOM_RULES.md DESTINATION share/targets/docs)
+install(DIRECTORY docs skills DESTINATION share/targets)
 install(DIRECTORY tools/ DESTINATION share/targets/tools
   FILES_MATCHING PATTERN "*.py" PATTERN "test_*" EXCLUDE PATTERN "__pycache__" EXCLUDE)

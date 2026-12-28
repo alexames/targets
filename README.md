@@ -1,55 +1,45 @@
 # Targets
 
-[Optional CMake maintenance tools and Claude Code skills](docs/API.md#maintenance-tools) ship alongside the modules.
-
-**Modern CMake build abstraction with Bazel-like ergonomics.**
+**Build rules for C++ in the style of Bazel, made of ordinary CMake.**
 
 [![CI](https://github.com/alexames/targets/actions/workflows/ci.yml/badge.svg)](https://github.com/alexames/targets/actions/workflows/ci.yml)
 [![Release](https://img.shields.io/github/v/tag/alexames/targets?label=release&sort=semver)](https://github.com/alexames/targets/tags)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
-**Upgrading from 0.13.0?** Targets 0.14.0 requires host Python 3 for
-C++ input checks and generic code generation. See the [upgrade checklist](docs/MIGRATION.md#upgrading-from-0130)
-before switching.
-
-Targets is a small set of CMake modules that give you declarative,
-readable build rules — `cpp_library`, `cpp_binary`, `cpp_test`, and code-generation
-helpers — layered on top of idiomatic modern CMake. You get the ergonomics of a rule
-system like Bazel while staying fully inside the CMake ecosystem (vcpkg, `find_package`,
-IDE integration, generator expressions, everything). Rules expand to ordinary CMake
-targets, so any `target_*` command still works afterward, and source groups / IDE
-folders are organized automatically.
+One call says everything about a target:
 
 ```cmake
 cpp_library(
-    TARGET MathLib
+    TARGET Mixer
     SOURCES
-        PUBLIC  mathlib/calculator.h
-        PRIVATE src/calculator.cpp
-    HEADER_DIR ${CMAKE_CURRENT_SOURCE_DIR}/include
-    INCLUDES PUBLIC include/
-    DEPENDENCIES PUBLIC fmt::fmt
-)
-
-cpp_binary(
-    TARGET CalculatorApp
-    SOURCES src/main.cpp
-    DEPENDENCIES MathLib
+        PUBLIC  audio/mixer.h
+        PRIVATE mixer.cpp
+    DEPENDENCIES
+        PUBLIC  Engine::Formats::Formats
+        PRIVATE fmt::fmt
 )
 ```
 
-> **Project status:** pre-1.0 and under active development. The API is covered by
-> examples and a CTest suite, and CI builds and consumes the library end-to-end — the
-> vcpkg port, `cmake --install`, and a downstream `find_package` consumer — on Linux,
-> macOS, and Windows. Roadmap and known gaps live in the
-> [issue tracker](https://github.com/alexames/targets/issues).
+- **Declarative.** Libraries, programs, tests, generated files and packages are one call each, with
+  named arguments.
+- **Checked.** A misspelled argument is an error, and so is an `#include` from a library that the
+  target does not depend on.
+- **Contained.** Everything that a build makes is in the build directory. A tool that generates files
+  sees only the inputs that its rule declares.
+- **Cached.** Checkouts share compiled objects through ccache, and generated files through a cache of
+  their own.
+- **Still CMake.** Rules make ordinary targets. vcpkg, `find_package()`, IDEs and the `target_*()`
+  commands work with them.
+
+Targets is not at version 1.0 yet, so a new minor version can contain breaking changes. The
+[changelog](CHANGELOG.md) and the [migration guide](docs/MIGRATION.md) describe them.
 
 ## Install
 
-### Via vcpkg (recommended)
+Targets needs CMake 3.20, Python 3.8 and a C++ compiler. It consists of CMake modules, so there is
+nothing to compile.
 
-Targets is published to the [alexames/vcpkg-registry](https://github.com/alexames/vcpkg-registry)
-vcpkg registry. Add the registry to your `vcpkg-configuration.json`:
+**With vcpkg.** Add the registry to `vcpkg-configuration.json`:
 
 ```json
 {
@@ -64,10 +54,7 @@ vcpkg registry. Add the registry to your `vcpkg-configuration.json`:
 }
 ```
 
-This `baseline` selects Targets 0.15.0 from the registry.
-To pick up new releases, update it to the
-registry's latest commit (`git ls-remote https://github.com/alexames/vcpkg-registry HEAD`).
-Then depend on the package in `vcpkg.json`:
+and the package to `vcpkg.json`:
 
 ```json
 {
@@ -75,242 +62,208 @@ Then depend on the package in `vcpkg.json`:
 }
 ```
 
-and load the rules in your top-level `CMakeLists.txt`:
+The `baseline` decides which version you get. This one selects 0.15.0. For the newest, take the last
+commit of the registry: `git ls-remote https://github.com/alexames/vcpkg-registry HEAD`.
+
+**As a copy.** Put this repository into your project, for example as a submodule, and use these lines
+instead of `find_package(Targets)`. FetchContent works, too.
 
 ```cmake
-find_package(Targets CONFIG REQUIRED)
-include(Targets)
-```
-
-The in-repo [overlay port](ports/targets/) installs the same layout by driving this
-project's own install rules, so it can be used with vcpkg `overlay-ports` for local
-development.
-
-### Vendored (no infrastructure)
-
-Copy or submodule this repository into your project, and add it:
-
-```cmake
-cmake_minimum_required(VERSION 3.20)
-project(MyProject)
-
 add_subdirectory(third_party/targets)
 include(Targets)
-
-cpp_library(TARGET MyLib HEADER_DIR include
-  SOURCES PUBLIC mylib.h PRIVATE src/mylib.cpp)
 ```
 
-`FetchContent` works too. A copy needs only `cmake/` and `tools/`, side by side. Without a
-`CMakeLists.txt` in there, put `third_party/targets/cmake` on `CMAKE_MODULE_PATH` instead, as the
-[`examples/`](examples/) do.
+## Set up a project
 
-## What it buys you
+This is all of the CMake code for a small project, which has this layout:
 
-Four things, each awkward to get right by hand in every `CMakeLists.txt` that needs it. The
-[API reference](docs/API.md) specifies every rule and argument; this section is the argument
-for reading it.
+```
+CMakeLists.txt
+LICENSE
+Source/
+    Audio/      a library and its test
+    Formats/    a library made of generated code
+    Player/     a program
+```
 
-### A target declared in one place
-
-Sources, headers, dependencies, and usage requirements go in one call, with visibility
-spelled rather than inferred from where a file sits or which `target_*` command came next:
+The top-level file configures the project once:
 
 ```cmake
+# CMakeLists.txt
+cmake_minimum_required(VERSION 3.20)
+project(Engine VERSION 1.2.0 LANGUAGES CXX)
+find_package(Targets CONFIG REQUIRED)
+
+targets_configure(
+    CXX_STANDARD 20
+    WARNINGS strict
+    COMPILER_CACHE AUTO
+    TESTING
+    DEPENDENCIES "fmt CONFIG"
+)
+targets_import_all()
+```
+
+`targets_configure()` has the defaults for all targets of this project, and finds the packages that it
+uses. Leave out what you do not need. The [reference](docs/API.md#project-settings) lists all settings.
+
+`targets_import_all()` adds each directory below `Source` that has a `CMakeLists.txt`.
+
+## Declare targets
+
+A library says which of its files and dependencies are for others (`PUBLIC`), and which are its own
+(`PRIVATE`). Public headers are in a folder `Include`, unless the project
+[chooses another one](docs/API.md#files-of-a-target).
+
+```cmake
+# Source/Audio/CMakeLists.txt
 cpp_library(
-    TARGET Widgets
+    TARGET Mixer
     SOURCES
         PUBLIC
-            widgets/Widget.hpp          # the interface, resolved against HEADER_DIR
+            audio/mixer.h
         PRIVATE
-            src/Widget.cpp              # the implementation, resolved against SOURCE_DIR
-            src/detail/LayoutCache.hpp  # a private header, beside the .cpp it serves
-    HEADER_DIR include
-    INCLUDES PUBLIC include/
+            mixer.cpp
+            detail/ring_buffer.h
+            WINDOWS wasapi.cpp
+            DEFAULT silence.cpp
     DEPENDENCIES
-        PUBLIC  fmt::fmt
-        PRIVATE spdlog::spdlog
+        PUBLIC  Engine::Formats::Formats
+        PRIVATE fmt::fmt
 )
 
 cpp_test(
-    TARGET WidgetTest
-    SOURCES test/WidgetTest.cpp
-    DEPENDENCIES Widgets
+    TARGET MixerTest
+    SOURCES mixer_test.cpp
+    DEPENDENCIES Mixer
     SIZE small
-    LABELS unit
 )
 ```
 
-That is the whole declaration. `Widgets` also gets the alias `MyProject::Widgets`, an IDE
-folder, and source groups; `WidgetTest` is linked against Google Test — located locally on the first
-`cpp_test()` call, never at include time — and registered with CTest, with a 60-second
-timeout from its size and a `ctest -L unit` label. Registration needs testing enabled at your
-top level: `cpp_test()` never calls `enable_testing()` itself, because that command is
-directory-scoped and calling it from a module would drop tests declared in sibling scopes.
-
-The grammar is uniform and checked. On a library, every entry of `INCLUDES`, `DEFINITIONS`,
-`DEPENDENCIES`, `COPTS`, and `LINKOPTS` must sit under `PUBLIC` or `PRIVATE`; an entry before
-the first keyword is a configure error rather than a value silently dropped. `SOURCES` takes
-the same groups, and also still accepts a deprecated bare list that is entirely private —
-what it will not accept is a list that opens bare and names a keyword partway through, where
-the entries ahead of the keyword have no reading that keeps them. `cpp_binary` and `cpp_test`
-take plain lists and neither keyword, because nothing links an executable. A library that
-offers its consumers nothing at all — no public file, no dependency, no public usage
-requirement, and nothing of its own to compile — is a configure error too. Header-only
-libraries are compiled STATIC targets built from a shipped placeholder translation unit, not
-`INTERFACE` ones, so what a consumer inherits does not depend on the kind of target it
-happened to reach.
-
-### Compile caching that works across checkouts
+Nobody links a program, so its lists are plain:
 
 ```cmake
-targets_enable_compiler_cache()   # before the targets it should apply to
+# Source/Player/CMakeLists.txt
+cpp_binary(
+    TARGET Player
+    SOURCES main.cpp options.h options.cpp
+    DEPENDENCIES Engine::Audio::Mixer
+    DATA playlist.txt
+)
 ```
 
-This finds ccache (or sccache) and puts the settings that make a cache entry portable in the
-generated build rules, where every checkout gets its own, instead of a developer's exported
-environment. That is what lets two checkouts of the same sources share objects.
+- **Labels.** `Engine::Audio::Mixer` is the target `Mixer` in the directory `Source/Audio`. Naming it is
+  enough: the directory is added when it is needed, in whatever order.
+- **Includes.** There are no include directories to set. `#include "audio/mixer.h"` works in every
+  target that depends on `Mixer`, and [is an error](docs/API.md#declared-build-inputs) in all others.
+- **Platforms.** `WINDOWS`, `LINUX`, `MACOS` and so on [work in every list](docs/API.md#platform-conditional-entries).
+- **Tests** use Google Test, Catch2 or doctest, or just their exit code.
+- **Data** is copied beside the program, so that it finds the files wherever it is started from an IDE.
 
-On the project these rules were built for, a second checkout of the same sources builds **486
-of 486 translation units from cache**, taking a full build from **4m13s to 1m30s**.
+## Generate files
 
-It also refuses to pretend. Only the Makefile generators and Ninja run a compiler launcher;
-Visual Studio and Xcode accept the variable and drop it, finishing the build with every cache
-statistic at zero. Under those generators the rule wires nothing and says so — a cache that
-reports success while caching nothing is worse than no cache at all. A cache binary that is
-not on `PATH` is reported the same way, and wires nothing either. A `BASE_DIR` the sources do
-not sit under is warned about but still wired: caching works, only sharing across checkouts
-is lost.
-
-### Generated files without the wiring
-
-[`genrule()`](docs/GENERATED_FILES.md) runs any tool to make files, and its name stands for them
-wherever files are listed:
+`genrule()` runs a tool during the build. Its name then stands for the files that it makes:
 
 ```cmake
+# Source/Formats/CMakeLists.txt
 genrule(
-    TARGET Enums
+    TARGET FormatFiles
     TOOL make_enum.py
-    FOR_EACH color.txt shape.txt
-    OUTPUTS <STEM>.h <STEM>.cpp
+    INPUTS audio.txt
+    OUTPUTS formats/audio.h formats/audio.cpp
     ARGUMENTS <INPUT> <OUTPUTS>
 )
 
 cpp_library(
-    TARGET Names
-    SOURCES PUBLIC Enums
+    TARGET Formats
+    SOURCES PUBLIC FormatFiles
 )
 ```
 
-`Names` compiles the generated sources, and whatever depends on it can include `color.h`. There is
-no include directory to add and no build order to set up. The tool runs in a folder that holds
-only what the rule declares, so a forgotten input fails at once instead of on another machine.
+Whoever depends on `Formats` can include `formats/audio.h`. There is no include directory to add, and no
+build order to take care of. The tool can also be a program of the project, or one from a package, and can
+run once for each file of a list.
 
-[`flatbuffer_cpp_library`](docs/API.md#flatbuffer_cpp_library),
-[`protobuf_cpp_library` and `grpc_cpp_library`](docs/API.md#protobuf_cpp_library--grpc_cpp_library)
-turn schemas into a library in one call, and [`embed_binary`](docs/API.md#embed_binary) does so for
-the contents of files.
+[Generating files](docs/GENERATED_FILES.md) is the guide to this. There are ready-made rules for
+[FlatBuffers](docs/API.md#flatbuffer_cpp_library),
+[Protobuf and gRPC](docs/API.md#protobuf_cpp_library--grpc_cpp_library), and for
+[files inside of a program](docs/API.md#embed_binary).
 
----
+## Package
 
-Everything else — inline
-[platform buckets](docs/API.md#platform-conditional-entries) in the file, include,
-definition, dependency, option and data lists,
-[namespace aliases and subdirectory auto-import](docs/API.md#automatic-namespace-aliasing),
-[`INSTALL` / `EXPORT`](docs/API.md#installing--exporting-libraries) for downstream
-`find_package`, [symbol export and DLL staging](docs/API.md#shared-libraries-on-windows) for
-SHARED libraries on Windows, opt-in
-[`WARNINGS` / `WERROR` / `SANITIZERS` / `LTO`](docs/API.md#toolchain-hygiene-opt-in) (on
-MSVC, `LTO` costs that target edit-and-continue debug info in Debug, which `/GL` cannot
-coexist with), runtime [`DATA`](docs/API.md#cpp_library) staging, and
-[`set_folder_for_targets`](docs/API.md#set_folder_for_targets) — is in the
-[API reference](docs/API.md).
+One call describes what to ship:
 
-C++ modules are the one thing the rules deliberately switch off: every target they create
-gets [`CXX_SCAN_FOR_MODULES OFF`](docs/API.md#c-modules), because there is no way to declare
-a module interface unit through them, so the per-translation-unit scan CMake would otherwise
-run for C++20 and later can never find one. They leave the property alone if you set
-`CMAKE_CXX_SCAN_FOR_MODULES` yourself, and `targets_configure(SCAN_FOR_MODULES)` restores CMake's
-default for a project.
+```cmake
+# CMakeLists.txt
+targets_package(
+    NAME Engine
+    BINARIES Engine::Player::Player
+    LIBRARIES Engine::Audio::Mixer Engine::Formats::Formats
+    LICENSE LICENSE
+    ARCHIVES ZIP
+)
+```
 
-## Requirements
+```sh
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+cmake --build build --config Release
+ctest --test-dir build -C Release
 
-- **CMake 3.20 or later.** A CI job configures and builds the examples at exactly that
-  version, so the floor is tested rather than asserted. Every feature the rules use above it
-  is version-guarded and degrades:
-  `$<TARGET_RUNTIME_DLLS>` DLL staging needs 3.21, the `GLOBAL` promotion of an imported
-  Google Test needs 3.24, `MSVC_DEBUG_INFORMATION_FORMAT` under `CMP0141 NEW` needs 3.25
-  (below it `/Z7` replaces `/Zi` in the flags instead).
-- **The `Visual Studio 17 2022` generator needs CMake 3.21**, which is CMake's limit rather
-  than this project's: 3.20 offers only `Visual Studio 16 2019`. Ninja and the Makefile
-  generators drive a VS 2022 toolchain from 3.20 — and are the only generators that run a
-  compiler launcher, so they are what a compile cache wants anyway.
-- **Linux, macOS, and Windows**, each exercised by CI on every pull request: the examples are
-  built and run, the full test suite runs, the library is installed and consumed through
-  `find_package`, and the vcpkg port is installed and consumed.
-- A C++ compiler. Targets default to `CMAKE_CXX_STANDARD`, or else **C++23**. Select another
-  standard for a project with `targets_configure(CXX_STANDARD <n>)`, or for a target with
-  `CXX_STANDARD <n>`.
-- Optional, per feature: **Google Test** (for `cpp_test`; provisioned locally), **FlatBuffers** (for `flatbuffer_cpp_library`),
-  **Protocol Buffers** and **gRPC** (for `protobuf_cpp_library` / `grpc_cpp_library`),
-  and **ccache** or **sccache** (for `targets_enable_compiler_cache`).
+cmake --install build --config Release --prefix out    # out/bin/Player, out/lib, out/include, ...
+cd build && cpack -C Release                           # Engine-1.2.0-<system>.zip
+```
 
-## Build outputs
+A program comes with its data and the shared libraries that it needs. Another project uses the
+libraries without Targets, after `find_package(Engine 1.2 CONFIG REQUIRED)`, by the same names. The
+[reference](docs/API.md#describing-a-package) has more: files and folders, plugins, components,
+installers.
 
-Use `cmake -S . -B Build` or `cmake -S . -B ../Project-Build`. Targets keeps
-generated artifacts and generator scratch files under the selected binary tree
-by default. Relative rule output paths start in the current binary directory.
-See [where files are written](docs/API.md#build-output-locations) for per-rule
-locations and explicit exceptions.
+## Hermetic, cached and reproducible builds
 
-## Declared build inputs
+**Declared inputs.** Every `#include` in the project is checked against `SOURCES` and `DEPENDENCIES`,
+and every tool runs in a folder that holds only its declared inputs. A forgotten one fails at once
+instead of on another machine. This finds mistakes. It is no sandbox: a tool can still open any file
+by its full path.
 
-Targets requires a host Python 3 interpreter. List every project header in
-`SOURCES`, including private headers. Add direct dependencies for headers
-you include, with `PUBLIC` visibility for dependencies used by public headers.
-These checks run automatically. Run `cmake --build build --target targets_audit`
-to check all configured C++ rules without compiling them. Visual Studio and Xcode builds
-check the include lines of each file; Ninja and Makefiles also follow each compile.
+**One place for results.** Builds write [below the build directory](docs/API.md#build-output-locations)
+only, and never into the source tree.
 
-See [input checks](docs/API.md#declared-build-inputs) for dependency visibility
-and enforcement limits, and the [upgrade checklist](docs/MIGRATION.md#upgrading-from-0130)
-for generator working directories and test data.
+**Compiler cache.** `COMPILER_CACHE AUTO` uses ccache or sccache, and sets it up so that checkouts share
+their objects. In the project that these rules were built for, a second checkout got 486 of 486
+objects from the cache, and a full build took 1m30s instead of 4m13s. This needs Ninja or
+Makefiles, because Visual Studio and Xcode do not run compiler launchers. A
+[warning](docs/API.md#targets_enable_compiler_cache) tells you when a build is not cached.
+
+**Generated files** are cached in the same way with `genrule(CACHEABLE)`.
+
+**Reproducible builds.** With [`REPRODUCIBLE`](docs/API.md#reproducible-builds), the same sources give the
+same programs, byte for byte, in whatever folder you build them.
+
+## Coding agents
+
+The skill [`targets-cmake`](skills/targets-cmake/SKILL.md) teaches coding agents to use these rules. It
+follows the [Agent Skills](https://agentskills.io) format, which Claude Code, Codex, Gemini CLI, GitHub
+Copilot, Cursor and others read. Install it in one of these ways:
+
+- With the [GitHub CLI](https://cli.github.com/), for any agent:
+  `gh skill install alexames/targets targets-cmake --agent <agent>`
+- As a plugin of Claude Code: `claude plugin marketplace add alexames/targets`, then
+  `claude plugin install targets@targets`
+- With CMake: [`targets_deploy_skills()`](docs/API.md#targets_deploy_skills) in the `CMakeLists.txt` puts
+  it into your repository, and keeps it in step with the version of Targets that you use.
+- By hand: copy the folder `skills/targets-cmake` to `.claude/skills` or `.agents/skills`.
 
 ## Documentation
 
-- [**API reference**](docs/API.md) — every rule, argument, and behavior in full detail.
-- [**Generating files**](docs/GENERATED_FILES.md) — `genrule()`, from a first script to caching and
-  rules of your own.
-- [**Migration guide**](docs/MIGRATION.md) — translating raw `add_library` /
-  `target_*` CMake into Targets rules.
-- [**Examples**](examples/) — small runnable projects for each feature, built (and run)
-  by CI on Linux, macOS, and Windows.
+- [API reference](docs/API.md): every rule with its arguments, and the
+  [requirements](docs/API.md#requirements)
+- [Generating files](docs/GENERATED_FILES.md): `genrule()`, from a first script to rules of your own
+- [Migration](docs/MIGRATION.md): from plain CMake, from Bazel, and from older versions of Targets
+- [Examples](examples/): a small project for each feature
 
 ## Contributing
 
-Issues and pull requests are welcome — see [CONTRIBUTING.md](CONTRIBUTING.md) for build
-and test commands, branch naming, and coding conventions, and
-[CHANGELOG.md](CHANGELOG.md) for release history.
+Issues and pull requests are welcome. [CONTRIBUTING.md](CONTRIBUTING.md) describes how to build and
+test.
 
-## License
-
-MIT — see [LICENSE](LICENSE).
-
-## Project configuration and release packages
-
-See [upgrading from 0.12](docs/MIGRATION.md#upgrading-from-012) for compatibility settings.
-
-After `project()` and `find_package(Targets CONFIG REQUIRED)`, one call sets the
-[defaults of the project](docs/API.md#project-settings) and finds its dependencies. Packaging is
-optional.
-
-```cmake
-targets_configure(SOURCE_ROOT src CXX_STANDARD 20 TESTING COMPILER_CACHE AUTO
-  DEPENDENCIES "fmt CONFIG")
-targets_import_all()
-targets_package(NAME Engine LIBRARIES Engine::Audio::Mixer BINARIES Engine::Player::Player
-  DIRECTORIES Assets LICENSE LICENSE ARCHIVES ZIP TGZ)
-```
-
-See the [project and package reference](docs/API.md#project-and-package-rules),
-[custom rule guide](docs/CUSTOM_RULES.md) and [round-trip project](tests/integration/roadmap).
+Targets is available under the [MIT License](LICENSE).

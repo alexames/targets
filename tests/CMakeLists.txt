@@ -1394,6 +1394,9 @@ add_error_test(configure bad_switch "WERROR is 'sometimes'")
 add_error_test(configure bad_choice "Use one of: PRE_TEST, POST_BUILD")
 add_error_test(configure unknown "unexpected arguments: CXX_STANDRD, 20")
 add_error_test(configure missing_value "missing values for CXX_STANDARD")
+add_error_test(configure late_dependency "declares no target Late. Declare it above Early")
+add_error_test(configure late_target_of_parent "declares no target Late. Declare it before the directories")
+add_error_test(configure unknown_dependency "known/CMakeLists.txt declares no target Missing. Check the name")
 
 add_test(NAME genrule COMMAND "${CMAKE_COMMAND}" "-Drepo=${PROJECT_SOURCE_DIR}"
   "-Dwork=${CMAKE_CURRENT_BINARY_DIR}/genrule"
@@ -1431,6 +1434,17 @@ add_error_test(genrule_errors schema_rule "Header under SCHEMAS, which makes no 
 add_error_test(genrule_errors embed_rule "Folder under FILES, which has OUTPUT_DIRECTORIES")
 add_error_test(genrule_errors embed_missing "nowhere.bin does not exist")
 add_error_test(genrule_errors embed_twice "which both become CMakeLists_txt")
+
+# The documentation: links, signatures and calls, and the complete examples.
+include("${PROJECT_SOURCE_DIR}/cmake/core/python.cmake")
+_targets_python(python)
+add_test(NAME documentation COMMAND "${python}" -B -m unittest discover -s "${CMAKE_CURRENT_LIST_DIR}/published")
+set_tests_properties(documentation PROPERTIES ENVIRONMENT "CMAKE_COMMAND=${CMAKE_COMMAND}")
+add_test(NAME published_examples COMMAND "${CMAKE_COMMAND}" "-Dpython=${python}"
+  "-DCMAKE_CTEST_COMMAND=${CMAKE_CTEST_COMMAND}" "-Dwork=${CMAKE_CURRENT_BINARY_DIR}/published"
+  -P "${CMAKE_CURRENT_LIST_DIR}/published/run.cmake")
+add_test(NAME agent_skills COMMAND "${CMAKE_COMMAND}" "-Dwork=${CMAKE_CURRENT_BINARY_DIR}/agent_skills"
+  -P "${CMAKE_CURRENT_LIST_DIR}/integration/agent_skills/run.cmake")
 
 add_test(NAME embedding COMMAND "${CMAKE_COMMAND}" "-Drepo=${PROJECT_SOURCE_DIR}"
   "-Dwork=${CMAKE_CURRENT_BINARY_DIR}/embedding"

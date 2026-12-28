@@ -144,15 +144,31 @@ function(import_dependencies target dependencies)
 
       if(root STREQUAL "${PROJECT_NAME}")
         list(POP_FRONT namespace_list)
-        list(POP_BACK namespace_list)
+        list(POP_BACK namespace_list name)
 
         string(REPLACE ";" "/" relative_dir "${namespace_list}")
 
-        _targets_import_subdirectory_real("${target}" "${relative_dir}")
+        # A file that is being processed declares only what comes before this call. That goes for
+        # the top-level one too, whose targets have no directory in their labels.
+        _targets_source_root(directory)
+        if(relative_dir)
+          string(APPEND directory "/${relative_dir}")
+        elseif(NOT EXISTS "${directory}/CMakeLists.txt")
+          set(directory "${PROJECT_SOURCE_DIR}")
+        endif()
+        set(advice "Check the name, and any if() around the declaration.")
+        if(directory STREQUAL CMAKE_CURRENT_SOURCE_DIR)
+          set(advice "Declare it above ${target}, or correct the name.")
+        elseif(directory STREQUAL PROJECT_SOURCE_DIR)
+          set(advice "Declare it before the directories that use it, or correct the name.")
+        else()
+          _targets_import_subdirectory_real("${target}" "${relative_dir}")
+        endif()
 
         get_property(label GLOBAL PROPERTY "_targets_label_${dependency}")
         if(NOT TARGET ${dependency} AND NOT label)
-          message(FATAL_ERROR "Targets: import_dependencies: Target ${target}: Failed to import ${dependency} from ${relative_dir}")
+          message(FATAL_ERROR "Targets: '${target}' depends on ${dependency}, but "
+            "${directory}/CMakeLists.txt declares no target ${name}. ${advice}")
         endif()
       endif()
     endif()

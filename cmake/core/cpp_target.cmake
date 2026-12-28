@@ -1138,7 +1138,7 @@ function(cpp_target)
   # for existing targets. Only the keywords the caller actually gave are forwarded: passing an
   # empty WARNINGS/SANITIZERS would trip CMP0174's dev warning in the common opt-out case, so
   # they are appended only when present.
-  set(_hygiene_args TARGET ${args_TARGET})
+  set(_hygiene_args TARGET ${args_TARGET} CONTEXT "${context}")
   if(NOT "${args_WARNINGS}" STREQUAL "")
     list(APPEND _hygiene_args WARNINGS "${args_WARNINGS}")
   endif()

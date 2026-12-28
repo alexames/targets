@@ -1,6 +1,36 @@
-# Migration Guide
+# Migration
+
+- [Upgrading from 0.15](#upgrading-from-015)
+- [Upgrading from 0.13.0](#upgrading-from-0130)
+- [Upgrading from 0.12](#upgrading-from-012)
+- [From plain CMake](#from-plain-cmake)
+- [From Bazel](#from-bazel)
 
 ## Upgrading from 0.15
+
+### What to change
+
+| If your project | then |
+| --- | --- |
+| asks for `find_package(Targets 0.15 ...)` | ask for 0.16. Before 1.0, a version of Targets satisfies only requests for the same minor version. |
+| has `PRIVATE` in a `cpp_binary()` or `cpp_test()` | delete the word. These lists are [plain](API.md#public-and-private). This works with 0.15.0, too. |
+| sets `CMAKE_CXX_STANDARD` | check that it is the one you want. The rules used to ignore it and to compile as C++23. |
+| installs data or shared libraries of a program itself | remove those `install()` rules if the program has `INSTALL`. See [packages](#packages). |
+| installs the component `Unspecified` | install `Runtime` and `Development` instead. |
+| uses targets named `_headers_...`, or a folder of that name | use the headers themselves. They are no longer copied into the build directory. |
+| embeds another project that uses Targets | call `targets_configure()` in that project if it needs settings. It does not get yours. |
+| calls `targets_deploy_claude_skills()` | call [`targets_deploy_skills()`](API.md#targets_deploy_skills), which knows more agents. |
+
+Nothing else has to change. These calls and variables became simpler:
+
+| Before | Now |
+| --- | --- |
+| `set(TARGETS_MSVC_EDIT_AND_CONTINUE OFF)`, `set(TARGETS_STAGE_RUNTIME_DLLS OFF)`, ... | [`targets_configure(EDIT_AND_CONTINUE OFF STAGE_RUNTIME_DLLS OFF)`](API.md#project-settings). The variables still work. |
+| `HEADER_DIR` in each library | `targets_configure(HEADER_DIR ...)` |
+| `HEADER_DIR include` together with `INCLUDES PUBLIC include/` | `HEADER_DIR include` |
+| `find_package()` for each dependency | `targets_configure(DEPENDENCIES "fmt CONFIG" ...)` |
+| `add_custom_command()` with `add_dependencies()` | [`genrule()`](GENERATED_FILES.md) |
+| `install(DIRECTORY ...)`, `install(FILES ...)`, `include(CPack)` | [`targets_package()`](API.md#targets_package) |
 
 ### Generated files
 
@@ -27,78 +57,58 @@ The schema rules and `embed_binary()` work the same way now:
 
 ### Packages
 
-- Before 1.0, a version of Targets satisfies only requests for the same minor version. Ask for the
-  version that you use, as in `find_package(Targets 0.16 CONFIG REQUIRED)`.
-- The same now goes for the packages of your project. `COMPATIBILITY SameMajorVersion` in
-  `targets_package()` keeps the former rule.
-- `INSTALL` on a program also installs its `DATA` and the shared libraries that it needs. Remove
-  `install()` rules that did this.
-- What `INSTALL` and `EXPORT` install has the components `Runtime` and `Development`. It had none, so
-  scripts that install the component `Unspecified` need a change.
+- The packages of your project follow the same rule as Targets: before 1.0, they satisfy only requests
+  for the same minor version. `COMPATIBILITY SameMajorVersion` in `targets_package()` keeps the former
+  rule.
+- `INSTALL` on a program also installs its `DATA` and the shared libraries that it needs.
+- What `INSTALL` and `EXPORT` install has the components `Runtime` and `Development`. It had none.
 - The config finds external packages by itself. Remove `find_dependency()` calls that you added, or
   keep them in `DEPENDENCIES` if they ask for a version.
 - `targets_package_files()` stops if the package does not exist, or a file.
 
 ## Upgrading from 0.13.0
 
-Targets 0.14.0 checks declared inputs on every build. There is no
-opt-out. For older projects, also review the [0.13.0 changes](#upgrading-from-012).
+Since 0.14.0, every build [checks the declared inputs](API.md#declared-build-inputs).
 
-1. Install Python 3 on each build host. If you vendor Targets, copy `tools/`
-   alongside `cmake/`. Provision Google Test before configuring projects that
-   use the default `cpp_test` framework. Use `FRAMEWORK none` for standalone tests.
-2. Configure a fresh build with the new Targets checkout and your usual toolchain.
-   Run `cmake --build build --target targets_audit --config Release`. Substitute
-   your build directory and configuration. The audit scans available files,
-   including inactive conditional branches. Build generated files and rerun it.
-3. Fix each reported include at its source. For an undeclared project header,
-   add it to the owning rule's `SOURCES`. Use `PUBLIC` under `HEADER_DIR` for the
-   library interface and `PRIVATE` under `SOURCE_DIR` for implementation files.
-   For private-file violations, use the owner's public API or deliberately expose
-   a shared header. Adding a search path alone cannot grant access.
-4. Declare the owner as a direct dependency. For example, if `Parser.hpp`
-   includes a header from `Tokens` and only `Parser.cpp` uses `Logging`, write
+1. Install Python 3 on each computer that builds. A copy of Targets in your repository needs `tools/`
+   next to `cmake/`. Provide Google Test as a package, or use `FRAMEWORK none`.
+2. Configure a new build directory, and run `cmake --build build --target targets_audit --config Release`.
+   It lists every include that breaks a rule.
+3. For a header of the target itself, add it to `SOURCES`. For one of another target, add that target
+   to `DEPENDENCIES`: under `PUBLIC` if a public header includes it, and else under `PRIVATE`. For a
+   `PRIVATE` header of another target, use its public interface instead, or make the header `PUBLIC`.
 
    ```cmake
-   cpp_library(TARGET Parser
-     SOURCES PUBLIC Parser.hpp PRIVATE Parser.cpp ParserImpl.hpp
-     DEPENDENCIES PUBLIC Tokens PRIVATE Logging)
+   cpp_library(
+       TARGET Parser
+       SOURCES
+           PUBLIC  parser.h                    # includes a header of Tokens
+           PRIVATE parser.cpp parser_impl.h    # includes a header of Logging
+       DEPENDENCIES
+           PUBLIC  Tokens
+           PRIVATE Logging
+   )
    ```
 
-5. Declare imported schemas locally or through direct schema dependencies.
-   For `genrule`, list scripts and data in `INPUTS`,
-   extra outputs in `BYPRODUCTS`, and required variables in `ENVIRONMENT`.
-   The temporary working tree applies even with caching disabled. See
-   [generator behavior](GENERATED_FILES.md#sharing-results-between-checkouts) before enabling
-   `CACHEABLE`.
-6. Declare runtime test files with `DATA` on `cpp_test`. Tests now have separate
-   default working directories. Check relative paths and any custom launch scripts.
-7. Build and run tests, install to a clean prefix, and build a downstream consumer.
-   `INSTALL` now stages declared public headers and generated export headers.
-   Install additional files explicitly with `install(FILES ...)` or
-   `targets_package_files` for a package.
+4. Declare imported schemas, the scripts and data that a generator reads (`INPUTS`), and the environment
+   variables that it needs (`ENVIRONMENT`).
+5. Declare the files that a test reads with `DATA`. Each test runs in a folder of its own.
+6. Install to an empty folder, and build a project that uses it. Only declared headers are installed.
+
+`targets_configure(INCLUDE_CHECKS OFF)` lets you do the rest first.
 
 ## Upgrading from 0.12
 
-The 0.13.0 roadmap additions are opt-in. Keep existing project(), import_all(), INSTALL
-and EXPORT calls while upgrading. Test the current installation and a clean
-downstream consumer before adopting the new package path.
-
-| Existing contract | Upgrade path |
+| Before | Now |
 | --- | --- |
-| Whole public include trees installed by INSTALL | In 0.13.0 only, keep INSTALL for the same tree. To switch, enumerate public files under HEADER_DIR and use targets_package_files for additional trees. Remove INSTALL on the migrated targets. |
-| First-directory aliases emitted by older export sets | Both the correct per-directory name and the old unambiguous name work through find_package. Move clients to the build-tree spelling. |
-| TARGETS_SOURCE_DIR custom import path | Leave it alone for the original aliases. Use targets_configure(SOURCE_ROOT src) to align discovery, IDE folders and namespaces. Check downstream target names before switching. |
-| Compiled header-only libraries | No change. Select INTERFACE only for a pure usage interface with no build-only requirements. |
-| Bare SOURCES or HEADERS | Existing deprecation policy continues. Prefer SOURCES PUBLIC for public headers and PRIVATE for private headers and translation units. |
-| Resource staging on relink | DATA now refreshes on each target build. Keep different files at distinct destination paths. |
+| `INSTALL` installed whole include directories | It installs declared headers. List them under `SOURCES PUBLIC`, or add folders with [`targets_package_files()`](API.md#targets_package_files). |
+| Installed targets had the name of the first directory | They have the name that they have in the build. The old name still works if it is unambiguous. |
+| `TARGETS_SOURCE_DIR` | It still sets where imports start. `targets_configure(SOURCE_ROOT src)` also sets labels and IDE folders, so check the names that other projects use. |
+| `HEADERS`, and `SOURCES` of a library without a keyword | They still work. Use `SOURCES PUBLIC` and `SOURCES PRIVATE`. |
 
-### Keyword collisions
-
-CMake parses keywords even inside quoted argument lists. Projects using OBJECT,
-INTERFACE, COMPILE_FEATURES, NO_DEFAULT_FLAGS, NO_WERROR, NO_LTO, NO_PIC, NO_MAIN
-or FRAMEWORK as literal values in older rules can retain the previous grammar
-for those calls. For example
+Some words are arguments now: `OBJECT`, `INTERFACE`, `COMPILE_FEATURES`, `NO_DEFAULT_FLAGS`, `NO_WERROR`,
+`NO_LTO`, `NO_PIC`, `NO_MAIN` and `FRAMEWORK`. If a project has one of them as a value, for example as a
+definition, turn the new arguments off for a directory:
 
 ```cmake
 set(TARGETS_LEGACY_KEYWORDS ON)
@@ -106,448 +116,109 @@ add_subdirectory(legacy)
 unset(TARGETS_LEGACY_KEYWORDS)
 ```
 
-This switch disables the new cpp rule keywords in the affected scope. A narrow
-alternative is to pass the value with a native target command after declaration.
+## From plain CMake
 
-## Migrating from Raw CMake to Targets
-
-This guide helps you migrate an existing CMake project to use the Targets library.
-
-### Before and After Comparison
-
-#### Before (Raw CMake)
+You can convert one target at a time. Rules make ordinary targets, so converted ones and others can
+link each other.
 
 ```cmake
-# Library
-add_library(MyLib
-    src/mylib.cpp
-    src/utils.cpp
-    include/mylib.h
-)
-
-target_include_directories(MyLib
+# Before
+add_library(Parser src/parser.cpp src/tokens.cpp)
+target_include_directories(Parser
     PUBLIC
         $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
         $<INSTALL_INTERFACE:include>
     PRIVATE
-        ${CMAKE_CURRENT_SOURCE_DIR}/src
-)
+        ${CMAKE_CURRENT_SOURCE_DIR}/src)
+target_compile_definitions(Parser PUBLIC PARSER_VERSION=2)
+target_link_libraries(Parser PUBLIC fmt::fmt PRIVATE spdlog::spdlog)
+if(WIN32)
+    target_sources(Parser PRIVATE src/files_win32.cpp)
+    target_link_libraries(Parser PRIVATE shlwapi)
+else()
+    target_sources(Parser PRIVATE src/files_posix.cpp)
+endif()
+set_target_properties(Parser PROPERTIES CXX_STANDARD 20 FOLDER Libraries)
 
-target_compile_definitions(MyLib
-    PUBLIC
-        MYLIB_VERSION=1
-    PRIVATE
-        MYLIB_INTERNAL
-)
-
-target_link_libraries(MyLib
-    PUBLIC
-        fmt::fmt
-    PRIVATE
-        spdlog::spdlog
-)
-
-target_compile_features(MyLib PUBLIC cxx_std_20)
-
-# Executable
-add_executable(MyApp
-    src/main.cpp
-)
-
-target_link_libraries(MyApp
-    PRIVATE
-        MyLib
-)
-
-set_target_properties(MyApp PROPERTIES
-    VS_DEBUGGER_WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}/assets"
-    FOLDER "MyProject/Apps"
-)
-
-# Test
-add_executable(TestMyLib
-    test/test_mylib.cpp
-)
-
-target_link_libraries(TestMyLib
-    PRIVATE
-        MyLib
-        GTest::gtest_main
-)
-
-include(GoogleTest)
-gtest_discover_tests(TestMyLib)
+add_executable(ParserTest test/parser_test.cpp)
+target_link_libraries(ParserTest PRIVATE Parser GTest::gtest_main)
+gtest_discover_tests(ParserTest)
 ```
 
-#### After (Using Targets)
-
 ```cmake
+# After
 cpp_library(
-    TARGET MyLib
+    TARGET Parser
+    HEADER_DIR include
+    SOURCE_DIR src
     SOURCES
         PUBLIC
-            mylib.h
+            parser/parser.h
         PRIVATE
-            src/mylib.cpp
-            src/utils.cpp
-    HEADER_DIR include
-    INCLUDES
-        PUBLIC
-            include/
+            parser.cpp
+            tokens.cpp
+            tokens.h
+            WINDOWS files_win32.cpp
+            DEFAULT files_posix.cpp
     DEFINITIONS
-        PUBLIC
-            MYLIB_VERSION=1
-        PRIVATE
-            MYLIB_INTERNAL
+        PUBLIC PARSER_VERSION=2
     DEPENDENCIES
         PUBLIC
             fmt::fmt
         PRIVATE
             spdlog::spdlog
+            WINDOWS shlwapi
     CXX_STANDARD 20
-)
-
-cpp_binary(
-    TARGET MyApp
-    SOURCES
-        src/main.cpp
-    DEPENDENCIES
-        MyLib
-    WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}/assets"
-    FOLDER "MyProject/Apps"
+    FOLDER Libraries
 )
 
 cpp_test(
-    TARGET TestMyLib
-    SOURCES
-        test/test_mylib.cpp
-    DEPENDENCIES
-        MyLib
+    TARGET ParserTest
+    SOURCES test/parser_test.cpp
+    DEPENDENCIES Parser
 )
 ```
 
-### Migration Steps
-
-#### 1. Update Root CMakeLists.txt
-
-Add Targets dependency:
-
-```cmake
-cmake_minimum_required(VERSION 3.20)
-project(MyProject)
-
-# Add Targets
-find_package(Targets CONFIG REQUIRED)
-include(Targets)
-
-# Rest of your configuration...
-```
-
-#### 2. Update vcpkg.json (if using vcpkg)
-
-```json
-{
-  "dependencies": [
-    "targets",
-    "fmt",
-    "spdlog"
-  ],
-  "vcpkg-configuration": {
-    "overlay-ports": ["../targets/ports"]
-  }
-}
-```
-
-Note: During development, use overlay-ports to reference your local Targets repository.
-
-#### 3. Convert Library Targets
-
-For each `add_library()`:
-
-```cmake
-# Before
-add_library(MyLib src/a.cpp src/b.cpp)
-target_include_directories(MyLib PUBLIC include/)
-target_link_libraries(MyLib PUBLIC fmt::fmt)
-
-# After
-cpp_library(
-    TARGET MyLib
-    SOURCES PRIVATE src/a.cpp src/b.cpp
-    INCLUDES PUBLIC include/
-    DEPENDENCIES PUBLIC fmt::fmt
-)
-```
-
-#### 4. Convert Executable Targets
-
-For each `add_executable()`:
-
-```cmake
-# Before
-add_executable(MyApp src/main.cpp)
-target_link_libraries(MyApp PRIVATE MyLib)
-
-# After
-cpp_binary(
-    TARGET MyApp
-    SOURCES src/main.cpp
-    DEPENDENCIES MyLib
-)
-```
-
-#### 5. Convert Test Targets
-
-For each test executable:
-
-```cmake
-# Before
-add_executable(TestMyLib test/test.cpp)
-target_link_libraries(TestMyLib PRIVATE MyLib GTest::gtest_main)
-gtest_discover_tests(TestMyLib)
-
-# After (cpp_test auto-links GTest::gtest_main and runs gtest_discover_tests for you)
-cpp_test(
-    TARGET TestMyLib
-    SOURCES test/test.cpp
-    DEPENDENCIES MyLib
-)
-```
-
-#### 6. Leverage Namespace Aliasing
-
-If your project uses subdirectories:
-
-```cmake
-# Before
-add_subdirectory(Core)
-add_subdirectory(Rendering)
-
-add_executable(MyApp src/main.cpp)
-target_link_libraries(MyApp PRIVATE Core Rendering)
-
-# After
-import_all("${CMAKE_CURRENT_SOURCE_DIR}/Source")
-
-cpp_binary(
-    TARGET MyApp
-    SOURCES src/main.cpp
-    DEPENDENCIES
-        MyProject::Core::Engine
-        MyProject::Rendering::Graphics
-)
-```
-
-### Common Patterns
-
-#### Pattern: Header-Only Libraries
-
-```cmake
-cpp_library(
-    TARGET MyHeaderLib
-    SOURCES
-        PUBLIC
-            myheaderlib.h
-    HEADER_DIR include
-    INCLUDES
-        PUBLIC
-            include/
-)
-# With no PRIVATE translation unit to compile, this gets the placeholder TU and builds
-# as a STATIC library
-```
-
-#### Pattern: Multiple Source Directories
-
-```cmake
-cpp_library(
-    TARGET MyLib
-    SOURCES
-        PUBLIC
-            mylib/core/a.h
-            mylib/core/b.h
-            mylib/utils/c.h
-        PRIVATE
-            src/core/a.cpp
-            src/core/b.cpp
-            src/utils/c.cpp
-    HEADER_DIR include
-    INCLUDES
-        PUBLIC include/
-)
-```
-
-#### Pattern: Platform-Specific Code
-
-Don't build lists with `if(WIN32)/elseif(UNIX)` before the call. `SOURCES`,
-`INCLUDES`, `DEFINITIONS`, `DEPENDENCIES`, `COPTS`, `LINKOPTS`, and `DATA` accept inline
-**platform buckets** — list unconditional entries first, then group the rest under a
-`WINDOWS`, `LINUX`, `MACOS`, `ANDROID`, `EMSCRIPTEN`, or `DEFAULT` sentinel. Targets keeps
-the unconditional entries plus the ones for the active platform (falling back to `DEFAULT`
-when no specific platform matches).
-
-```cmake
-# Before
-set(SOURCES src/common.cpp)
-
-if(WIN32)
-    list(APPEND SOURCES src/windows.cpp)
-elseif(UNIX)
-    list(APPEND SOURCES src/unix.cpp)
-endif()
-
-cpp_library(
-    TARGET MyLib
-    SOURCES PRIVATE ${SOURCES}
-)
-
-# After
-cpp_library(
-    TARGET MyLib
-    SOURCES
-        PRIVATE
-            src/common.cpp            # every platform
-            WINDOWS src/windows.cpp
-            LINUX   src/unix.cpp
-            DEFAULT src/generic.cpp   # any other platform
-)
-```
-
-The same buckets work for platform-specific dependencies and definitions. For the
-visibility-carrying lists the `PUBLIC`/`PRIVATE` keyword comes first and the sentinels
-apply inside that group:
-
-```cmake
-# Before
-target_link_libraries(MyLib PUBLIC fmt::fmt)
-if(WIN32)
-    target_link_libraries(MyLib PUBLIC ws2_32)
-endif()
-
-# After
-cpp_library(
-    TARGET MyLib
-    SOURCES PRIVATE src/mylib.cpp
-    DEPENDENCIES
-        PUBLIC  fmt::fmt        # every platform
-        WINDOWS ws2_32          # Windows only, still PUBLIC
-)
-```
-
-If a value is *literally* one of the reserved sentinel words (for instance a definition
-named `WINDOWS`), escape it with the `LITERAL` marker: `DEFINITIONS PUBLIC LITERAL WINDOWS`
-defines the macro `WINDOWS` on every platform. See
-[Platform-conditional entries](API.md#platform-conditional-entries) in the API reference
-for the full rules.
-
-#### Pattern: Conditional Dependencies
-
-Platform buckets cover platform conditions; for a *feature flag* (a project option that is
-not platform-based), building the list with `if()` beforehand is still the right approach:
-
-```cmake
-set(DEPS fmt::fmt)
-
-if(ENABLE_LOGGING)
-    list(APPEND DEPS spdlog::spdlog)
-endif()
-
-cpp_library(
-    TARGET MyLib
-    SOURCES PRIVATE src/mylib.cpp
-    DEPENDENCIES
-        PUBLIC ${DEPS}
-)
-```
-
-### Migrating Code Generation
-
-#### FlatBuffers
-
-```cmake
-# Before
-find_package(Flatbuffers REQUIRED)
-
-# flatbuffers_generate_headers() (from FlatBuffers' BuildFlatBuffers.cmake) creates the
-# MySchemas INTERFACE library, sets its generated-header include directory, and wires the
-# flatc generation step.
-flatbuffers_generate_headers(
-    TARGET MySchemas
-    SCHEMAS schemas/data.fbs
-)
-
-# After
-flatbuffer_cpp_library(
-    TARGET MySchemas
-    SCHEMAS schemas/data.fbs
-    SCHEMA_ROOT_DIR "${CMAKE_CURRENT_SOURCE_DIR}/schemas"
-)
-```
-
-### Best Practices
-
-1. **Use Namespace Aliases**: Structure your project with subdirectories and use `import_all()` to automatically discover targets.
-
-2. **Prefer PUBLIC/PRIVATE**: Always specify PUBLIC or PRIVATE for includes, definitions, and dependencies.
-
-3. **Set `SOURCE_DIR` / `HEADER_DIR`**: List sources and headers explicitly (Targets does
-   not glob), but set `SOURCE_DIR` / `HEADER_DIR` so those lists stay short relative paths.
-
-4. **Use FOLDER for Organization**: Set IDE folders to keep Solution Explorer clean.
-
-5. **Leverage Unity Builds**: For large projects, enable unity builds to speed up compilation:
-   ```cmake
-   cpp_library(
-       TARGET MyLargeLib
-       SOURCES PRIVATE # ... many files ...
-       UNITY_BUILD               # flag — presence enables it; takes no value
-       UNITY_BUILD_BATCH_SIZE 20
-   )
-   ```
-
-6. **Precompile Common Headers**: Use PRECOMPILE_HEADERS for frequently included headers:
-   ```cmake
-   cpp_library(
-       TARGET MyLib
-       SOURCES PRIVATE # ...
-       PRECOMPILE_HEADERS
-           include/mylib/common.h
-           <vector>
-           <string>
-   )
-   ```
-
-### Troubleshooting
-
-#### Issue: Circular Dependencies
-
-**Error:**
-```
-CMake Error: Circular dependency detected while importing: MyProject/Core/A
-```
-
-**Solution:** Check your dependency graph. Targets automatically detects circular dependencies. Refactor your code to eliminate the cycle or use forward declarations and PRIVATE dependencies.
-
-#### Issue: Target Not Found
-
-**Error:**
-```
-CMake Error: Target "MyProject::Core::Math" not found
-```
-
-**Solution:** Ensure the CMakeLists.txt defining that target is being included. Use `import_dependencies()` or `import_all()` to automatically discover targets.
-
-#### Issue: Namespace Alias Conflicts
-
-**Error:**
-```
-CMake Error: add_library cannot create target "MyLib" because another target with the same name already exists
-```
-
-**Solution:** Targets creates aliases based on directory structure. Ensure target names are unique within each directory level.
-
-### Getting Help
-
-- Check the [API Reference](API.md) for detailed parameter documentation
-- See [examples/](../examples/) for complete working examples
-- Open an issue on GitHub for bugs or questions
+1. Load Targets after `project()`, and move settings of the whole project into
+   [`targets_configure()`](API.md#project-settings).
+2. Convert libraries. List all headers, the private ones too. The include directories follow from
+   `HEADER_DIR` and `SOURCE_DIR`.
+3. Convert programs and tests. Their lists have no `PUBLIC` and `PRIVATE`.
+4. Replace `if(WIN32)` around parts of a target with
+   [platform keywords](API.md#platform-conditional-entries). For an option of the project, fill a
+   variable before the call: `DEPENDENCIES PUBLIC fmt::fmt ${optional}`.
+5. Replace `add_custom_command()` with [`genrule()`](GENERATED_FILES.md#coming-from-bazel-or-from-add_custom_command).
+6. Replace `add_subdirectory()` calls with [`targets_import_all()`](API.md#labels-and-directories), and
+   use labels such as `MyProject::Core::Parser` between directories.
+7. Replace `install()`, the config files and CPack with [`targets_package()`](API.md#targets_package).
+
+A build that worked before may now report includes. Usually a dependency was missing, and the build
+worked because another target brought the headers along. `targets_configure(INCLUDE_CHECKS OFF)` puts
+this off.
+
+## From Bazel
+
+| Bazel | Targets |
+| --- | --- |
+| `cc_library`, `cc_binary`, `cc_test` | `cpp_library()`, `cpp_binary()`, `cpp_test()` |
+| `name` | `TARGET` |
+| `hdrs`, `srcs` | `SOURCES PUBLIC`, `SOURCES PRIVATE` |
+| `deps`, `implementation_deps` | `DEPENDENCIES PUBLIC`, `DEPENDENCIES PRIVATE` |
+| `includes`, `strip_include_prefix` | `HEADER_DIR`, or `INCLUDES PUBLIC` for another directory |
+| `defines`, `local_defines` | `DEFINITIONS PUBLIC`, `DEFINITIONS PRIVATE` |
+| `copts`, `linkopts` | `COPTS`, `LINKOPTS` |
+| `data` | `DATA` |
+| `size`, `timeout`, `tags`, `args` of tests | `SIZE`, `TIMEOUT` in seconds, `LABELS`, `ARGS` |
+| `select()` | [Platform keywords](API.md#platform-conditional-entries) |
+| `genrule` | [`genrule()`](GENERATED_FILES.md#coming-from-bazel-or-from-add_custom_command) |
+| `cc_proto_library`, `cc_grpc_library` | `protobuf_cpp_library()`, `grpc_cpp_library()` |
+| `pkg_tar`, `pkg_zip` | [`targets_package()`](API.md#targets_package) |
+| `//audio:mixer` | `Engine::Audio::Mixer` for the target `Mixer` in `Source/Audio` of the project `Engine` |
+| `.bazelrc`, `MODULE.bazel` | [`targets_configure()`](API.md#project-settings), and vcpkg for the packages |
+| `BUILD` | `CMakeLists.txt` |
+| `bazel build //...`, `bazel test //...` | `cmake --build build`, `ctest --test-dir build` |
+| `--disk_cache`, `--remote_cache` | [ccache or sccache](API.md#targets_enable_compiler_cache), and [`genrule(CACHEABLE)`](GENERATED_FILES.md#sharing-results-between-checkouts) |
+
+- `visibility` has no counterpart. Every target can depend on every other.
+- A target can include the headers of its direct dependencies only, as with `layering_check`.
+- Tools run in a private folder, not in a sandbox. Tests run in a folder with their `DATA`.

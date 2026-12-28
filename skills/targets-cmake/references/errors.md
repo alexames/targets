@@ -1,0 +1,66 @@
+# Errors
+
+Messages name the rule, the target and the argument, and usually say what to do. This table is for the
+ones whose cause is less obvious. `...` stands for the names in them.
+
+## Includes
+
+The build checks each `#include` of a project file, see `INCLUDE_CHECKS` in
+[configuration.md](configuration.md). `cmake --build build --target targets_audit` reports all at once.
+
+| Message | What to do |
+| --- | --- |
+| `requires a direct PRIVATE dependency on` ... | Add the library to `DEPENDENCIES PRIVATE` of the target. It may be linked already, through another library. It still has to be listed, because the file includes it directly. |
+| `requires a direct PUBLIC dependency on` ... | The include is in a `PUBLIC` header. Add the library to `DEPENDENCIES PUBLIC`, or move the include into a `.cpp` file if the header does not need it. |
+| `requires a direct dependency on` ... | The same for a program or test, whose list is plain. |
+| `undeclared file` ... | Add the header to `SOURCES` of the target that it belongs to. |
+| `private file` ... `belongs to` ... | It is under `SOURCES PRIVATE` of another target. Use what that target has under `PUBLIC`. Make the file `PUBLIC` only if it is meant for others. |
+| `public header includes its own private file` ... | Whoever uses the public header needs the other one, too. Move it to `PUBLIC`, or the include into a `.cpp` file. |
+| `is declared for another platform` | The file is behind a keyword such as `WINDOWS`. List it for this platform, too, or put the include into code for the other one. |
+
+## Declarations
+
+| Message | What to do |
+| --- | --- |
+| `unrecognized argument(s)`, `unexpected arguments` | A misspelled argument, or a second value for one that takes a single value. Check the version of Targets if the argument is in this skill. |
+| `Nothing links an executable, so its lists take no visibility` | Remove `PUBLIC` and `PRIVATE` from this `cpp_binary()` or `cpp_test()`. |
+| `ahead of the first PUBLIC or PRIVATE` | Put one of them in front of the first entry of a library's list. |
+| `offers consumers nothing` | The library has no public file, dependency or setting, and nothing to compile. Usually its sources are missing. |
+| `declares no target` ... | A label under `DEPENDENCIES` is wrong, or the target comes later in the same file. Move it up. |
+| `Directory does not exist` | The part of the label between project and target has to be a directory below `SOURCE_ROOT`. |
+| `Circular dependency detected` | Two directories depend on each other. Move what both need into a third one, or everything into one. |
+| `which makes files and no library` | A `genrule()` is under `DEPENDENCIES`. List it under `SOURCES` or `DATA`. |
+| `testing is not enabled here` | Add `TESTING` to `targets_configure()`. |
+| `Targets never downloads test frameworks` | Provide Google Test as a package, for example in `vcpkg.json`, or choose another `FRAMEWORK`. |
+| `is declared already and does not get these settings` | Call `targets_configure()` before the first rule. |
+
+## Generated files
+
+| Message | What to do |
+| --- | --- |
+| `but there is no file` ... `and no rule of that name so far` | Move the `genrule()` above its use, or write the label of a rule in another directory. |
+| The tool does not find a file that exists | Add it to `INPUTS`. Pass it as `<INPUT>` or with its full path. |
+| `the tool wrote files that the rule does not declare` | Add them to `OUTPUTS` or `BYPRODUCTS`, or use `OUTPUT_DIRECTORIES`. |
+| `the tool did not make` ... | The tool has to write to the path that it gets as `<OUTPUT>`. |
+| ... `and so does` ... | Two inputs give the same name of an output. Add `<DIRECTORY>` or `<NAME>` to it. |
+| `has the unknown placeholder` ... | A misspelled word between angle brackets. The message lists the known ones. |
+| `imports the undeclared schema` ... | Add the schema to the same rule, or its library to `DEPENDENCIES`. |
+
+## Packages
+
+| Message | What to do |
+| --- | --- |
+| `which requires unexported target` ... | An installed library links a library of the project that is not installed. Add it to `LIBRARIES`. |
+| `but it is not known which package that comes from` | Name the package under `DEPENDENCIES` of `targets_package()`, as in `"fmt CONFIG"`. |
+| `but no PUBLIC include directory of the library holds it` | A public header is outside of `HEADER_DIR`. Move it, or add its directory to `INCLUDES PUBLIC`. |
+| `which has INSTALL or EXPORT and so is installed already` | Remove `INSTALL` or `EXPORT` from the rule. The package installs the target. |
+| `but no targets_package() has that NAME` | Check the spelling of `PACKAGE` in `targets_package_files()`. |
+
+## Builds that are not cached
+
+| Symptom | Cause |
+| --- | --- |
+| `generator ignores compiler launchers` | Visual Studio and Xcode cannot use ccache. Configure with `-G Ninja`. |
+| `no compiler cache was found on PATH` | Install ccache or sccache, and configure again. |
+| ccache reports misses in a second checkout | Its build directory has to be in the same place relative to the sources, such as `build` in both. |
+| A `genrule()` runs in each new checkout | Add `CACHEABLE` if its result depends only on its inputs. |

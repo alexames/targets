@@ -39,6 +39,7 @@ endfunction()
 
 # Apply the opt-in hygiene knobs to a single target. Arguments are passed by keyword:
 #   TARGET     <name>                 the target to configure (required)
+#   CONTEXT    <text>                 how messages name the rule and the target (required)
 #   WARNINGS   <off|default|strict>   warning level (empty/absent -> inject nothing)
 #   WERROR                            treat warnings as errors
 #   SANITIZERS <name>...              e.g. address undefined thread
@@ -48,7 +49,7 @@ endfunction()
 # each produce a WARNING and are skipped, so no knob turns an opt-in into a failed configure.
 function(_targets_apply_toolchain_hygiene)
   set(options WERROR LTO)
-  set(one_value_args TARGET WARNINGS)
+  set(one_value_args TARGET CONTEXT WARNINGS)
   set(multi_value_args SANITIZERS)
   cmake_parse_arguments(PARSE_ARGV 0 h "${options}" "${one_value_args}" "${multi_value_args}")
 
@@ -114,13 +115,13 @@ function(_targets_apply_toolchain_hygiene)
       if(_unsupported)
         string(REPLACE ";" ", " _unsupported "${_unsupported}")
         message(WARNING
-          "cpp_target: '${h_TARGET}' requested sanitizer(s) MSVC does not support: "
+          "${h_CONTEXT} requested sanitizer(s) MSVC does not support: "
           "${_unsupported}. MSVC only provides AddressSanitizer (/fsanitize=address); the "
           "unsupported sanitizer(s) were skipped.")
       endif()
       if("address" IN_LIST h_SANITIZERS)
         message(STATUS
-          "cpp_target: '${h_TARGET}' enables MSVC AddressSanitizer for non-Debug "
+          "${h_CONTEXT} enables MSVC AddressSanitizer for non-Debug "
           "configurations only; Debug is skipped because its runtime checks (/RTC1) are "
           "incompatible with /fsanitize=address. Build Release or RelWithDebInfo for ASan.")
       endif()
@@ -140,7 +141,7 @@ function(_targets_apply_toolchain_hygiene)
       set_target_properties(${h_TARGET} PROPERTIES INTERPROCEDURAL_OPTIMIZATION ON)
     else()
       message(WARNING
-        "cpp_target: '${h_TARGET}' requested LTO but interprocedural optimization is not "
+        "${h_CONTEXT} requested LTO but interprocedural optimization is not "
         "supported by this toolchain; skipping. Details: ${_ipo_err}")
     endif()
   endif()

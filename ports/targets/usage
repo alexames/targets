@@ -1,35 +1,27 @@
-Targets provides modern CMake build abstractions with Bazel-like ergonomics.
-
-To use Targets in your CMake project:
+Targets provides build rules for C++ in the style of Bazel:
 
     find_package(Targets CONFIG REQUIRED)
-    include(Targets)
 
-Then define your build targets:
+    targets_configure(HEADER_DIR include CXX_STANDARD 20)
 
     cpp_library(
         TARGET MyLib
-        SOURCES src/mylib.cpp
-        HEADERS include/mylib.h
-        INCLUDES
-            PUBLIC include/
-        DEPENDENCIES
-            PUBLIC fmt::fmt
+        SOURCES
+            PUBLIC  mylib/mylib.h
+            PRIVATE src/mylib.cpp
     )
 
     cpp_binary(
         TARGET MyApp
         SOURCES src/main.cpp
-        DEPENDENCIES
-            PRIVATE MyLib
+        DEPENDENCIES MyLib
     )
 
-Available functions:
-  - cpp_library()            : Define a C++ library
-  - cpp_binary()             : Define a C++ executable
-  - cpp_test()               : Define a C++ test (requires Google Test)
-  - flatbuffer_cpp_library() : Generate C++ from FlatBuffers schemas
-  - protobuf_cpp_library()   : Generate C++ from Protocol Buffers schemas
-  - grpc_cpp_library()       : Generate C++ + gRPC service stubs from Protocol Buffers
+    targets_package(
+        NAME MyPackage
+        LIBRARIES MyLib
+        BINARIES MyApp
+    )
 
-See https://github.com/alexames/targets for full documentation.
+Other rules are cpp_test(), genrule(), embed_binary(), and those for FlatBuffers, Protobuf and
+gRPC. See share/targets/docs/API.md or https://github.com/alexames/targets.

@@ -4,6 +4,7 @@
 Bazel and Blaze: you declare the tool, what it reads and what it makes, and the rule works out
 the rest.
 
+<!-- guide.cmake -->
 ```cmake
 genrule(
   TARGET Enums
@@ -126,6 +127,7 @@ the outputs the folders of the inputs: `OUTPUTS <DIRECTORY>/<STEM>.h`.
 
 To name one of several inputs, write its full path. The rule translates it for the tool:
 
+<!-- guide.cmake -->
 ```cmake
 genrule(
   TARGET Report
@@ -164,6 +166,7 @@ same generated code, put it in one library and depend on that, so it is compiled
 
 ## Files whose names only the tool knows
 
+<!-- guide.cmake -->
 ```cmake
 genrule(
   TARGET Pages
@@ -208,6 +211,7 @@ the like.
 With `CACHEABLE`, a result is kept in a cache that all checkouts of a user share. A build that needs
 a file that was made before, in any checkout or branch, copies it.
 
+<!-- guide.cmake -->
 ```cmake
 genrule(TARGET Shaders CACHEABLE TOOL compile.py FOR_EACH a.hlsl b.hlsl
   INPUTS common.hlsli OUTPUTS <STEM>.bin ARGUMENTS <INPUT> <OUTPUT>)
@@ -291,6 +295,7 @@ project. Only the warnings of the project do not apply, because nobody can fix g
 
 Wrap the two calls in a function when a project generates the same kind of code in many places:
 
+<!-- enum_library.cmake -->
 ```cmake
 # enum_library(TARGET <name> ENUMS <file>...)
 function(enum_library)

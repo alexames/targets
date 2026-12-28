@@ -13,13 +13,15 @@ This tool is intentionally conservative:
 
 Usage:
     python cmake_file_sync.py --source-dir Source
-    python cmake_file_sync.py --source-dir Source --dry-run --verbose
-    python cmake_file_sync.py --source-dir Source --renames-only
+    python cmake_file_sync.py --source-dir Source --write
+    python cmake_file_sync.py --source-dir Source --renames-only --write
     python cmake_file_sync.py --help
 
+It shows what it would change, and changes the files only with --write.
+
 Modes:
-    Default: Check for missing files and apply git renames
-    --renames-only: Only apply git renames, skip missing file detection
+    Default: Check for missing files and follow git renames
+    --renames-only: Only follow git renames, skip missing file detection
 """
 
 import argparse
@@ -922,14 +924,14 @@ def create_argument_parser() -> argparse.ArgumentParser:
         formatter_class=argparse.RawDescriptionHelpFormatter,
         epilog="""
 Examples:
-    # Check for missing files and apply git renames (default)
+    # Preview: missing files and git renames (default)
     python cmake_file_sync.py --source-dir Source
 
-    # Preview changes without writing (dry run)
-    python cmake_file_sync.py --source-dir Source --dry-run
+    # Change the files
+    python cmake_file_sync.py --source-dir Source --write
 
-    # Only apply git renames (after using 'git mv')
-    python cmake_file_sync.py --source-dir Source --renames-only
+    # Only follow git renames (after using 'git mv')
+    python cmake_file_sync.py --source-dir Source --renames-only --write
 
     # Verbose output for debugging
     python cmake_file_sync.py --source-dir Source --verbose
@@ -939,14 +941,14 @@ Examples:
 
 Workflow for renames:
     1. Rename files using 'git mv old_name.cpp new_name.cpp'
-    2. Run: python cmake_file_sync.py --renames-only
+    2. Run: python cmake_file_sync.py --renames-only --write
     3. Review changes with 'git diff'
     4. Commit
 
 Workflow for deleted files:
     1. Delete files from disk
-    2. Run: python cmake_file_sync.py --dry-run  (preview)
-    3. Run: python cmake_file_sync.py  (apply)
+    2. Run: python cmake_file_sync.py  (preview)
+    3. Run: python cmake_file_sync.py --write
     4. Review and commit
         """
     )
@@ -961,13 +963,13 @@ Workflow for deleted files:
     parser.add_argument(
         '--dry-run', '-n',
         action='store_true',
-        help='Show what would be changed without writing files'
+        help='Show what would be changed without writing files (default)'
     )
 
     parser.add_argument(
         '--renames-only', '-r',
         action='store_true',
-        help='Only apply git renames, do not scan filesystem for new/deleted files'
+        help='Only follow git renames, do not look for deleted files'
     )
 
     parser.add_argument(

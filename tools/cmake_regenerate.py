@@ -6,7 +6,9 @@ Scans CMakeLists.txt files, analyzes #include statements in source files,
 and regenerates dependencies based on which targets provide which headers.
 
 Usage:
-    python cmake_regenerate.py --namespace MyProject --source-dir Source --include-dirs build/_deps/vcpkg-src/packages
+    python cmake_regenerate.py --namespace MyProject --source-dir Source --vcpkg-installed build/vcpkg_installed/x64-windows
+
+It shows what it would change, and changes the files only with --write.
 """
 
 import argparse
@@ -777,10 +779,10 @@ Examples:
     python cmake_regenerate.py --namespace MyProject --source-dir Source --vcpkg-dir build/_deps/vcpkg-src/packages
 
     # With additional include directories
-    python cmake_regenerate.py --namespace MyProject --source-dir Source --include-dir /path/to/includes:mylib::mylib
+    python cmake_regenerate.py --namespace MyProject --source-dir Source --include-dir /path/to/includes=mylib::mylib
 
-    # Dry run to see what would change
-    python cmake_regenerate.py --namespace MyProject --source-dir Source --dry-run --verbose
+    # Change the files
+    python cmake_regenerate.py --namespace MyProject --source-dir Source --write
         """
     )
 
@@ -820,7 +822,7 @@ Examples:
     parser.add_argument(
         '--dry-run', '-d',
         action='store_true',
-        help='Show what would be changed without writing files'
+        help='Show what would be changed without writing files (default)'
     )
 
     parser.add_argument(

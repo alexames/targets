@@ -28,6 +28,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `targets_package` describes a whole package: `FILES`, `DIRECTORIES` and the files of rules,
   `INTO <folder>` for where they go, `EXCLUDE` for what to leave out, and `ARCHIVES` for `cpack`.
   `BINARIES` also takes plugins and programs of other packages (#166).
+- A skill for coding agents, [`targets-cmake`](skills/targets-cmake/SKILL.md), which covers rules,
+  generated files, configuration, packages and errors. It is available as a plugin of Claude Code, with
+  `gh skill install`, and through `targets_deploy_skills()`, which keeps it up to date in `.claude/skills`
+  and `.agents/skills` (#174).
+- The migration guide covers Bazel, and the reference has a complete signature for every function (#173).
 
 ### Changed
 
@@ -39,7 +44,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   installed programs find their libraries (#167).
 - `targets_package_files` can come before `targets_package`. A package that nothing declares is an
   error, and so is a file that does not exist (#168).
-
 - `targets_codegen` shares its implementation with `genrule()`. It leaves results alone that are
   equal to the previous ones, so Ninja does not rebuild what uses them, and messages of the tool
   name the real files.
@@ -79,11 +83,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `cpp_library()`. `flatc` and `protoc` find only declared schemas, an edited schema does not run
   CMake again, and the libraries get the C++ standard, definitions and options of the project
   (#155).
+- `targets_deploy_claude_skills()` writes the new skill and removes the two that it replaces. The
+  installed copy is in `share/targets/skills`, and no longer in `share/targets/claude`.
+- A dependency that is declared later in the same file, or not at all, has a message that says so.
 - `embed_binary` reads the files during the build instead of when CMake runs, so it notices edits.
   An edit recompiles one file and nothing that includes the header (#152).
 
 ### Fixed
 
+- With CMake older than 3.29, `cpp_test` finds the cases of Google Test. It used to register none, and
+  `ctest` failed with `<target>_NOT_BUILT` (#179).
 - With Ninja on Windows, a program keeps up with its DLLs. After an edit that left the exports of
   a DLL alone, the program ran the old code, and so did rules whose tool it was (#178).
 - `COMPILER_CACHE OFF` removes the launcher of an earlier configure, and `AUTO` and `REQUIRED`
@@ -99,7 +108,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `find_package` failed in projects that did not find them first (#165).
 - `targets_package(RUNTIME_DEPENDENCIES AUTO)` no longer ships `kernel32.dll` and other DLLs of
   Windows.
-- `LICENSE LICENSE` and `README README` work (#170).
+- `LICENSE LICENSE` and `README README` work. The usage text of the port is valid again, and the test
+  suite builds the complete examples of the documentation (#170).
 - `targets_validate(NO_ABSOLUTE_INSTALL_PATHS)` reports library files, too.
 - `add_subdirectory()` and FetchContent no longer add the examples, tests and installation of Targets
   to the project, and `include(Targets)` works afterwards (#172).

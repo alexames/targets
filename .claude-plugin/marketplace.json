@@ -1,0 +1,17 @@
+{
+  "name": "targets",
+  "owner": {
+    "name": "alexames"
+  },
+  "metadata": {
+    "description": "Build rules for C++ in the style of Bazel, made of ordinary CMake"
+  },
+  "plugins": [
+    {
+      "name": "targets",
+      "source": "./",
+      "description": "Teaches Claude to write, change and review CMake files that use the Targets library",
+      "category": "development"
+    }
+  ]
+}
