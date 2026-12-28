@@ -134,7 +134,9 @@ cpp_library(
   next to the built artifact (`$<TARGET_FILE_DIR>`) via a staging prerequisite, so the program
   finds them by a relative path when launched from the build tree. Honors the same platform
   buckets as the other lists.
-- **CXX_STANDARD**: C++ standard version (11, 14, 17, 20, 23, etc.). Default: 23.
+- **CXX_STANDARD**: C++ standard version (11, 14, 17, 20, 23, etc.). Resolution
+  order: the rule's `CXX_STANDARD`, `targets_configure(CXX_STANDARD ...)`, the
+  native `CMAKE_CXX_STANDARD`, then 23.
   Module scanning is off regardless of the standard - see
   [C++ modules](#c-modules).
 - **FOLDER**: IDE folder path for organization (e.g., "MyProject/Core")

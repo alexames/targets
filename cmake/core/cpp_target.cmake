@@ -717,7 +717,11 @@ function(cpp_target)
   endif()
 
   if(NOT args_CXX_STANDARD)
-    set(args_CXX_STANDARD 23)
+    if(DEFINED CMAKE_CXX_STANDARD AND NOT CMAKE_CXX_STANDARD STREQUAL "")
+      set(args_CXX_STANDARD "${CMAKE_CXX_STANDARD}")
+    else()
+      set(args_CXX_STANDARD 23)
+    endif()
   endif()
 
   if(NOT args_NAMESPACE_ROOT)

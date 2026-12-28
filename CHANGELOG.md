@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- C++ rules now honor the native `CMAKE_CXX_STANDARD` when neither the rule's
+  `CXX_STANDARD` nor `targets_configure(CXX_STANDARD ...)` sets a standard,
+  before falling back to 23.
+
 ## [0.15.0] - 2026-12-20
 
 ### Changed
