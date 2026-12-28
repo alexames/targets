@@ -774,55 +774,37 @@ targets_enable_compiler_cache(
 )
 ```
 
-Finds a cache binary and points `CMAKE_C_COMPILER_LAUNCHER` and
-`CMAKE_CXX_COMPILER_LAUNCHER` at it. CMake initializes a target's launcher property when the
-target is created, so call this **before** the `cpp_library()`/`cpp_binary()`/`cpp_test()`
-calls it should apply to -- normally from the top-level `CMakeLists.txt`.
+Finds a cache program and puts it in `CMAKE_C_COMPILER_LAUNCHER` and
+`CMAKE_CXX_COMPILER_LAUNCHER`. CMake copies these to a target when the target is created, so call
+this **before** the rules it should apply to, normally from the top-level `CMakeLists.txt`.
+[`targets_configure(COMPILER_CACHE AUTO)`](#initialization) calls it for you.
 
-**PROGRAM** (default: `ccache`, then `sccache`) names the binary. **BASE_DIR** (default:
-`CMAKE_SOURCE_DIR`) is the directory ccache rewrites absolute paths relative to, and is what
-lets two checkouts of the same sources share cache entries. **REQUIRED** turns a missing
-binary into a `FATAL_ERROR`; without it a missing binary is a `WARNING` and the build proceeds
-uncached.
+| Argument | Meaning |
+|---|---|
+| `PROGRAM` | Name or path of the program. Default: `ccache`, then `sccache`. |
+| `BASE_DIR` | Directory below which ccache treats paths as relative. Default: the closest directory that holds both the source and the build tree. |
+| `REQUIRED` | Fail when no program is found. Otherwise a warning says that the build is not cached. |
 
-The launcher is wrapped in `cmake -E env`:
+**Sharing between checkouts.** The launcher carries the settings, so a fresh checkout needs no
+setup: `ccache base_dir=<dir> hash_dir=false`, or the same through `cmake -E env` for ccache
+before 4.8. Two checkouts share entries when each has its build tree in the same place relative to
+its sources, such as `build/` inside each. A debug build served from the cache can name the
+directory of the compile that filled it.
 
-```
-cmake -E env CCACHE_BASEDIR=<base-dir> CCACHE_NOHASHDIR=1 <program>
-```
+**When compiles are not cached**, a warning says so, and `TARGETS_COMPILER_CACHE` stays undefined.
+Otherwise it holds the path of the program. This happens when no program is found, and with Visual
+Studio and Xcode, which ignore compiler launchers.
 
-Both settings are load-bearing, and putting them in the build rules rather than the
-environment is the point: an exported `CCACHE_BASEDIR` is a single global value, so a second
-worktree silently inherits the first one's and stops hitting. `CCACHE_NOHASHDIR` keeps the
-compilation's working directory out of the hash -- ccache folds it in whenever debug info is
-generated, because it is recorded there, and two checkouts never share one. The trade this
-makes is ccache's own: a debug build served from the cache can carry the directory of the
-compilation that filled it.
+**When entries are not shared**, another warning says why:
 
-On success `TARGETS_COMPILER_CACHE` holds the resolved binary. It is left undefined -- and
-the launchers a previous configure of the same build tree may have left behind are cleared --
-whenever the rule declines to enable caching, so a consumer can test it to find out whether
-caching is really in effect.
+- sccache has no base directory setting.
+- `BASE_DIR` does not hold the source tree.
+- ccache 4.12.2 up to 4.14 can give a checkout an object that was compiled from the headers of
+  another, under MSVC. Each build tree then keeps its entries to itself.
 
-Three cases produce a warning rather than silence, because each otherwise looks exactly like a
-working cache:
-
-- **No cache binary on `PATH`.** The build proceeds uncached and still reports success, and a
-  configure is a one-time act whose result persists for the life of the build tree, so a
-  status line scrolling past is not enough. The warning names what was searched for and says
-  to install it or put it on `PATH`. Pass `REQUIRED` to make it fatal instead.
-- **A generator that ignores compiler launchers.** Only the Makefile generators and Ninja run
-  one; Visual Studio and Xcode accept the variable and drop it, finishing the build with
-  every cache statistic at zero. The rule names the generator and wires nothing.
-- **sccache.** It does not implement `CCACHE_BASEDIR`, so cross-checkout sharing is not
-  something this rule can deliver with it. The launcher is still wired.
-
-A `BASE_DIR` the sources do not sit under is warned about too: ccache rewrites nothing in
-that case and the cache never hits across checkouts. Letter case matters to ccache's
-comparison and does not to Windows, so a `BASE_DIR` given in the wrong case is re-spelled the
-way the filesystem holds it before it is used.
-
-**Example:**
+**Existing launchers.** A launcher that you set yourself is left alone. One that an earlier
+configure got from this rule is brought up to date, for example after an upgrade moved ccache.
+`targets_configure(COMPILER_CACHE OFF)` removes it.
 
 ```cmake
 # Top-level CMakeLists.txt, before any targets are declared.
@@ -1059,41 +1041,23 @@ On MSVC, every rule that creates a compiled target - `cpp_library`, `cpp_binary`
   where it has effect. It is a no-op on x64, invalid on ARM64, and ignored on static
   libraries, so it is not injected in those cases.
 
-#### Debug builds under a compiler cache
+#### Debug information under a compiler cache
 
-When `CMAKE_CXX_COMPILER_LAUNCHER` is set — as
-[`targets_enable_compiler_cache()`](#targets_enable_compiler_cache) sets it — Debug targets
-get **embedded debug info (`/Z7`)** instead of `/ZI`, via the
-`MSVC_DEBUG_INFORMATION_FORMAT` target property. `/Zi` and `/ZI` route debug info into a
-`.pdb` shared by the whole target, which a cache hit cannot reproduce: ccache answers
-`unsupported_compiler_option` and compiles the translation unit uncached, so Debug hits
-nothing however the cache is configured. `/Z7` carries the same information in the object
-file.
+`/Zi` and `/ZI` put debug information in a `.pdb` that all files of a target share, so ccache
+refuses to cache the compile. When `CMAKE_CXX_COMPILER_LAUNCHER` is set, as
+[`targets_enable_compiler_cache()`](#targets_enable_compiler_cache) sets it, targets get
+**embedded debug information (`/Z7`)** instead. It carries the same information in the object
+file, and the linker still writes a `.pdb` for programs and DLLs.
 
-The launcher wins over `TARGETS_MSVC_EDIT_AND_CONTINUE` in both positions: a value you set to
-`ON` yourself is indistinguishable from the option's default, and `OFF` only ever meant
-"do not inject `/ZI`", not "leave Debug uncacheable". To keep edit-and-continue, configure
-without a compiler launcher.
-
-Details worth knowing:
-
-- **Other configurations are untouched.** RelWithDebInfo keeps `/Zi` and therefore keeps
-  missing the cache; Release is unaffected. Only Debug changes.
-- **Your own choice wins.** A project that sets `CMAKE_MSVC_DEBUG_INFORMATION_FORMAT`, or
-  passes `MSVC_DEBUG_INFORMATION_FORMAT` through `PROPERTIES`, keeps that format — on the
-  CMake versions and policy setting where that property decides the format at all (see the
-  next point).
-- **On CMake older than 3.25, or under `CMP0141 OLD`,** the debug format comes from
-  `CMAKE_CXX_FLAGS_DEBUG` rather than the property, which CMake then ignores. `/Z7` is
-  appended to the target instead: it overrides the `/Zi` in those flags for both the compiler
-  and the cache, and `cl.exe` reports `D9025` once per translation unit. Requiring CMake 3.25
-  or newer (or setting `CMP0141` to `NEW`) keeps the format out of the flags and silences
-  that.
-- **Any launcher counts**, including one CMake picked up from the
-  `CMAKE_CXX_COMPILER_LAUNCHER` *environment* variable, and including generators that ignore
-  compiler launchers altogether (Visual Studio, Xcode). Under those generators no cache runs,
-  so the swap costs edit-and-continue and buys nothing; unset the launcher for those build
-  trees.
+- With CMake 3.25 and `CMP0141 NEW`, this sets `MSVC_DEBUG_INFORMATION_FORMAT` for Debug and
+  RelWithDebInfo. A project that sets `CMAKE_MSVC_DEBUG_INFORMATION_FORMAT`, or passes the
+  property through `PROPERTIES`, keeps its own format.
+- Otherwise the format is a flag, and `/Z7` replaces `/Zi` and `/ZI` in the
+  `CMAKE_<LANG>_FLAGS` variables of each directory that declares a rule.
+- Edit-and-continue needs `/ZI`, so it is off whatever `TARGETS_MSVC_EDIT_AND_CONTINUE` says.
+  Configure without a compiler launcher to use it.
+- Any launcher counts, including one from the environment variable `CMAKE_CXX_COMPILER_LAUNCHER`
+  in a Visual Studio build, which ignores it. Unset the launcher for such a build tree.
 
 #### Debug builds with LTO
 

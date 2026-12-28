@@ -1,3 +1,5 @@
-#include <shared_dep.hpp>
+#include "beside.hpp"
+#include "generated.hpp"
+#include "shared_dep.hpp"
 
-int cached_value() { return shared_dep_value() + 1; }
+int cached() { return beside() * generated() * (shared_dep_value() - 40); }

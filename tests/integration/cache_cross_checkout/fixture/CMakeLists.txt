@@ -1,6 +1,4 @@
-# The project copied into each of the two checkouts the cross-checkout test builds. Kept to
-# one translation unit: the test counts hits and misses, and every extra unit is another
-# number to reason about.
+# The project copied into each of the two checkouts the cross-checkout test builds.
 #
 # Driven with -DTARGETS_CMAKE_DIR (directory holding Targets.cmake) and -DSHARED_INCLUDE_DIR
 # (include root outside both checkouts). Both are required.
@@ -24,14 +22,24 @@ include(Targets)
 targets_enable_compiler_cache(REQUIRED)
 
 # SHARED_INCLUDE_DIR names a directory outside both checkouts, standing in for the vcpkg tree
-# a real project compiles against. ccache rewrites only the paths under CCACHE_BASEDIR, which
-# is one checkout's root: an include root outside both is spelled identically on both command
+# a real project compiles against. ccache rewrites only the paths under its base directory,
+# which holds one checkout: an include root outside both is spelled identically on both command
 # lines, while one living inside a checkout is rewritten for that checkout and left absolute
 # for the other, which costs the second compile its direct-mode hit.
+#
+# The generated header puts the build tree on the include path, which the base directory has to
+# cover as well.
+file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/generated/generated.hpp"
+  "#pragma once\ninline int generated() { return 1; }\n")
 cpp_library(
   TARGET cache_fixture
   SOURCES
-    "cached.cpp"
+    PRIVATE
+      cached.cpp
+      beside.hpp
+      "${CMAKE_CURRENT_BINARY_DIR}/generated/generated.hpp"
   INCLUDES
     PRIVATE
+      "${CMAKE_CURRENT_BINARY_DIR}/generated"
       "${SHARED_INCLUDE_DIR}")
+cpp_binary(TARGET cache_app SOURCES main.cpp DEPENDENCIES cache_fixture)

@@ -419,64 +419,49 @@ function(_targets_stage_data TARGET SOURCE_DIR)
   endif()
 endfunction()
 
-# Give TARGET a Debug debug-information format that a compile cache can serve.
+# Replace /Zi and /ZI in the flags of the calling directory. CMake reads them when it generates,
+# so this runs once per directory, after everything in it.
+function(_targets_embed_debug_info)
+  foreach(language C CXX)
+    foreach(config "" ${CMAKE_BUILD_TYPE} ${CMAKE_CONFIGURATION_TYPES})
+      string(TOUPPER "CMAKE_${language}_FLAGS_${config}" variable)
+      string(REGEX REPLACE "_$" "" variable "${variable}")
+      string(REGEX REPLACE "(^| )[/-]Z[iI]( |$)" "\\1/Z7\\2" flags "${${variable}}")
+      if(NOT "${flags}" STREQUAL "${${variable}}")
+        set(${variable} "${flags}" PARENT_SCOPE)
+      endif()
+    endforeach()
+  endforeach()
+endfunction()
+
+# Give TARGET a debug-information format that a compiler cache can serve.
 #
 # TARGET names an existing compiled target; the caller must have established that the
 # compiler is MSVC.
 #
-# /Zi and /ZI put debug info in a .pdb shared by every translation unit of the target, which
-# a cache hit cannot reproduce: ccache answers unsupported_compiler_option and compiles the
-# unit uncached, so a Debug build hits nothing however the cache is configured. /Z7 carries
-# the same information in the object file, where a cached object brings it along, and,
-# unlike /ZI, carries no x86/x64 restriction.
-#
-# Only Debug is touched. Other configurations keep CMake's default format, so RelWithDebInfo
-# still gets its .pdb -- a Debug-only generator expression on the property would leave every
-# other configuration with no debug information at all. RelWithDebInfo therefore keeps /Zi
-# and keeps missing the cache.
+# /Zi and /ZI put debug information in a .pdb that all files of a target share, so ccache
+# refuses to cache the compile. /Z7 puts the same information in the object file. The linker
+# still writes a .pdb for programs and DLLs.
 function(_targets_msvc_cacheable_debug_info TARGET)
-  # CMake turns MSVC_DEBUG_INFORMATION_FORMAT into a flag from 3.25 on, and only under
-  # CMP0141 NEW; otherwise the format is spelled in CMAKE_CXX_FLAGS_DEBUG, out of the
-  # property's reach. A project that puts a debug-info flag there itself is in that same
-  # position whatever the policy says, so both signals have to agree before the property is
-  # trusted. Every way of getting this wrong lands on the flag route, where an appended /Z7
-  # still overrides whatever came earlier.
-  set(format_in_flags TRUE)
-  if(CMAKE_VERSION VERSION_GREATER_EQUAL 3.25)
-    cmake_policy(GET CMP0141 debug_format_policy)
-    if(debug_format_policy STREQUAL "NEW"
-       AND NOT CMAKE_CXX_FLAGS_DEBUG MATCHES "(^| )[/-]Z[iI]( |$)")
-      set(format_in_flags FALSE)
-    endif()
-  endif()
-
-  # A project that names its own format has decided this question already, cacheable or not.
-  if(NOT format_in_flags AND DEFINED CMAKE_MSVC_DEBUG_INFORMATION_FORMAT)
-    return()
-  endif()
-
-  if(format_in_flags)
-    # The last debug-info flag on the command line is the one cl.exe honors, and the one
-    # ccache judges the compile by.
-    target_compile_options(${TARGET} PRIVATE "$<$<CONFIG:Debug>:/Z7>")
-  else()
+  # From 3.25 on and with CMP0141 NEW, the format is a target property, and this variable shows
+  # that the property counts. A project that names its own format has decided this already.
+  if(CMAKE_MSVC_DEBUG_INFORMATION_FORMAT_DEFAULT AND NOT DEFINED CMAKE_MSVC_DEBUG_INFORMATION_FORMAT)
     set_target_properties(${TARGET} PROPERTIES MSVC_DEBUG_INFORMATION_FORMAT
-      "$<IF:$<CONFIG:Debug>,Embedded,$<$<CONFIG:RelWithDebInfo>:ProgramDatabase>>")
+      "$<$<CONFIG:Debug,RelWithDebInfo>:Embedded>")
+  endif()
+  # Otherwise the format is one of the flags. Appending /Z7 would make cl warn about every file.
+  get_property(planned DIRECTORY PROPERTY _targets_embeds_debug_info)
+  if(NOT planned)
+    set_property(DIRECTORY PROPERTY _targets_embeds_debug_info TRUE)
+    cmake_language(DEFER CALL _targets_embed_debug_info)
   endif()
 
   get_property(announced GLOBAL PROPERTY _TARGETS_MSVC_DEBUG_FORMAT_ANNOUNCED)
-  if(announced)
-    return()
-  endif()
-  set_property(GLOBAL PROPERTY _TARGETS_MSVC_DEBUG_FORMAT_ANNOUNCED ON)
-  message(STATUS
-    "cpp_target: a compiler launcher is configured, so Debug builds get embedded debug info "
-    "(/Z7) in place of edit-and-continue (/ZI), which no compile cache accepts.")
-  if(format_in_flags)
+  if(NOT announced)
+    set_property(GLOBAL PROPERTY _TARGETS_MSVC_DEBUG_FORMAT_ANNOUNCED ON)
     message(STATUS
-      "cpp_target: CMAKE_CXX_FLAGS_DEBUG spells the debug format here, so /Z7 is appended to "
-      "override it and cl.exe reports D9025 once per translation unit. A project requiring "
-      "CMake 3.25 or newer, or setting CMP0141 to NEW, keeps the format out of the flags.")
+      "cpp_target: a compiler launcher is configured, so debug information goes into the "
+      "object files (/Z7) for the cache to store, and edit-and-continue is off.")
   endif()
 endfunction()
 
@@ -487,8 +472,8 @@ endfunction()
 # Every rule that creates a compiled target calls this; the common_target_defaults_coverage
 # test fails a rule that does not.
 #
-# Call this after the target's own COPTS: the Debug debug-info format it can inject must be the
-# last debug-info flag on the command line to take effect.
+# Call this after the target's own COPTS: a debug-info flag it injects must be the last one on
+# the command line to take effect.
 #
 # The module-scanning suppression below matters even to a rule that never asks for C++20: a
 # project-wide CMAKE_CXX_STANDARD of 20 or later reaches every target, and so does any
@@ -534,8 +519,7 @@ function(_targets_apply_common_target_defaults TARGET)
     # de-optimizes Release builds and is only valid on x86/x64, so it is gated to
     # Debug via a generator expression, skipped on ARM/ARM64, and can be disabled
     # entirely with -DTARGETS_MSVC_EDIT_AND_CONTINUE=OFF. A configured compiler launcher
-    # outranks the option, whose ON cannot be told apart from its default anyway: /ZI is
-    # what keeps a Debug translation unit out of a compile cache.
+    # outranks the option, because no compiler cache accepts /ZI.
     #
     # A target compiled with whole-program optimization also never gets it: cl.exe rejects
     # /GL with /ZI (D8016), because /GL defers code generation to link time and leaves no

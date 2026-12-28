@@ -1,5 +1,6 @@
 # Build-mode test for targets_enable_compiler_cache(): a compile in one checkout must be
-# served from the cache entry an identical compile in a different checkout stored.
+# served from the cache entry an identical compile in a different checkout stored, and a
+# compile that differs must not be.
 #
 # The configure-mode tests beside this one assert on launcher properties and flags. This one
 # compiles, because a launcher that is set and a cache that hits are different claims: every
@@ -14,6 +15,8 @@
 #   TEST_GENERATOR      Generator for the inner builds. Must run a compiler launcher, so
 #                       Ninja or a Makefile generator.
 #   TEST_MAKE_PROGRAM   Absolute path to the build tool for TEST_GENERATOR.
+#   LAYOUT              Where each build tree is: "inside" the source tree or "beside" it.
+#   CONFIG              Build configuration.
 
 cmake_minimum_required(VERSION 3.20)
 
@@ -23,7 +26,9 @@ foreach(argument
     SHARED_INCLUDE_SRC
     WORK_DIR
     TEST_GENERATOR
-    TEST_MAKE_PROGRAM)
+    TEST_MAKE_PROGRAM
+    LAYOUT
+    CONFIG)
   if(NOT DEFINED ${argument})
     message(FATAL_ERROR "cross_checkout: -D${argument} is required")
   endif()
@@ -132,12 +137,13 @@ foreach(counter direct_cache_hit preprocessed_cache_hit cache_miss direct_cache_
   endif()
 endforeach()
 
+file(REMOVE_RECURSE "${WORK_DIR}")
+file(MAKE_DIRECTORY "${cache_dir}")
+
 # cl.exe reads INCLUDE and LIB from the environment, so `cmake -G Ninja` cannot even identify
 # it outside a developer command prompt. The generator that arranges that environment itself
 # is Visual Studio, which is one of the generators that drops a compiler launcher, so this
 # test cannot fall back to it.
-set(dev_env_script "")
-set(dev_env_arch "")
 if(WIN32 AND NOT DEFINED ENV{VCINSTALLDIR})
   # vswhere.exe is installed under %ProgramFiles(x86)% whatever the rest of Windows is
   # localized to, and it is not on PATH. A parenthesis is not legal in a variable name written
@@ -170,72 +176,91 @@ if(WIN32 AND NOT DEFINED ENV{VCINSTALLDIR})
 
   # vcvarsall.bat takes the target architecture first. Cross-compiling is not this test's
   # subject, so it builds for the host.
+  set(dev_env_arch x64)
   if("$ENV{PROCESSOR_ARCHITECTURE}" STREQUAL "ARM64")
     set(dev_env_arch arm64)
-  else()
-    set(dev_env_arch x64)
   endif()
+
+  # The script takes seconds, so run it once and keep what it set. It goes into a batch file
+  # because cmd parses the quotes of its command line again, and these paths contain spaces.
+  file(WRITE "${WORK_DIR}/environment.bat"
+    "@echo off\n"
+    "call \"${dev_env_script}\" ${dev_env_arch} >NUL\n"
+    "if errorlevel 1 exit /b 1\n"
+    "\"${CMAKE_COMMAND}\" -E environment\n")
+  execute_process(COMMAND cmd /c "${WORK_DIR}/environment.bat"
+    OUTPUT_VARIABLE dev_environment RESULT_VARIABLE dev_env_result)
+  if(NOT dev_env_result EQUAL 0)
+    skip_test("no developer environment: '${dev_env_script}' failed")
+  endif()
+  foreach(name PATH INCLUDE LIB LIBPATH)
+    string(REGEX MATCH "(^|\n)${name}=([^\n]*)" found "${dev_environment}")
+    if(name STREQUAL "PATH")
+      string(REGEX MATCH "(^|\n)[Pp][Aa][Tt][Hh]=([^\n]*)" found "${dev_environment}")
+    endif()
+    set(ENV{${name}} "${CMAKE_MATCH_2}")
+  endforeach()
 endif()
 
-# Run one command, under the developer environment where the compiler needs one. The command
-# goes into a batch file rather than a `cmd /c` argument string because cmd re-parses its own
-# quoting and these paths can contain spaces.
-function(run_step LABEL RESULT_VAR)
-  if(dev_env_script)
-    set(quoted_command "")
-    foreach(argument IN LISTS ARGN)
-      string(APPEND quoted_command " \"${argument}\"")
-    endforeach()
-    set(step_script "${WORK_DIR}/${LABEL}.bat")
-    file(WRITE "${step_script}"
-      "@echo off\n"
-      "call \"${dev_env_script}\" ${dev_env_arch} >NUL\n"
-      "if errorlevel 1 exit /b 1\n"
-      "${quoted_command}\n")
-    execute_process(COMMAND cmd /c "${step_script}" RESULT_VARIABLE step_result)
-  else()
-    execute_process(COMMAND ${ARGN} RESULT_VARIABLE step_result)
+# Run one command, and report what it printed.
+function(run_step LABEL OUTPUT_VAR)
+  execute_process(COMMAND ${ARGN}
+    RESULT_VARIABLE result OUTPUT_VARIABLE printed ERROR_VARIABLE printed)
+  message(STATUS "${LABEL}:\n${printed}")
+  if(NOT result EQUAL 0)
+    message(FATAL_ERROR "cross_checkout: ${LABEL} failed (${result})")
   endif()
-  set(${RESULT_VAR} "${step_result}" PARENT_SCOPE)
+  set(${OUTPUT_VAR} "${printed}" PARENT_SCOPE)
 endfunction()
 
-# Configure and build one checkout. The build directory sits at <checkout>/build in both:
-# CCACHE_BASEDIR rewrites the absolute paths under it to paths relative to the compilation's
-# working directory, which is that build directory, so the two checkouts only spell those
-# paths the same way while their build directories sit at the same place under the root.
-#
-# Debug is the configuration cpp_target substitutes MSVC's embedded debug format into, so it
-# is the one that exercises that substitution.
-function(build_checkout NAME)
-  set(checkout "${WORK_DIR}/${NAME}")
-
-  run_step("configure_${NAME}" configure_result
-    "${CMAKE_COMMAND}"
-    -G "${TEST_GENERATOR}"
-    "-DCMAKE_MAKE_PROGRAM=${TEST_MAKE_PROGRAM}"
-    -DCMAKE_BUILD_TYPE=Debug
-    "-DTARGETS_CMAKE_DIR=${TARGETS_CMAKE_DIR}"
-    "-DSHARED_INCLUDE_DIR=${WORK_DIR}/shared_include"
-    -S "${checkout}"
-    -B "${checkout}/build")
-  if(NOT configure_result EQUAL 0)
-    message(FATAL_ERROR "cross_checkout: configuring ${NAME} failed (${configure_result})")
+# ccache writes the paths under its base directory relative to the compile's working
+# directory. Two checkouts therefore spell their paths alike when each has its build tree in
+# the same place relative to its sources, whether that is inside them or beside them.
+function(locate NAME SOURCE_VAR BUILD_VAR)
+  if(LAYOUT STREQUAL "inside")
+    set(${SOURCE_VAR} "${WORK_DIR}/${NAME}" PARENT_SCOPE)
+    set(${BUILD_VAR} "${WORK_DIR}/${NAME}/build" PARENT_SCOPE)
+  else()
+    set(${SOURCE_VAR} "${WORK_DIR}/${NAME}/source" PARENT_SCOPE)
+    set(${BUILD_VAR} "${WORK_DIR}/${NAME}/build" PARENT_SCOPE)
   endif()
+endfunction()
 
-  run_step("build_${NAME}" build_result
-    "${CMAKE_COMMAND}" --build "${checkout}/build")
-  if(NOT build_result EQUAL 0)
-    message(FATAL_ERROR "cross_checkout: building ${NAME} failed (${build_result})")
+# Build one checkout and run its program, which has to exit with EXPECTED.
+function(build_checkout NAME EXPECTED)
+  locate(${NAME} source build)
+  run_step("build ${NAME}" printed "${CMAKE_COMMAND}" --build "${build}")
+  # cl warns for each file when it has to choose between two debug formats.
+  if(printed MATCHES "D9025")
+    message(FATAL_ERROR "cross_checkout: the compiler warns about its debug format")
+  endif()
+  file(GLOB program "${build}/cache_app" "${build}/cache_app.exe")
+  execute_process(COMMAND "${program}" RESULT_VARIABLE result)
+  if(NOT result EQUAL EXPECTED)
+    message(FATAL_ERROR
+      "cross_checkout: the program of ${NAME} exits with ${result}, but its sources say "
+      "${EXPECTED}. It was linked from an object that another checkout compiled.")
+  endif()
+  if(WIN32 AND EXISTS "${build}/cache_app.ilk" AND NOT EXISTS "${build}/cache_app.pdb")
+    message(FATAL_ERROR "cross_checkout: the program of ${NAME} has no .pdb")
   endif()
 endfunction()
 
 # The trailing slash on each source copies its contents; without one the directory itself
 # would be nested inside the destination.
-file(REMOVE_RECURSE "${WORK_DIR}")
-file(MAKE_DIRECTORY "${cache_dir}")
 file(COPY "${SHARED_INCLUDE_SRC}/" DESTINATION "${WORK_DIR}/shared_include")
 foreach(checkout treeA treeB)
-  file(COPY "${FIXTURE_DIR}/" DESTINATION "${WORK_DIR}/${checkout}")
+  locate(${checkout} source build)
+  file(COPY "${FIXTURE_DIR}/" DESTINATION "${source}")
+  run_step("configure ${checkout}" printed
+    "${CMAKE_COMMAND}"
+    -G "${TEST_GENERATOR}"
+    "-DCMAKE_MAKE_PROGRAM=${TEST_MAKE_PROGRAM}"
+    "-DCMAKE_BUILD_TYPE=${CONFIG}"
+    "-DTARGETS_CMAKE_DIR=${TARGETS_CMAKE_DIR}"
+    "-DSHARED_INCLUDE_DIR=${WORK_DIR}/shared_include"
+    -S "${source}"
+    -B "${build}")
 endforeach()
 
 execute_process(
@@ -246,7 +271,7 @@ if(NOT zero_result EQUAL 0)
   message(FATAL_ERROR "cross_checkout: '${cache_program} --zero-stats' failed (${zero_result})")
 endif()
 
-build_checkout(treeA)
+build_checkout(treeA 1)
 read_stats(first_hits first_misses first_direct_misses)
 if(NOT first_hits EQUAL 0 OR first_misses EQUAL 0)
   message(FATAL_ERROR
@@ -255,7 +280,7 @@ if(NOT first_hits EQUAL 0 OR first_misses EQUAL 0)
     "second checkout proves nothing unless the first one is what stored the entry.")
 endif()
 
-build_checkout(treeB)
+build_checkout(treeB 1)
 read_stats(second_hits second_misses second_direct_misses)
 
 if(NOT second_hits GREATER first_hits)
@@ -273,9 +298,15 @@ if(NOT second_direct_misses EQUAL first_direct_misses)
   message(FATAL_ERROR
     "cross_checkout: the second checkout recorded ${second_direct_misses} direct miss(es) "
     "against the first checkout's ${first_direct_misses}. Its compile reached the cache by "
-    "preprocessing first, so the two command lines differ somewhere CCACHE_BASEDIR did not "
+    "preprocessing first, so the two command lines differ somewhere ccache did not "
     "rewrite.")
 endif()
+
+# A header that differs between the checkouts must not match the first one's object. ccache
+# 4.12.2 to 4.13 can get this wrong for a header that cl finds beside its includer.
+locate(treeB source build)
+file(WRITE "${source}/beside.hpp" "#pragma once\ninline int beside() { return 2; }\n")
+build_checkout(treeB 2)
 
 message(STATUS
   "cross_checkout: hits ${first_hits} -> ${second_hits}, misses ${first_misses} -> "

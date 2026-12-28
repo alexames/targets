@@ -4,10 +4,10 @@
 # the enclosing harness. The project enables no languages, so no scenario needs a C++
 # toolchain; the scenarios that must reach the generate step do so with nothing to compile.
 #
-# Most positive scenarios name ${CMAKE_COMMAND} as the cache PROGRAM. The rule only requires
-# that find_program() resolve the name -- it never runs the binary -- and cmake is the one
-# executable guaranteed to exist on every machine that can run this test, so the assertions
-# do not depend on ccache being installed.
+# Most positive scenarios name ${CMAKE_COMMAND} as the cache PROGRAM: find_program() has to
+# resolve the name, and cmake is the one executable that exists on every machine that can run
+# this test. The rule asks a program for its version and treats cmake as an unknown one. The
+# scenarios about versions write a script that reports one.
 
 cmake_minimum_required(VERSION 3.20)
 project(TestCompilerCache LANGUAGES NONE)
@@ -29,52 +29,50 @@ function(assert_no_launcher CONTEXT)
   endforeach()
 endfunction()
 
-# Assert that both launchers were wired around PROGRAM with BASE_DIR as CCACHE_BASEDIR.
-# CONTEXT names the scenario in the diagnostic. Fails outright unless the generator runs
-# launchers, so a scenario using this must select Ninja or a Makefile generator.
-function(assert_launcher CONTEXT PROGRAM BASE_DIR)
+# Assert that both launchers are exactly the arguments after CONTEXT, which names the scenario
+# in the diagnostic. Fails outright unless the generator runs launchers, so a scenario using
+# this must select Ninja or a Makefile generator.
+function(assert_exact_launcher CONTEXT)
   if(NOT CMAKE_GENERATOR MATCHES "Makefiles|Ninja")
     message(FATAL_ERROR
       "${CONTEXT}: the '${CMAKE_GENERATOR}' generator does not run compiler launchers, so "
       "this scenario cannot assert that one was set")
   endif()
+  foreach(variable CMAKE_C_COMPILER_LAUNCHER CMAKE_CXX_COMPILER_LAUNCHER)
+    if(NOT "${${variable}}" STREQUAL "${ARGN}" OR NOT "$CACHE{${variable}}" STREQUAL "${ARGN}")
+      message(FATAL_ERROR
+        "${CONTEXT}: ${variable} is '${${variable}}' and '$CACHE{${variable}}' in the cache, "
+        "expected '${ARGN}'")
+    endif()
+  endforeach()
+endfunction()
+
+# Assert that both launchers run PROGRAM, which reports no ccache version, with BASE_DIR as
+# its base directory.
+function(assert_launcher CONTEXT PROGRAM BASE_DIR)
   if(NOT "${TARGETS_COMPILER_CACHE}" STREQUAL "${PROGRAM}")
     message(FATAL_ERROR
       "${CONTEXT}: TARGETS_COMPILER_CACHE is '${TARGETS_COMPILER_CACHE}', expected "
       "'${PROGRAM}'")
   endif()
-  foreach(variable CMAKE_C_COMPILER_LAUNCHER CMAKE_CXX_COMPILER_LAUNCHER)
-    set(launcher "${${variable}}")
-    if(NOT launcher)
-      message(FATAL_ERROR "${CONTEXT}: ${variable} is unset")
-    endif()
-
-    # `cmake -E env` must wrap the cache binary, or the settings below travel in the
-    # developer's environment instead of the build tree.
-    list(GET launcher 0 argv0)
-    list(SUBLIST launcher 1 2 env_flags)
-    if(NOT "${argv0}" STREQUAL "${CMAKE_COMMAND}" OR NOT "${env_flags}" STREQUAL "-E;env")
-      message(FATAL_ERROR
-        "${CONTEXT}: ${variable} does not start with 'cmake -E env': ${launcher}")
-    endif()
-
-    if(NOT "CCACHE_BASEDIR=${BASE_DIR}" IN_LIST launcher)
-      message(FATAL_ERROR
-        "${CONTEXT}: ${variable} lacks CCACHE_BASEDIR=${BASE_DIR}: ${launcher}")
-    endif()
-    if(NOT "CCACHE_NOHASHDIR=1" IN_LIST launcher)
-      message(FATAL_ERROR
-        "${CONTEXT}: ${variable} lacks CCACHE_NOHASHDIR=1: ${launcher}")
-    endif()
-
-    list(GET launcher -1 launched)
-    if(NOT "${launched}" STREQUAL "${PROGRAM}")
-      message(FATAL_ERROR
-        "${CONTEXT}: ${variable} launches '${launched}', expected '${PROGRAM}': ${launcher}")
-    endif()
-    message(STATUS "${CONTEXT}: ${variable}=${launcher}")
-  endforeach()
+  assert_exact_launcher("${CONTEXT}" "${CMAKE_COMMAND}" -E env
+    "CCACHE_BASEDIR=${BASE_DIR}" "CCACHE_NOHASHDIR=1" "${PROGRAM}")
 endfunction()
+
+# Write a program into the build tree that reports a ccache version, and return its path.
+function(write_ccache OUT DIR VERSION)
+  if(CMAKE_HOST_WIN32)
+    set(path "${CMAKE_CURRENT_BINARY_DIR}/${DIR}/ccache.bat")
+    file(WRITE "${path}" "@echo ccache version ${VERSION}\n")
+  else()
+    set(path "${CMAKE_CURRENT_BINARY_DIR}/${DIR}/ccache")
+    file(WRITE "${path}" "#!/bin/sh\necho ccache version ${VERSION}\n")
+    file(CHMOD "${path}" PERMISSIONS OWNER_READ OWNER_WRITE OWNER_EXECUTE)
+  endif()
+  set(${OUT} "${path}" PARENT_SCOPE)
+endfunction()
+
+_targets_cache_base_dir(default_base_dir)
 
 if(SCENARIO STREQUAL "required_missing")
   # REQUIRED must turn a missing cache binary into a hard configure failure.
@@ -110,7 +108,7 @@ elseif(SCENARIO STREQUAL "unknown_arg")
 
 elseif(SCENARIO STREQUAL "launcher_set")
   targets_enable_compiler_cache(PROGRAM "${CMAKE_COMMAND}")
-  assert_launcher("launcher_set" "${CMAKE_COMMAND}" "${CMAKE_SOURCE_DIR}")
+  assert_launcher("launcher_set" "${CMAKE_COMMAND}" "${default_base_dir}")
 
 elseif(SCENARIO STREQUAL "base_dir")
   # An explicit BASE_DIR above the source tree, which is what a project embedded in a larger
@@ -159,7 +157,113 @@ elseif(SCENARIO STREQUAL "sccache_warning")
   file(WRITE "${fake_sccache}" "")
   file(CHMOD "${fake_sccache}" PERMISSIONS OWNER_READ OWNER_WRITE OWNER_EXECUTE)
   targets_enable_compiler_cache(PROGRAM "${fake_sccache}")
-  assert_launcher("sccache_warning" "${fake_sccache}" "${CMAKE_SOURCE_DIR}")
+  assert_launcher("sccache_warning" "${fake_sccache}" "${default_base_dir}")
+
+elseif(SCENARIO STREQUAL "versions")
+  # ccache takes settings as arguments from 4.8 on. With MSVC, 4.12.2 up to 4.14 mixes up the
+  # headers of checkouts that share a base directory, so each build tree keeps to itself.
+  foreach(compiler MSVC other)
+    set(MSVC OFF)
+    if(compiler STREQUAL "MSVC")
+      set(MSVC ON)
+    endif()
+    foreach(version 3.7.12 4.7.5 4.8 4.9.1 4.12.1 4.12.2 4.13.6 4.14 4.14.1 5.0)
+      write_ccache(program "${compiler}/${version}" ${version})
+      targets_enable_compiler_cache(PROGRAM "${program}" BASE_DIR "${CMAKE_SOURCE_DIR}")
+      if(version VERSION_LESS 4.8)
+        set(expected "${CMAKE_COMMAND}" -E env "CCACHE_BASEDIR=${CMAKE_SOURCE_DIR}"
+          "CCACHE_NOHASHDIR=1" "${program}")
+      elseif(MSVC AND version MATCHES "^4[.]1(2[.]2|3)")
+        set(expected "${program}" "namespace=${CMAKE_BINARY_DIR}" "hash_dir=false")
+      else()
+        set(expected "${program}" "base_dir=${CMAKE_SOURCE_DIR}" "hash_dir=false")
+      endif()
+      assert_exact_launcher("ccache ${version} with ${compiler}" ${expected})
+    endforeach()
+  endforeach()
+
+elseif(SCENARIO STREQUAL "modes")
+  # A later configure of the same build tree starts with the cache entries of the previous
+  # one and none of its variables.
+  macro(configure_again)
+    foreach(variable TARGETS_COMPILER_CACHE CMAKE_C_COMPILER_LAUNCHER CMAKE_CXX_COMPILER_LAUNCHER)
+      unset(${variable})
+    endforeach()
+    targets_configure(COMPILER_CACHE ${ARGN})
+  endmacro()
+
+  # This scenario leaves cache entries behind, which a second run must not start with.
+  foreach(variable TARGETS_COMPILER_CACHE CMAKE_C_COMPILER_LAUNCHER CMAKE_CXX_COMPILER_LAUNCHER
+      _targets_compiler_cache_ccache_sccache)
+    unset(${variable} CACHE)
+  endforeach()
+  # find_program() takes no script for a program on Windows, so these are empty files.
+  foreach(dir old new)
+    set(${dir} "${CMAKE_CURRENT_BINARY_DIR}/${dir}/ccache")
+    if(CMAKE_HOST_WIN32)
+      string(APPEND ${dir} ".exe")
+    endif()
+    file(WRITE "${${dir}}" "")
+    file(CHMOD "${${dir}}" PERMISSIONS OWNER_READ OWNER_WRITE OWNER_EXECUTE)
+  endforeach()
+  set(ENV{PATH} "${CMAKE_CURRENT_BINARY_DIR}/old")
+  configure_again(AUTO)
+  assert_launcher("AUTO" "${old}" "${default_base_dir}")
+
+  # An upgrade in another directory: the remembered program is gone.
+  file(REMOVE "${old}")
+  set(ENV{PATH} "${CMAKE_CURRENT_BINARY_DIR}/new")
+  foreach(mode REQUIRED AUTO)
+    configure_again(${mode})
+    assert_launcher("${mode} after a move" "${new}" "${default_base_dir}")
+  endforeach()
+
+  configure_again(OFF)
+  assert_no_launcher("OFF after AUTO")
+  targets_configure(COMPILER_CACHE AUTO)
+  targets_configure(COMPILER_CACHE OFF)
+  assert_no_launcher("OFF after AUTO in one configure")
+
+  # A changed setting reaches a launcher that an earlier configure installed.
+  set(TARGETS_COMPILER_CACHE "${new}" CACHE FILEPATH "")
+  foreach(language C CXX)
+    set(CMAKE_${language}_COMPILER_LAUNCHER "${CMAKE_COMMAND}" -E env "CCACHE_BASEDIR=/elsewhere"
+      "CCACHE_NOHASHDIR=1" "${new}" CACHE STRING "")
+  endforeach()
+  configure_again(AUTO)
+  assert_launcher("AUTO with another base directory" "${new}" "${default_base_dir}")
+
+  # The launcher of a user survives every mode, even one that runs the same program.
+  foreach(launcher "distcc" "${new}")
+    foreach(language C CXX)
+      set(CMAKE_${language}_COMPILER_LAUNCHER "${launcher}" CACHE STRING "" FORCE)
+    endforeach()
+    foreach(mode AUTO REQUIRED OFF)
+      configure_again(${mode})
+      assert_exact_launcher("${mode} with a user's launcher" "${launcher}")
+    endforeach()
+  endforeach()
+
+elseif(SCENARIO STREQUAL "default_base_dir")
+  # Each entry is a source tree, a build tree and the directory that covers both.
+  set(cases
+    "/work/a|/work/a/build|/work/a"
+    "/work/a/source|/work/a/build|/work/a"
+    "/work/a|/work/a-build|/work"
+    "/work/a|/builds/a|/work/a")
+  if(CMAKE_HOST_WIN32)
+    list(APPEND cases "C:/work/a|C:/work/b/build|C:/work" "C:/a|C:/b|C:/a" "C:/work/a|D:/work/a|C:/work/a")
+  endif()
+  foreach(case IN LISTS cases)
+    string(REPLACE "|" ";" case "${case}")
+    list(GET case 0 CMAKE_SOURCE_DIR)
+    list(GET case 1 CMAKE_BINARY_DIR)
+    list(GET case 2 expected)
+    _targets_cache_base_dir(actual)
+    if(NOT actual STREQUAL expected)
+      message(FATAL_ERROR "default_base_dir: '${actual}' for ${case}")
+    endif()
+  endforeach()
 
 elseif(SCENARIO STREQUAL "generator_guard")
   if(CMAKE_GENERATOR MATCHES "Makefiles|Ninja")

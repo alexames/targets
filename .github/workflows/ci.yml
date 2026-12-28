@@ -335,10 +335,10 @@ jobs:
       - name: Run CTest suite
         run: ctest --test-dir build --build-config Release --output-on-failure
 
-      # A skipped test keeps the job green, so compiler_cache_cross_checkout could stop
-      # running on a runner and nothing would say so -- which is the state this test was
-      # written to end. Re-running it alone turns a skip into a failed job.
-      - name: Confirm the cross-checkout cache test ran
+      # A skipped test keeps the job green, so the compiler_cache_cross_checkout tests could
+      # stop running on a runner and nothing would say so -- which is the state they were
+      # written to end. Re-running them alone turns a skip into a failed job.
+      - name: Confirm the cross-checkout cache tests ran
         shell: bash
         run: |
           ctest --test-dir build --build-config Release --output-on-failure \

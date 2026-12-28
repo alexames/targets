@@ -167,12 +167,9 @@ happened to reach.
 targets_enable_compiler_cache()   # before the targets it should apply to
 ```
 
-This finds ccache (or sccache) and wraps it as
-`cmake -E env CCACHE_BASEDIR=<source dir> CCACHE_NOHASHDIR=1 ccache`, so the settings that
-make a cache entry portable travel in the generated build rules instead of a developer's
-exported environment. That is what lets two checkouts of the same sources share objects: an
-exported `CCACHE_BASEDIR` is one global value, so a second worktree inherits the first one's
-and stops hitting.
+This finds ccache (or sccache) and puts the settings that make a cache entry portable in the
+generated build rules, where every checkout gets its own, instead of a developer's exported
+environment. That is what lets two checkouts of the same sources share objects.
 
 On the project these rules were built for, a second checkout of the same sources builds **486
 of 486 translation units from cache**, taking a full build from **4m13s to 1m30s**.

@@ -1120,8 +1120,15 @@ if(TARGETS_TEST_NINJA)
       -B "${CMAKE_CURRENT_BINARY_DIR}/integration/compiler_cache_sccache_warning"
   )
   set_tests_properties(compiler_cache_sccache_warning PROPERTIES
-    PASS_REGULAR_EXPRESSION "does[ \t\r\n]+not[ \t\r\n]+implement[ \t\r\n]+CCACHE_BASEDIR"
+    PASS_REGULAR_EXPRESSION "has[ \t\r\n]+no[ \t\r\n]+base[ \t\r\n]+directory[ \t\r\n]+setting"
     FAIL_REGULAR_EXPRESSION "CMake[ \t\r\n]+Error")
+
+  foreach(scenario versions modes default_base_dir)
+    add_test(NAME compiler_cache_${scenario} COMMAND "${CMAKE_COMMAND}"
+      -G Ninja "-DCMAKE_MAKE_PROGRAM=${TARGETS_TEST_NINJA}" -DSCENARIO=${scenario}
+      -S "${CMAKE_CURRENT_LIST_DIR}/integration/compiler_cache"
+      -B "${CMAKE_CURRENT_BINARY_DIR}/integration/compiler_cache_${scenario}")
+  endforeach()
 endif()
 
 # The compiler-cache tests above assert that a launcher was wired; this one compiles, which
@@ -1131,19 +1138,26 @@ endif()
 # gets a skip, which is visible in the CTest report, where a test omitted at configure time
 # is not. The script's assertions are all FATAL_ERROR, so the exit code decides -- a
 # PASS_REGULAR_EXPRESSION here would make CTest ignore that exit code.
-add_test(
-  NAME compiler_cache_cross_checkout
-  COMMAND "${CMAKE_COMMAND}"
-    "-DTARGETS_CMAKE_DIR=${CMAKE_CURRENT_LIST_DIR}/../cmake"
-    "-DFIXTURE_DIR=${CMAKE_CURRENT_LIST_DIR}/integration/cache_cross_checkout/fixture"
-    "-DSHARED_INCLUDE_SRC=${CMAKE_CURRENT_LIST_DIR}/integration/cache_cross_checkout/shared_include"
-    "-DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/integration/cache_cross_checkout"
-    -DTEST_GENERATOR=Ninja
-    "-DTEST_MAKE_PROGRAM=${TARGETS_TEST_NINJA}"
-    -P "${CMAKE_CURRENT_LIST_DIR}/integration/cache_cross_checkout/cross_checkout.cmake"
-)
-set_tests_properties(compiler_cache_cross_checkout PROPERTIES
-  SKIP_REGULAR_EXPRESSION "TARGETS_TEST_SKIP")
+foreach(variant "inside Debug" "beside RelWithDebInfo")
+  separate_arguments(variant)
+  list(GET variant 0 layout)
+  list(GET variant 1 config)
+  add_test(
+    NAME compiler_cache_cross_checkout_${layout}
+    COMMAND "${CMAKE_COMMAND}"
+      "-DTARGETS_CMAKE_DIR=${CMAKE_CURRENT_LIST_DIR}/../cmake"
+      "-DFIXTURE_DIR=${CMAKE_CURRENT_LIST_DIR}/integration/cache_cross_checkout/fixture"
+      "-DSHARED_INCLUDE_SRC=${CMAKE_CURRENT_LIST_DIR}/integration/cache_cross_checkout/shared_include"
+      "-DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/integration/cache_cross_checkout_${layout}"
+      -DTEST_GENERATOR=Ninja
+      "-DTEST_MAKE_PROGRAM=${TARGETS_TEST_NINJA}"
+      -DLAYOUT=${layout}
+      -DCONFIG=${config}
+      -P "${CMAKE_CURRENT_LIST_DIR}/integration/cache_cross_checkout/cross_checkout.cmake"
+  )
+  set_tests_properties(compiler_cache_cross_checkout_${layout} PROPERTIES
+    SKIP_REGULAR_EXPRESSION "TARGETS_TEST_SKIP")
+endforeach()
 
 # The guard itself, against a real Visual Studio generator rather than a simulated one. The
 # outer generator is reused because it is the Visual Studio known to be installed.
@@ -1175,10 +1189,8 @@ add_test(
     -B "${CMAKE_CURRENT_BINARY_DIR}/integration/cpp_target_debug_format_no_launcher"
 )
 
-# CMP0141 left OLD, so CMake spells the debug format in CMAKE_CXX_FLAGS_DEBUG and only a
-# later flag can override it. The stripped variant takes that /Zi back out: the policy, not
-# the flags it happens to produce, is what decides whether the property is honored, and a
-# project that edits its own Debug flags must not strand Debug on a property CMake ignores.
+# CMP0141 left OLD, so CMake puts the debug format in the flags of the directory, where it has
+# to be replaced. The stripped variant removes it first, and must not get it back.
 add_test(
   NAME cpp_target_debug_format_launcher_flags
   COMMAND "${CMAKE_COMMAND}"

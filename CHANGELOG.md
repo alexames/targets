@@ -17,12 +17,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   (#148), of libraries that plain CMake or a package provides inside the project (#149) and of
   dependencies added with `target_link_libraries()`. A changed target is checked again together
   with its direct dependents, not the whole project.
-- The compile check starts faster: it reads a small policy per target, and skips the virtual
-  environment or Microsoft Store alias in front of `TARGETS_PYTHON` (#151).
+- Compiles start faster. The include check reads a small policy per target and skips the virtual
+  environment or Microsoft Store alias in front of `TARGETS_PYTHON`, and ccache 4.8 and later
+  gets its settings without a second process (#151).
+- `CCACHE_BASEDIR` defaults to the closest directory that holds both the source and the build
+  tree, so checkouts with a build tree beside the sources share entries too.
+- `targets_enable_compiler_cache()` leaves a launcher alone that the user or the project set.
+- RelWithDebInfo builds under MSVC are cached. The debug format is replaced in the flags of a
+  directory, so cl no longer warns about each file (D9025) (#162).
 - Helper targets have the IDE folder `Targets` (#150).
 
 ### Fixed
 
+- `COMPILER_CACHE OFF` removes the launcher of an earlier configure, and `AUTO` and `REQUIRED`
+  update it when ccache moves or a setting changes (#160).
+- With MSVC and ccache 4.12.2 up to 4.14, which can mix up the headers of two checkouts, a build
+  tree no longer shares its cache entries (#161).
 - Precompiled headers no longer fail the include check on Windows with Ninja (#147).
 - The include check no longer prints GCC's advice about include guards (#150).
 - MSVC builds under a path with non-ASCII characters no longer fail the include check.
