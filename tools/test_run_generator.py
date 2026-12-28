@@ -48,7 +48,7 @@ class Base(unittest.TestCase):
             stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=env)
         printed = result.stdout.decode("utf-8").replace("\r\n", "\n")
         self.assertEqual(result.returncode, status, printed)
-        self.assertEqual(list((self.binary / "_targets").glob("run/*")), [])
+        self.assertEqual([path for path in (self.binary / "_targets").glob("run/*") if path.is_dir()], [])
         return printed
 
     def made(self):
@@ -124,9 +124,17 @@ class Apart(Base):
         self.assertEqual([runs(), runs()], [2, 2])
         (self.here / "out.txt").unlink()
         self.assertEqual([runs(), runs()], [3, 3])
-        (self.here / "more/c.txt").write_text("")
+        (self.here / "more/b.txt").unlink()
         self.assertEqual([runs(), runs()], [4, 4])
         self.assertEqual([runs("env=A=1"), runs("env=A=1")], [5, 5])
+
+    def test_runs_again_after_an_edit_during_the_run(self):
+        path = self.write(self.source / "a.txt", "1")
+        # Backwards, so that it stays the path of the original.
+        code = f"import shutil, sys; shutil.copy(sys.argv[1], 'out.txt'); open({path[::-1]!r}[::-1], 'a').write('2')"
+        for expected in ("1", "12", "122"):
+            self.generate(code, f"input={path}", "output=out.txt", arguments=[path])
+            self.assertEqual(self.made(), {"out.txt": expected})
 
     def test_folder(self):
         names = self.write(self.source / "names.txt", "a b/c")
@@ -148,6 +156,76 @@ class Apart(Base):
         self.assertEqual(sorted(self.made()), ["all/a", "all/d", "stamp"])
         self.assertFalse((self.here / "all/b").exists())
 
+    def test_folder_with_files_of_others(self):
+        for local in ([], ["local=1"]):
+            with self.subTest(local=local):
+                names = self.write(self.source / "names.txt", "a x/b")
+                theirs = {"all/x/theirs": "1", "all/theirs": "2"}
+                for name, content in theirs.items():
+                    self.write(self.here / name, content)
+                code = ("import os, sys\n"
+                        "for name in open(sys.argv[1]).read().split():\n"
+                        "  os.makedirs(os.path.dirname('all/' + name), exist_ok=True)\n"
+                        "  open('all/' + name, 'w').write(name)\n"
+                        "sys.exit('fail' in name)")
+                fields = [f"input={names}", "folder=all", *local]
+                self.generate(code, *fields, arguments=[names])
+                self.assertEqual(self.made(), {**theirs, "all/a": "a", "all/x/b": "x/b"})
+                self.write(self.source / "names.txt", "x/c y/d/e")
+                self.generate(code, *fields, arguments=[names])
+                self.assertEqual(self.made(), {**theirs, "all/x/c": "x/c", "all/y/d/e": "y/d/e"})
+                self.write(self.source / "names.txt", "x/theirs")
+                self.generate(code, *fields, arguments=[names])
+                self.assertEqual(self.made(), {"all/theirs": "2", "all/x/theirs": "x/theirs"})
+                self.assertFalse((self.here / "all/y").exists())
+                self.write(self.source / "names.txt", "failing")
+                self.generate(code, *fields, arguments=[names], status=1)
+                self.assertEqual(self.made(), {
+                    "all/theirs": "2", **({} if local else {"all/x/theirs": "x/theirs"})})
+                for folder in (self.here / "all", self.binary / "_targets"):
+                    run_generator.remove(folder)
+
+    def test_folder_whose_files_change_their_kind(self):
+        code = ("import os, sys\n"
+                "for name in sys.argv[1:]:\n"
+                "  os.makedirs(os.path.dirname('all/' + name), exist_ok=True)\n"
+                "  open('all/' + name, 'w').write('same')")
+        for local in ([], ["local=1"]):
+            for names in (["Intro", "x"], ["intro", "x/y/z"], ["INTRO", "x"]):
+                with self.subTest(local=local, names=names):
+                    self.generate(code, "folder=all", *local, arguments=names)
+                    self.assertEqual(sorted(self.made()), [f"all/{name}" for name in names])
+
+    def test_file_in_the_folder_named_as_well(self):
+        for local in ([], ["local=1"]):
+            self.generate("open('all/a', 'w'); open('all/b', 'w')", "folder=all", "output=all/a", *local)
+            self.assertEqual(sorted(self.made()), ["all/a", "all/b"])
+        self.assertIn("did not make", self.generate(
+            "open('all/b', 'w')", "folder=all", "output=all/a", status=1))
+
+    def test_two_configurations_make_the_same_files(self):
+        def make(config, text):
+            self.generate("import sys; open('out.txt', 'w').write(sys.argv[1]); open('all/' + sys.argv[1], 'w')",
+                          "output=out.txt", "folder=all", f"stamp={config}", "rival=Debug", "rival=Release",
+                          arguments=[text])
+            return sorted(name for name in self.made() if name in ("Debug", "Release"))
+        self.assertEqual(make("Debug", "1"), ["Debug"])
+        self.assertEqual(make("Release", "1"), ["Debug", "Release"])
+        self.assertEqual(make("Release", "2"), ["Release"])
+        self.assertEqual(make("Debug", "1"), ["Debug"])
+        self.assertEqual(self.made()["out.txt"], "1")
+
+    @unittest.skipIf(os.name == "nt", "needs links")
+    def test_links(self):
+        path = self.write(self.source / "a.txt", "content")
+        fields = [f"input={path}", "output=out.txt", "folder=all"]
+        self.generate("import os, sys; os.symlink(sys.argv[1], 'out.txt'); os.symlink('../out.txt', 'all/b')\n"
+                      "os.symlink('/', os.environ['TMPDIR'] + '/link')", *fields, arguments=[path])
+        self.assertEqual(self.made(), {"out.txt": "content", "all/b": "content"})
+        self.assertFalse((self.here / "out.txt").is_symlink() or (self.here / "all/b").is_symlink())
+        self.assertIn("all/b is a link to a folder", self.generate(
+            "import os, sys; open('out.txt', 'w'); os.symlink('..', 'all/b')", *fields, status=1))
+
     def test_files_from_elsewhere(self):
         one = self.write(self.root / "other/one/a.txt", "a")
         two = self.write(self.root / "other/two/b.txt", "b")
@@ -168,6 +246,15 @@ class Apart(Base):
         self.assertEqual(self.made(), {"out.txt": "['-I../../src/', '../../src/other/one/a.txt', "
                                                   "'../../src/src tree/two/b.txt']\n"})
 
+    def test_inputs_with_nothing_but_the_root_in_common(self):
+        root = "S:" if os.name == "nt" else ""
+        layout = Paths.layout(None, f"{root}/src", f"{root}/build", inputs=[
+            f"{root}/{name}" for name in ("one/a/x.txt", "one/b/y.txt", "two/z.txt", "alone.txt")])
+        self.assertEqual(layout.roots, [(f"{root}/{path}", name) for path, name in {
+            "build": "bin", "src": "src", "one": "ext", "two": "ext1", "alone.txt": "ext2/alone.txt"}.items()])
+        self.assertEqual(layout.rewrite(f"-I={root}/one/a;{root}/two;{root}/alone.txt;{root}/three"),
+                         f"-I=../../ext/a;../../ext1;../../ext2/alone.txt;{root}/three")
+
     def test_a_program_stays_where_it_is(self):
         program = self.write(self.binary / "bin/tool", "")
         self.generate("import sys; print(sys.argv[1:], file=open('out.txt', 'w'))",
@@ -177,8 +264,20 @@ class Apart(Base):
 
     def test_arguments(self):
         self.generate("import sys; print(sys.argv[1:], file=open('out.txt', 'w', encoding='utf-8'))",
-                      "output=out.txt", "args=x;y", "args=", "arg=", "arg=p;q", "arg=1\x1e2", "arg=ü \"'$")
-        self.assertEqual(self.made(), {"out.txt": repr(["x", "y", "", "p;q", "1\n2", "ü \"'$"]) + "\n"})
+                      "output=out.txt", "args=x;y", "args=", "arg=", "arg=p;q", "arg=1\x1e2\x1f", "arg=ü \"'$")
+        self.assertEqual(self.made(), {"out.txt": repr(["x", "y", "", "p;q", "1\n2\r", "ü \"'$"]) + "\n"})
+
+    def test_environment(self):
+        self.generate("import os; print(os.environ['ABOVE'], os.environ['ROOT'], os.environ['GIT_CEILING_DIRECTORIES'],"
+                      " os.getcwd(), file=open('out.txt', 'w', encoding='utf-8'))",
+                      "output=out.txt", f"env=ABOVE={self.root.as_posix()}", f"env=ROOT={self.source.as_posix()}")
+        above, root, *rest = self.made()["out.txt"].replace(os.sep, "/").split(" ../../src ")
+        self.assertEqual(above, self.root.as_posix())
+        private = root.split("/_targets/run/")[1].split()[0]
+        self.assertRegex(private, "^[0-9a-f]{8}$")
+        # The same in the next run, since some tools write it down.
+        self.generate("import os; print(os.getcwd(), file=open('out.txt', 'w', encoding='utf-8'))", "output=out.txt")
+        self.assertIn(f"/{private}/bin/sub", self.made()["out.txt"].replace(os.sep, "/"))
 
     def test_modes_and_times(self):
         path = self.write(self.source / "a.sh", "")
@@ -229,6 +328,15 @@ class Local(Base):
         for name in ("out.txt", "all/same"):
             self.assertEqual((self.here / name).stat().st_mtime_ns, 10**18)
         self.assertEqual(sorted(self.made()), ["all/22", "all/same", "out.txt", "stamp"])
+
+    def test_a_result_with_the_name_of_an_input(self):
+        # A tool can repeat the whole path of an input in its folder.
+        path = pathlib.Path(self.write(self.source / "a.txt", "1"))
+        copy = self.here / "all" / path.relative_to(path.anchor)
+        self.generate("import os, shutil, sys; os.makedirs(os.path.dirname(sys.argv[2])); shutil.copy(*sys.argv[1:])",
+                      "local=1", "folder=all", f"input={path.as_posix()}",
+                      arguments=[path.as_posix(), copy.as_posix()])
+        self.assertEqual([path.read_text(), copy.read_text()], ["1", "1"])
 
     def test_failure_leaves_no_result(self):
         self.write(self.here / "out.txt", "old")
@@ -305,13 +413,75 @@ class Shared(Base):
             self.assertEqual(self.run_cached(f"program={program}", f"env=TOOL=x={program}"),
                              "miss" if name == "one" else "hit")
 
+    def test_program_with_another_name(self):
+        """Some programs do different things under different names."""
+        for name in ("one/cc", "one/c++", "two/cc"):
+            program = self.write(self.binary / name, "the same content")
+            self.assertEqual(self.run_cached(f"program={program}", f"env=TOOL={program}"),
+                             "hit" if name == "two/cc" else "miss")
+
     def test_damaged_entry(self):
         self.run_cached()
-        (self.entries()[0] / "1").write_text("damaged")
+        entry = self.entries()[0]
+        manifest = (entry / "manifest").read_text()
+        for name, content in {"1": "damaged", "manifest": "", "text": None,
+                              **{f"manifest{end}": manifest[:end] for end in (70, 90, len(manifest) - 1)}}.items():
+            with self.subTest(name):
+                path = entry / name.rstrip("0123456789") if name != "1" else entry / name
+                path.unlink() if content is None else path.write_text(content)
+                run_generator.remove(self.here / "all/1")
+                self.assertEqual(self.run_cached(), "miss")
+                self.assertEqual(self.made()["all/1"], "1")
+                run_generator.remove(self.here / "all/1")
+                self.assertEqual(self.run_cached(), "hit")
+                self.assertEqual(self.made()["all/1"], "1")
+
+    def test_message_names_the_files_of_this_checkout(self):
+        code = ("import os, sys; print('hello'); print(sys.argv[1] + ': one'); print(os.path.abspath(sys.argv[1]) + ': two')\n"
+                "open('out.txt', 'w'); open('all/1', 'w')")
+        def run():
+            printed = self.generate(
+                code, f"cache={self.cache.as_posix()}", f"input={self.input.as_posix()}", "output=out.txt",
+                "folder=all", arguments=[self.input.as_posix()])
+            self.assertEqual([line.replace(os.sep, "/") for line in printed.splitlines()[2:]],
+                             [f"{self.input.as_posix()}: one", f"{self.input.as_posix()}: two"])
+            return printed.splitlines()[0]
+        self.assertIn("cache miss", run())
+        self.source = self.root / "elsewhere/source"
+        self.binary = self.root / "elsewhere/build"
+        self.here = self.binary / "sub"
+        self.input = pathlib.Path(self.write(self.source / "a.txt", "1"))
+        self.assertIn("cache hit", run())
+
+    def test_several_builds_at_once(self):
+        steps = []
+        for number in range(6):
+            self.source = self.root / f"{number}/src"
+            self.binary = self.root / f"{number}/build"
+            self.here = self.binary / "sub"
+            path = self.write(self.source / "a.txt", "1")
+            steps.append(self.parameters(
+                "import sys; [open(f'all/{i}', 'w').write(open(sys.argv[1]).read()) for i in range(20)]",
+                f"cache={self.cache.as_posix()}", f"input={path}", "folder=all", arguments=[path]))
+        for text in "123":
+            for number in range(6):
+                self.write(self.root / f"{number}/src/a.txt", text * int(text))
+            runs = [subprocess.Popen([sys.executable, "-I", "-S", "-B", SCRIPT, step], stdout=subprocess.PIPE,
+                                     stderr=subprocess.STDOUT) for step in steps]
+            for number, run in enumerate(runs):
+                printed = run.communicate()[0].decode("utf-8")
+                self.assertRegex(printed, r"^genrule: 'Test': cache (hit|miss)\s*$")
+                self.assertEqual(run.returncode, 0)
+                self.assertEqual({path.read_text() for path in self.root.glob(f"{number}/build/sub/all/*")},
+                                 {text * int(text)})
+
+    @unittest.skipIf(os.name == "nt" or not os.getuid(), "needs permissions")
+    def test_cache_that_can_only_be_read(self):
+        self.run_cached()
+        for path in (self.entries()[0], self.cache):
+            os.chmod(path, 0o555)
+            self.addCleanup(os.chmod, path, 0o755)
         self.input.touch()
-        self.assertEqual(self.run_cached(), "miss")
-        self.assertEqual(self.made()["all/1"], "1")
-        os.utime(self.input, (1, 1))
         self.assertEqual(self.run_cached(), "hit")
 
     def test_libraries_of_the_tool(self):
@@ -396,11 +566,16 @@ class Paths(unittest.TestCase):
         layout = self.layout("/src", "/src/build")
         for text, expected in {
                 "/src": "../../src", "/src/a": "../../src/a", "-I/src/a": "-I../../src/a",
-                "/src/build/sub": ".", "/src/build/sub/x y": "../sub/x y",
+                "/src/build/sub": ".", "/src/build/sub/x y": "x y", "/src/build/sub/*.h": "*.h",
+                "/src/build/sub*/x": "../sub*/x", "/src/build/": "../", "-I/src/build/sub/": "-I./",
                 "/srcs/a": "/srcs/a", "/src.old/a": "/src.old/a", "/src-2/a": "/src-2/a",
-                "/home/src/a": "/home/src/a", "home/src/a": "home/src/a", "/src x/a": "/src x/a",
+                "/home/src/a": "/home/src/a", "home/src/a": "home/src/a",
                 "-DA=/src/a;/src/build/b": "-DA=../../src/a;../b",
-                "a:/src:/src/b": "a:../../src:../../src/b", "'/src'": "'../../src'"}.items():
+                "a:/src:/src/b": "a:../../src:../../src/b", "'/src'": "'../../src'",
+                "cc -c -I/src/a -I/src/build/sub/x '/src/b.c' /src/c.c -o /src/build/sub/c.o":
+                    "cc -c -I../../src/a -Ix '../../src/b.c' ../../src/c.c -o c.o",
+                "file:///src/a": "file://../../src/a", "-Wl,-L/src/a,-z": "-Wl,-L../../src/a,-z",
+                "http://src/a": "http://src/a"}.items():
             with self.subTest(text):
                 self.assertEqual(layout.rewrite(text), expected)
 
