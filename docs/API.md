@@ -121,7 +121,7 @@ cpp_library(
 | `VERSION`, `SOVERSION` | Versions in the file name of a shared library. |
 | `NAMESPACE_ROOT` | Where the [label](#labels-and-directories) starts. Default: `SOURCE_ROOT` of the project. |
 | `FOLDER` | Folder in an IDE. Default: that of the label. |
-| `PROPERTIES` | Any other properties of a CMake target. |
+| `PROPERTIES` | Any other properties of a CMake target. A value can be empty or a list: `PREFIX ""`. |
 
 A library that offers nothing to those who link it, neither a file nor a dependency nor a `PUBLIC`
 entry, is an error. It is usually a mistake.

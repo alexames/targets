@@ -731,6 +731,36 @@ set_tests_properties(cpp_target_linkopts PROPERTIES
   PASS_REGULAR_EXPRESSION "LINKOPTS_OK")
 
 add_test(
+  NAME cpp_target_properties
+  COMMAND "${CMAKE_COMMAND}"
+    -DSCENARIO=properties
+    -S "${CMAKE_CURRENT_LIST_DIR}/integration/cpp_target_options"
+    -B "${CMAKE_CURRENT_BINARY_DIR}/integration/cpp_target_options_properties"
+)
+set_tests_properties(cpp_target_properties PROPERTIES
+  PASS_REGULAR_EXPRESSION "PROPERTIES_OK")
+
+add_test(
+  NAME cpp_target_empty_values
+  COMMAND "${CMAKE_COMMAND}"
+    -DSCENARIO=empty_values
+    -S "${CMAKE_CURRENT_LIST_DIR}/integration/cpp_target_options"
+    -B "${CMAKE_CURRENT_BINARY_DIR}/integration/cpp_target_options_empty_values"
+)
+set_tests_properties(cpp_target_empty_values PROPERTIES
+  PASS_REGULAR_EXPRESSION "EMPTY_VALUES_OK")
+
+add_test(
+  NAME cpp_target_property_without_value
+  COMMAND "${CMAKE_COMMAND}"
+    -DSCENARIO=property_without_value
+    -S "${CMAKE_CURRENT_LIST_DIR}/integration/cpp_target_options"
+    -B "${CMAKE_CURRENT_BINARY_DIR}/integration/cpp_target_options_property_without_value"
+)
+set_tests_properties(cpp_target_property_without_value PROPERTIES
+  PASS_REGULAR_EXPRESSION "has PREFIX under PROPERTIES[ \n]+without a value")
+
+add_test(
   NAME cpp_target_data_stage
   COMMAND "${CMAKE_COMMAND}"
     -DSCENARIO=data_stage

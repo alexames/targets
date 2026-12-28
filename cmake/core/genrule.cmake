@@ -800,9 +800,13 @@ endfunction()
 function(_targets_generated_library RULE ITEM ROOT)
   set(TARGETS_LEGACY_KEYWORDS OFF)
   set(TARGETS_INCLUDE_CHECKS OFF)
-  set(_targets_rule "${RULE}")
-  cpp_target(TYPE LIBRARY TARGET "${ITEM}" SOURCE_DIR "${ROOT}" HEADER_DIR "${ROOT}"
-    WARNINGS default NO_WERROR ${ARGN})
+  _targets_parse_cpp_rule(3 LIBRARY "" "" "")
+  set(args_TARGET "${ITEM}")
+  set(args_SOURCE_DIR "${ROOT}")
+  set(args_HEADER_DIR "${ROOT}")
+  set(args_WARNINGS default)
+  set(args_NO_WERROR TRUE)
+  _targets_add_cpp_target("${RULE}")
 endfunction()
 
 # Add the commands of such a rule. ARGN is a genrule() call without its TARGET. made_files is set

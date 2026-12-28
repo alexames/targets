@@ -58,6 +58,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `NO_DEFAULT_FLAGS` no longer drops the standard of the project.
 - A project that another one embeds leaves the parent's IDE folders and compiler cache alone.
 - `cpp_test` warns when testing is not enabled, since CTest would never run the test.
+- C++ rules no longer warn about an empty list, such as `DEPENDENCIES ${optional}`.
 - **Breaking:** `cpp_binary` and `cpp_test` take plain lists. `PRIVATE` is now an error there, as
   `PUBLIC` already was, because nothing links an executable. Delete the keyword. Plain lists also
   work with 0.15.0 (#157).
@@ -103,6 +104,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   update it when ccache moves or a setting changes (#160).
 - With MSVC and ccache 4.12.2 up to 4.14, which can mix up the headers of two checkouts, a build
   tree no longer shares its cache entries (#161).
+- `PROPERTIES` takes values that are empty or lists, such as `PROPERTIES PREFIX ""`. They used to be an
+  error or to end up as another property.
 - Precompiled headers no longer fail the include check on Windows with Ninja (#147).
 - The include check no longer prints GCC's advice about include guards (#150).
 - MSVC builds under a path with non-ASCII characters no longer fail the include check.

@@ -4,6 +4,11 @@
 
 include_guard(GLOBAL)
 
+# Report an empty value like a missing one. Without this, CMake would warn about the policy.
+if(POLICY CMP0174)
+  cmake_policy(SET CMP0174 NEW)
+endif()
+
 # Whether every call that spells its file lists the deprecated way is reported, rather than
 # only the first of a configure. A project with hundreds of targets buries every other
 # message under the per-call form, so the first call alone is reported by default; the
@@ -41,7 +46,7 @@ endif()
 # this helper's own argument names. An unrecognized argument is a hard error, because a
 # misspelled keyword takes its values down with it: `SOURCE main.cpp` reaches here as two
 # unassigned tokens and would otherwise leave the target with no sources at all. A keyword
-# given no values is only a warning.
+# given no value is only a warning.
 function(_targets_check_args RULE UNPARSED MISSING)
   if(NOT "${UNPARSED}" STREQUAL "")
     string(REPLACE ";" ", " _unparsed "${UNPARSED}")
@@ -485,6 +490,21 @@ endfunction()
 # ends with a LITERAL escape and nothing to escape; or the placeholder translation unit is
 # missing from the package.
 function(cpp_target)
+  set(type "")
+  if(ARGV0 STREQUAL "TYPE")
+    set(type "${ARGV1}")
+  endif()
+  _targets_parse_cpp_rule(0 "${type}" "" "" "")
+  _targets_add_cpp_target(cpp_target)
+endfunction()
+
+# Read the arguments of the calling function, one of the rules, into args_<KEYWORD>. The first
+# START arguments are not part of them. TYPE is what the rule makes, and OWN_OPTIONS, OWN_VALUES
+# and OWN_LISTS are the keywords that only this rule knows.
+#
+# The rules do not pass their arguments on in a call. That would lose empty values and take lists
+# apart, which PROPERTIES needs.
+macro(_targets_parse_cpp_rule START TYPE OWN_OPTIONS OWN_VALUES OWN_LISTS)
   set(options
     STATIC
     SHARED
@@ -528,31 +548,49 @@ function(cpp_target)
   # Permit old projects to use the new keywords literally in value lists.
   if(NOT TARGETS_LEGACY_KEYWORDS)
     list(APPEND options NO_DEFAULT_FLAGS NO_WERROR NO_LTO NO_PIC)
-    if(NOT (ARGV0 STREQUAL "TYPE" AND ARGV1 STREQUAL "EXECUTABLE"))
+    if(NOT "${TYPE}" STREQUAL "EXECUTABLE")
       list(APPEND options INTERFACE OBJECT)
     endif()
     list(APPEND multi_value_args COMPILE_FEATURES)
   endif()
-  cmake_parse_arguments(
-    PARSE_ARGV 0
-    args
-    "${options}"
-    "${one_value_args}"
-    "${multi_value_args}")
-
-  # Name the rule that the project calls in diagnostics. The variable is cleared, because the
-  # rules of a directory that this call imports see it too.
-  set(rule cpp_target)
-  if(_targets_rule)
-    set(rule "${_targets_rule}")
-    set(_targets_rule "")
+  set(keywords ${options} ${OWN_OPTIONS} ${one_value_args} ${OWN_VALUES} ${multi_value_args}
+    ${OWN_LISTS})
+  cmake_parse_arguments(PARSE_ARGV ${START} args
+    "${options};${OWN_OPTIONS}"
+    "${one_value_args};${OWN_VALUES}"
+    "${multi_value_args};${OWN_LISTS}")
+  if(NOT args_TYPE)
+    set(args_TYPE "${TYPE}")
   endif()
+
+  # Everywhere else an empty value means nothing, and a list in quotes means its elements. A list
+  # can be empty, because the variable in it can be.
+  if(args_KEYWORDS_MISSING_VALUES)
+    list(REMOVE_ITEM args_KEYWORDS_MISSING_VALUES ${multi_value_args} ${OWN_LISTS})
+  endif()
+  foreach(key ${one_value_args} ${OWN_VALUES})
+    if(DEFINED args_${key} AND "${args_${key}}" STREQUAL "")
+      unset(args_${key})
+      list(APPEND args_KEYWORDS_MISSING_VALUES ${key})
+    endif()
+  endforeach()
+  list(REMOVE_DUPLICATES args_KEYWORDS_MISSING_VALUES)
+  foreach(key ${multi_value_args})
+    if(DEFINED args_${key} AND NOT key STREQUAL "PROPERTIES")
+      set(args_${key} ${args_${key}})
+    endif()
+  endforeach()
+endmacro()
+
+# Create the target that args_<KEYWORD> in the calling function describe. Diagnostics name RULE,
+# which is what the project calls.
+function(_targets_add_cpp_target rule)
   set(context "${rule}: '${args_TARGET}'")
 
   _targets_check_args("${rule}"
     "${args_UNPARSED_ARGUMENTS}"
     "${args_KEYWORDS_MISSING_VALUES}"
-    ${options} ${one_value_args} ${multi_value_args})
+    ${keywords})
 
   # In legacy mode the parser has no variables for these options. Mask
   # values from a surrounding cpp_target call that triggered an auto-import.
@@ -1167,9 +1205,20 @@ function(cpp_target)
   endif()
 
   # Apply additional user-supplied properties last, so they can override anything set
-  # above.
-  if(args_PROPERTIES)
-    set_target_properties(${args_TARGET} PROPERTIES ${args_PROPERTIES})
+  # above. A value can be empty or a list. A list where a name belongs holds several of both.
+  set(name "")
+  foreach(word IN LISTS args_PROPERTIES)
+    if(NOT name STREQUAL "")
+      set_property(TARGET ${args_TARGET} PROPERTY "${name}" "${word}")
+      set(name "")
+    elseif(word MATCHES ";")
+      set_target_properties(${args_TARGET} PROPERTIES ${word})
+    else()
+      set(name "${word}")
+    endif()
+  endforeach()
+  if(NOT name STREQUAL "")
+    message(FATAL_ERROR "${context} has ${name} under PROPERTIES without a value.")
   endif()
 
   # Naming a header to precompile declares it.

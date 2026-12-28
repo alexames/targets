@@ -11,9 +11,6 @@ include("${_TARGETS_CORE_DIR}/cpp_target.cmake")
 # nothing links an executable, so PUBLIC and PRIVATE are errors. docs/API.md is the reference;
 # cpp_target() carries the contract and the failure conditions.
 function(cpp_binary)
-  set(_targets_rule cpp_binary)
-  cpp_target(
-    TYPE EXECUTABLE
-    ${ARGN}
-  )
+  _targets_parse_cpp_rule(0 EXECUTABLE "" "" "")
+  _targets_add_cpp_target(cpp_binary)
 endfunction()

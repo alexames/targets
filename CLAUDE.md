@@ -39,7 +39,7 @@ call.
 - `cmake/core/platform_parser.cmake` selects platform buckets after visibility parsing.
   LITERAL escapes a sentinel. Keep script-mode parser coverage host independent.
 - `cmake/core/cpp_test.cmake` acquires Google Test lazily. Keep BUILD_TESTING=OFF
-  offline. Check the forwarded keyword tables when changing cpp_target.
+  offline. The keywords of all C++ rules are in one table in cpp_target.cmake.
 - `cmake/core/genrule.cmake` implements genrule and what other rules make of its name. The
   schema rules under cmake/codegen and `embed_binary` run their tools through it and create
   their library with cpp_library. The steps run in `tools/run_generator.py`.
