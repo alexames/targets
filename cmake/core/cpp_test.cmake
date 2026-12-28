@@ -8,7 +8,7 @@ include("${_TARGETS_CORE_DIR}/cpp_target.cmake")
 
 # Find a provisioned Google Test package on the first use.
 function(_targets_acquire_gtest)
-  get_property(_targets_gtest_acquired GLOBAL PROPERTY _TARGETS_GTEST_ACQUIRED)
+  _targets_property(_targets_gtest_acquired GLOBAL PROPERTY _TARGETS_GTEST_ACQUIRED)
   if(_targets_gtest_acquired)
     return()
   endif()
@@ -68,7 +68,7 @@ endfunction()
 
 # Call gtest_discover_tests() with the script that _targets_acquire_gtest() found for it.
 function(_targets_discover_gtest)
-  get_property(_GOOGLETEST_DISCOVER_TESTS_SCRIPT GLOBAL PROPERTY _targets_gtest_script)
+  _targets_property(_GOOGLETEST_DISCOVER_TESTS_SCRIPT GLOBAL PROPERTY _targets_gtest_script)
   if(CMAKE_VERSION VERSION_EQUAL 3.31.0)
     set(CMAKE_ROOT "${CMAKE_BINARY_DIR}/_targets/cmake")
   endif()
@@ -99,7 +99,7 @@ endfunction()
 # Warn if ctest will not run the tests of the calling directory. enable_testing() reports itself
 # with this variable. Without it a test still builds, but ctest never hears of it.
 function(_targets_check_testing)
-  get_property(warned GLOBAL PROPERTY _targets_testing_warned)
+  _targets_property(warned GLOBAL PROPERTY _targets_testing_warned)
   if(NOT CMAKE_TESTING_ENABLED AND NOT warned)
     set_property(GLOBAL PROPERTY _targets_testing_warned TRUE)
     message(WARNING
@@ -148,15 +148,6 @@ function(cpp_test)
     return()
   endif()
 
-  # CMake reads whether testing is enabled at the end of the directory. A project that another one
-  # embeds leaves that to its parent.
-  _targets_is_top_level(top)
-  get_property(checked DIRECTORY PROPERTY _targets_checks_testing)
-  if(top AND NOT checked)
-    set_property(DIRECTORY PROPERTY _targets_checks_testing TRUE)
-    cmake_language(DEFER CALL _targets_check_testing)
-  endif()
-
   # Parse the keywords of a test together with those that every rule has. LABELS and ARGS would
   # otherwise take in a keyword behind them.
   set(test_options ALLOW_NO_TESTS)
@@ -166,6 +157,15 @@ function(cpp_test)
     list(APPEND test_values FRAMEWORK)
   endif()
   _targets_parse_cpp_rule(0 EXECUTABLE "${test_options}" "${test_values}" "LABELS;ARGS")
+
+  # CMake reads whether testing is enabled at the end of the directory. A project that another one
+  # embeds leaves that to its parent.
+  _targets_is_top_level(top)
+  _targets_property(checked DIRECTORY PROPERTY _targets_checks_testing)
+  if(top AND NOT checked)
+    set_property(DIRECTORY PROPERTY _targets_checks_testing TRUE)
+    cmake_language(DEFER CALL _targets_check_testing)
+  endif()
 
   # Resolve the effective CTest TIMEOUT up front so a bad SIZE fails fast. An explicit TIMEOUT
   # wins; otherwise SIZE maps to a default (documented in _targets_test_size_timeout); with

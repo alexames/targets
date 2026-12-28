@@ -15,12 +15,12 @@ include("${CMAKE_CURRENT_LIST_DIR}/../core/output_paths.cmake")
 # glob returns, so a tree whose targets reference each other wants import_dependencies()
 # instead.
 function(find_targets)
-  set(options)
+  set(options "")
   set(one_value_args
     DIRECTORY
     NAME
   )
-  set(multi_value_args)
+  set(multi_value_args "")
 
   cmake_parse_arguments(
     PARSE_ARGV 0

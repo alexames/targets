@@ -3,6 +3,7 @@
 
 include_guard(GLOBAL)
 include("${CMAKE_CURRENT_LIST_DIR}/../core/output_paths.cmake")
+include("${CMAKE_CURRENT_LIST_DIR}/../core/properties.cmake")
 
 # Report in out_var the root that maps a namespaced label to a subdirectory: the source tree
 # for _targets_source_root, the matching binary tree for _targets_binary_root.
@@ -44,7 +45,7 @@ endfunction()
 # FATAL_ERROR when the resolved directory does not exist; a directory with no CMakeLists.txt
 # is a WARNING and imports nothing.
 function(_targets_import_subdirectory_real target subdirectory)
-  get_property(imported_stack GLOBAL PROPERTY "TARGETS_IMPORTED_SUBDIRECTORY_STACK_${PROJECT_BINARY_DIR}")
+  _targets_property(imported_stack GLOBAL PROPERTY "TARGETS_IMPORTED_SUBDIRECTORY_STACK_${PROJECT_BINARY_DIR}")
 
   list(LENGTH imported_stack imported_stack_length)
   set(top "")
@@ -81,7 +82,7 @@ function(_targets_import_subdirectory_real target subdirectory)
     set_property(GLOBAL PROPERTY "TARGETS_IMPORTED_SUBDIRECTORY_STACK_${PROJECT_BINARY_DIR}" ${imported_stack})
   endif()
 
-  get_property(imported_list GLOBAL PROPERTY "TARGETS_IMPORTED_SUBDIRECTORY_LIST_${PROJECT_BINARY_DIR}")
+  _targets_property(imported_list GLOBAL PROPERTY "TARGETS_IMPORTED_SUBDIRECTORY_LIST_${PROJECT_BINARY_DIR}")
   list(FIND imported_list "${subdirectory}" index)
 
   if(index EQUAL -1)
@@ -134,7 +135,7 @@ endfunction()
 # exist.
 function(import_dependencies target dependencies)
   foreach(dependency ${dependencies})
-    get_property(label GLOBAL PROPERTY "_targets_label_${dependency}")
+    _targets_property(label GLOBAL PROPERTY "_targets_label_${dependency}")
     if(NOT TARGET ${dependency} AND NOT label)
       # "MyProject::Core::Math" -> ["MyProject", "Core", "Math"], of which the middle
       # components are the path and the last is the target name.
@@ -165,7 +166,7 @@ function(import_dependencies target dependencies)
           _targets_import_subdirectory_real("${target}" "${relative_dir}")
         endif()
 
-        get_property(label GLOBAL PROPERTY "_targets_label_${dependency}")
+        _targets_property(label GLOBAL PROPERTY "_targets_label_${dependency}")
         if(NOT TARGET ${dependency} AND NOT label)
           message(FATAL_ERROR "Targets: '${target}' depends on ${dependency}, but "
             "${directory}/CMakeLists.txt declares no target ${name}. ${advice}")

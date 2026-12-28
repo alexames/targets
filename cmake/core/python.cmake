@@ -1,4 +1,5 @@
 include_guard(GLOBAL)
+include("${CMAKE_CURRENT_LIST_DIR}/properties.cmake")
 
 # Report the interpreter behind candidate, or an empty string when candidate does not run
 # Python 3.8 or newer. The python.exe that only advertises the Microsoft Store fails this way.
@@ -74,7 +75,7 @@ endfunction()
 
 # Run CMake again when the interpreter is gone, which then finds the one that took its place.
 function(_targets_watch_python python)
-  get_property(watched GLOBAL PROPERTY _targets_watches_python)
+  _targets_property(watched GLOBAL PROPERTY _targets_watches_python)
   if(NOT watched AND NOT CMAKE_SCRIPT_MODE_FILE)
     set_property(GLOBAL PROPERTY _targets_watches_python TRUE)
     set_property(DIRECTORY "${CMAKE_SOURCE_DIR}" APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${python}")

@@ -35,7 +35,7 @@ include("${CMAKE_CURRENT_LIST_DIR}/../core/cpp_target.cmake")
 #       NAMESPACE MyApp::Assets
 #   )
 function(embed_binary)
-  set(options)
+  set(options "")
   set(one_value_args TARGET NAMESPACE OUTPUT_DIR)
   set(multi_value_args FILES)
   cmake_parse_arguments(PARSE_ARGV 0 args

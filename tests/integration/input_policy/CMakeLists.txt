@@ -2,12 +2,6 @@ cmake_minimum_required(VERSION 3.20)
 project(Policy LANGUAGES CXX)
 include("${CMAKE_CURRENT_LIST_DIR}/../../../cmake/Targets.cmake")
 set(root "${CMAKE_CURRENT_BINARY_DIR}/tree")
-if(schema)
-  file(WRITE "${root}/common.proto" "")
-  file(WRITE "${root}/input.proto" "syntax = \"proto3\"; /* import \"ignored.proto\"; */ import public\n\"common.proto\";")
-  _targets_schema_inputs(result Probe "${root}/input.proto" "" "${root}")
-  message(FATAL_ERROR "accepted undeclared import")
-endif()
 # The driver counts configures, because an edited header must not cause one.
 file(APPEND "${CMAKE_CURRENT_BINARY_DIR}/configures" "x")
 

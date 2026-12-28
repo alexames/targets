@@ -19,7 +19,7 @@ include_guard(GLOBAL)
 #       TARGETS fmt spdlog EnTT
 #   )
 function(set_folder_for_targets)
-  set(options)
+  set(options "")
   set(one_value_args FOLDER)
   set(multi_value_args TARGETS)
 

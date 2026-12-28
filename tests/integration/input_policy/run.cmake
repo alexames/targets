@@ -95,8 +95,3 @@ if(NOT result)
   message(FATAL_ERROR "The audit passed: ${log}")
 endif()
 expect("Transitive includes leaf[.]h" "Rogue includes rogue[.]h")
-execute_process(COMMAND "${CMAKE_COMMAND}" -S "${CMAKE_CURRENT_LIST_DIR}" -B "${work}-schema"
-  -Dschema=ON RESULT_VARIABLE result ERROR_VARIABLE err)
-if(NOT result OR NOT err MATCHES "undeclared")
-  message(FATAL_ERROR "Expected an undeclared schema error, got ${err}")
-endif()

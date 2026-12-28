@@ -116,6 +116,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - With MSVC and ccache 4.12.2 up to 4.14, which can mix up the headers of two checkouts, a build
   tree no longer shares its cache entries (#161).
 - `SOVERSION` works without `VERSION`. It used to be ignored.
+- Cache variables with common names, such as `name`, no longer get into the results of the rules.
 - A library whose only `PRIVATE` files are not for the compiler, such as a `.natvis` file, configures.
 - `SOURCES` accepts `$<TARGET_OBJECTS:...>`, and conditions around relative paths and around several files.
 - `PRECOMPILE_HEADERS_REUSE_FROM` works in Debug builds with MSVC. The rules used to fail there.

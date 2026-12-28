@@ -81,7 +81,7 @@ function(_targets_parse_platforms_for OUT_VAR PLATFORM)
       "must be followed by a value")
   endif()
 
-  set(_result ${_unconditional})
+  set(_result "${_unconditional}")
   set(_chosen "")
   if("${PLATFORM}" IN_LIST _listed_platforms)
     set(_chosen "${PLATFORM}")

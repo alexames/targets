@@ -84,6 +84,8 @@ Python, and real schema compilers and Google Test. Guard newer features. Preserv
 - **Indentation:** 2 spaces; lowercase command names; `endfunction()`/`endif()` closers.
 - **Private helpers:** prefix `_targets_`. Public API is unprefixed (`cpp_library`, etc.).
 - **Parsed-arg prefix:** `args` for `cpp_target`; keep new rules consistent.
+- **Properties:** read them with `_targets_property()`, which takes the arguments of
+  `get_property()`. That command lets a cache variable show through if there is no such property.
 - **Always quote paths** and use `IN LISTS` in `foreach` to tolerate empty elements.
 - **Validate inputs** with clear `FATAL_ERROR` messages naming the rule and argument.
 - **Version:** Keep cmake/TargetsVersion.cmake, both vcpkg manifests and the release

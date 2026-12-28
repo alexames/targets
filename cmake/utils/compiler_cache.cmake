@@ -97,7 +97,7 @@ endfunction()
 function(targets_enable_compiler_cache)
   set(options REQUIRED)
   set(one_value_args PROGRAM BASE_DIR)
-  set(multi_value_args)
+  set(multi_value_args "")
 
   cmake_parse_arguments(
     PARSE_ARGV 0
