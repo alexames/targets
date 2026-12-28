@@ -43,6 +43,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - RelWithDebInfo builds under MSVC are cached. The debug format is replaced in the flags of a
   directory, so cl no longer warns about each file (D9025) (#162).
 - Helper targets have the IDE folder `Targets` (#150).
+- `DATA` and `targets_resources` copy only what changed. A build without a change took 2.9s for a
+  folder of 400 files and now takes 0.1s, or nothing for single files. A copy that a test changed
+  is restored, and one that is no longer declared is removed (#164).
 
 ### Fixed
 

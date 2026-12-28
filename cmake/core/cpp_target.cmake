@@ -269,11 +269,10 @@ endfunction()
 # Stage a target's runtime DATA next to its built artifact so the program (or test) finds it at
 # run time. DATA entries are runtime dependencies -- data files a binary or test reads while
 # running -- mirroring Bazel's `data` attribute. Each entry is resolved relative to SOURCE_DIR
-# (absolute paths are kept as-is); a regular file is copied with copy_if_different and a
-# directory is mirrored recursively into the output dir. A prerequisite runs even when
-# only assets change. TARGET is the target to stage for,
-# SOURCE_DIR resolves relative entries, and the entries are the trailing arguments; an empty
-# entry list is a no-op.
+# (absolute paths are kept as-is); a directory is mirrored recursively into the output dir. A
+# prerequisite does the work, so it also runs when only assets change. TARGET is the target to
+# stage for, SOURCE_DIR resolves relative entries, and the entries are the trailing arguments;
+# an empty entry list is a no-op.
 function(_targets_stage_data TARGET SOURCE_DIR)
   set(files "")
   set(dirs "")
@@ -292,8 +291,7 @@ function(_targets_stage_data TARGET SOURCE_DIR)
     endif()
   endforeach()
 
-  # Copy all plain files in one command (copy_if_different accepts many sources + a
-  # destination directory), then mirror each directory into a same-named subdirectory.
+  # Apart, because a plain file costs an unchanged build less than a directory does.
   if(files)
     targets_resources(TARGET "${TARGET}" FILES ${files})
   endif()

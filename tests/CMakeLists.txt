@@ -714,7 +714,7 @@ add_test(
 # Per-target COPTS / LINKOPTS and the DATA attribute. COPTS/LINKOPTS carry
 # PUBLIC/PRIVATE visibility and the same platform buckets as DEFINITIONS and must land in
 # COMPILE_OPTIONS/LINK_OPTIONS (PUBLIC also in the INTERFACE_* variants) with platform
-# filtering; DATA must configure its POST_BUILD staging cleanly for a file and a directory.
+# filtering; DATA must configure its staging cleanly for a file and a directory.
 # All three reach a header-only library too. Each positive scenario asserts the result and
 # halts before generation with a sentinel matched by PASS_REGULAR_EXPRESSION; the runtime DATA
 # staging is proven end-to-end by the examples/data_files example in CI.
@@ -1460,6 +1460,10 @@ add_configure_error(bad_switch "WERROR is 'sometimes'")
 add_configure_error(bad_choice "Use one of: PRE_TEST, POST_BUILD")
 add_configure_error(unknown "unexpected arguments: CXX_STANDRD, 20")
 add_configure_error(missing_value "missing values for CXX_STANDARD")
+
+add_test(NAME data_staging COMMAND "${CMAKE_COMMAND}" "-Drepo=${PROJECT_SOURCE_DIR}"
+  "-Dwork=${CMAKE_CURRENT_BINARY_DIR}/staging"
+  -P "${CMAKE_CURRENT_LIST_DIR}/integration/staging/run.cmake")
 
 add_test(NAME reproducible COMMAND "${CMAKE_COMMAND}" "-Drepo=${PROJECT_SOURCE_DIR}"
   "-Dwork=${CMAKE_CURRENT_BINARY_DIR}/reproducible"

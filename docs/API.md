@@ -130,11 +130,12 @@ cpp_library(
   only to this target's build.
 - **LINKOPTS**: Raw link options (translated to `target_link_options`). Same PUBLIC/PRIVATE
   and platform-bucket rules as `COPTS`.
-- **DATA**: Runtime data files/directories (Bazel's `data`). After each build they are copied
-  next to the built artifact (`$<TARGET_FILE_DIR>`) via a staging prerequisite, so the program
-  finds them by a relative path when launched from the build tree. Honors the same platform
-  buckets as the other lists.
-- **CXX_STANDARD**: C++ standard version (11, 14, 17, 20, 23, etc.). Default: 23.
+- **DATA**: Runtime data files/directories (Bazel's `data`). They are copied next to the built
+  artifact (`$<TARGET_FILE_DIR>`), so the program finds them by a relative path when launched from
+  the build tree. A build copies again what has changed on either side, and removes copies whose
+  file or entry is gone. Honors the same platform buckets as the other lists.
+- **CXX_STANDARD**: C++ standard version (11, 14, 17, 20, 23, etc.). Default: the
+  [project's](#project-settings), then `CMAKE_CXX_STANDARD`, then 23.
   Module scanning is off regardless of the standard - see
   [C++ modules](#c-modules).
 - **FOLDER**: IDE folder path for organization (e.g., "MyProject/Core")
@@ -390,7 +391,7 @@ cpp_binary(
   affects only the debugger, not `ctest`; for arguments passed to a test at run time use
   `cpp_test`'s `ARGS`.
 - **COPTS** / **LINKOPTS** / **DATA**: See `cpp_library()` above — raw compile/link options and
-  runtime data files. `DATA` is staged next to the executable after each build.
+  runtime data files. `DATA` is staged next to the executable.
 - **INSTALL** / **EXPORT**: Install (and optionally export) the executable. See
   [Installing & exporting libraries](#installing--exporting-libraries) under
   `cpp_library()`.
@@ -1282,8 +1283,9 @@ FRAMEWORK to gtest, catch2, doctest or none. NO_MAIN lets you supply main. Non-G
 frameworks register one CTest entry per executable and need installed packages.
 
 Resources keep their basenames under a relative destination. DATA uses the same
-staging machinery. Give each directory a dedicated destination. An incremental
-build removes previously staged directory files only if their contents are unchanged.
+staging machinery. A build removes the copy of a file that is gone, unless something else has
+changed the copy since. An unchanged build runs nothing for files. Directories are looked
+through in every build, by size and time, except with Ninja on Linux and macOS.
 Declare generated files as FILES. Code generators run in the current binary directory
 unless WORKING_DIRECTORY is supplied. Use BYPRODUCTS for secondary outputs, list
 inputs explicitly in ARGUMENTS when needed, and use an imported host tool or emulator
