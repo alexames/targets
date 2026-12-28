@@ -4,6 +4,18 @@ cmake_minimum_required(VERSION 3.20)
 file(GLOB_RECURSE files "${repo}/cmake/*.cmake")
 set(junk "")
 foreach(file IN LISTS files)
+  # Any word in capital letters can become an operator of if(). In CMake 4.5, RULE did.
+  file(STRINGS "${file}" lines REGEX "^[ ]*((if|elseif|while)[(]|AND |OR )")
+  foreach(line IN LISTS lines)
+    string(REGEX MATCHALL "(^[ ]*[a-z]+[(]+|[ (]NOT |[ (]AND |[ (]OR |^[ ]*AND |^[ ]*OR )[A-Z]+[ )]"
+      words "${line}")
+    list(TRANSFORM words REPLACE "^.*[ (]([A-Z]+)[ )]$" "\\1")
+    list(REMOVE_ITEM words NOT TARGET TEST POLICY COMMAND DEFINED EXISTS ARGN ARGV TRUE FALSE
+      ANDROID APPLE EMSCRIPTEN MSVC UNIX)
+    if(words)
+      message(FATAL_ERROR "${file} needs quotes around \"\${${words}}\" in: ${line}")
+    endif()
+  endforeach()
   file(STRINGS "${file}" lines REGEX "^[ ]*(get_property|_targets_property|set|foreach)[(]")
   foreach(line IN LISTS lines)
     if(line MATCHES "^[ ]*get_property" AND NOT file MATCHES "/properties[.]cmake$")

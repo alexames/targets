@@ -32,11 +32,16 @@ function(build name project)
   if(tools)
     file(COPY "${repo}/examples/generated_files/make_enum.py" DESTINATION "${tools}")
   endif()
+  # Not every example uses Python.
+  set(quiet --no-warn-unused-cli)
+  if(CMAKE_VERSION VERSION_GREATER_EQUAL 4.4)
+    set(quiet -Wno-unused-cli)
+  endif()
   list(TRANSFORM ARGN PREPEND "${repo}/")
   run("${python}" -B "${CMAKE_CURRENT_LIST_DIR}/documents.py" "${source}" ${ARGN})
   run("${CMAKE_COMMAND}" -S "${source}" -B "${source}/build" -DCMAKE_BUILD_TYPE=Release
     "-DCMAKE_PREFIX_PATH=${work}/prefix\\;${packages}"
-    "-DTARGETS_PYTHON=${python}" --no-warn-unused-cli)
+    "-DTARGETS_PYTHON=${python}" ${quiet})
   # Without ccache, or with Visual Studio, a warning says that compiles are not cached.
   string(REGEX REPLACE "CMake Warning at [^\n]*/compiler_cache[.]cmake" "" warnings "${output}")
   if(warnings MATCHES "CMake [A-Za-z ]*Warning")

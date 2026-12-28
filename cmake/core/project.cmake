@@ -249,8 +249,10 @@ function(targets_configure)
 
   if(cfg_DEPENDENCIES)
     # find_package() sets variables for its caller, such as <package>_VERSION, and may add to
-    # CMAKE_MODULE_PATH. Hand on what it changed.
+    # CMAKE_MODULE_PATH. Hand on what it changed. CMake 4.4 warns about reading two of them.
+    set(_targets_own "^(_targets_|CMAKE_MATCH_|CMAKE_(WARN|ERROR)_DEPRECATED$)")
     get_directory_property(_targets_names VARIABLES)
+    list(FILTER _targets_names EXCLUDE REGEX "${_targets_own}")
     foreach(_targets_name IN LISTS _targets_names)
       set("_targets_before_${_targets_name}" "${${_targets_name}}")
     endforeach()
@@ -271,10 +273,10 @@ function(targets_configure)
       endforeach()
     endforeach()
     get_directory_property(_targets_names VARIABLES)
+    list(FILTER _targets_names EXCLUDE REGEX "${_targets_own}")
     foreach(_targets_name IN LISTS _targets_names)
-      if(_targets_name MATCHES "^(_targets_|CMAKE_MATCH_)"
-         OR (DEFINED "_targets_before_${_targets_name}"
-             AND "${${_targets_name}}" STREQUAL "${_targets_before_${_targets_name}}")
+      if((DEFINED "_targets_before_${_targets_name}"
+          AND "${${_targets_name}}" STREQUAL "${_targets_before_${_targets_name}}")
          OR (DEFINED CACHE{${_targets_name}}
              AND "${${_targets_name}}" STREQUAL "$CACHE{${_targets_name}}"))
         continue()

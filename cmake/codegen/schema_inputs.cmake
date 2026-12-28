@@ -70,7 +70,7 @@ function(_targets_schema_inputs OUT_VAR CONTEXT FILES DEPENDENCIES IMPORT_DIRS O
       _targets_property(all TARGET "${dep}" PROPERTY TARGETS_SCHEMA_INPUTS)
       list(APPEND allowed ${direct})
       list(APPEND closure ${all})
-      if(OUTSIDE AND direct)
+      if(direct AND NOT "${OUTSIDE}" STREQUAL "")
         list(REMOVE_ITEM OUTSIDE ${direct})
       endif()
     endif()
