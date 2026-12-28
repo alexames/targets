@@ -98,6 +98,20 @@ function(_targets_input_fields out item)
   set(${out} "${record}" PARENT_SCOPE)
 endfunction()
 
+# Link what uses the DLL item again when only its code changes. The import library stays the same
+# then, so Ninja would keep an old copy of the DLL beside a program.
+function(_targets_relink_users item)
+  if(NOT WIN32)
+    return()
+  elseif(CMAKE_VERSION VERSION_GREATER_EQUAL 3.26)
+    set(file "$<BUILD_LOCAL_INTERFACE:$<TARGET_FILE:${item}>>")
+  else()
+    # What export() writes has no target of this name, unlike this build.
+    set(file "$<BUILD_INTERFACE:$<$<TARGET_EXISTS:${item}>:$<TARGET_FILE:${item}>>>")
+  endif()
+  set_property(TARGET "${item}" APPEND PROPERTY INTERFACE_LINK_DEPENDS "${file}")
+endfunction()
+
 # Describe the libraries of dir and below that no rule here created. The checks leave their
 # headers alone, and use this to say which of them a file belongs to.
 function(_targets_plain_libraries out dir)
@@ -116,6 +130,10 @@ function(_targets_plain_libraries out dir)
     get_property(kind TARGET "${item}" PROPERTY TYPE)
     if(recorded OR NOT kind MATCHES "_LIBRARY$")
       continue()
+    endif()
+    get_property(imported TARGET "${item}" PROPERTY IMPORTED)
+    if(kind STREQUAL "SHARED_LIBRARY" AND NOT imported)
+      _targets_relink_users("${item}")
     endif()
     _targets_include_roots(roots "${item}" INTERFACE_INCLUDE_DIRECTORIES)
     get_property(links TARGET "${item}" PROPERTY INTERFACE_LINK_LIBRARIES)

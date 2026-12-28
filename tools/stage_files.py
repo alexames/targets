@@ -1,11 +1,15 @@
 """Copy the runtime files of a target beside it, and remove the ones it no longer lists.
 
 usage: stage_files.py <list> <record> <depfile>
+       stage_files.py --into <folder> <file>...
 
 Each line of <list> is "file" or "directory", a source and a destination, separated by tabs.
 The lists of all targets are in one folder. <record> remembers the size and time of both files
 for every copy, so a run without a change reads no contents. <depfile> names every source,
 directory and copy for the build system.
+
+The second form only copies files into a folder. Programs in one folder can do that with the same
+DLL at the same time.
 """
 
 import filecmp
@@ -131,8 +135,13 @@ def write_depfile(path, output, inputs):
         file.write("\n")
 
 
-def main(list_path, record_path, depfile):
+def main(*arguments):
     try:
+        if arguments[0] == "--into":
+            for path in arguments[2:]:
+                copy(path, f"{arguments[1]}/{os.path.basename(path)}")
+            return
+        list_path, record_path, depfile = arguments
         record, inputs = stage(list_path, read_record(record_path))
     except OSError as error:
         sys.exit(f"Cannot stage {error.filename}: {error.strerror}")

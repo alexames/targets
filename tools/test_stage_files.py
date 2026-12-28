@@ -96,6 +96,16 @@ class StageFiles(unittest.TestCase):
         self.assertEqual([errors, [process.returncode for process in running]], [[""] * 8, [0] * 8])
         self.assertEqual(len(self.copies()), 63)
 
+    def test_programs_with_the_same_library_run_together(self):
+        command = [sys.executable, "-I", "-S", "-B", SCRIPT, "--into", self.root / "bin",
+                   self.root / "lib/a.dll"]
+        for text in ("1" * 3_000_000, "2" * 3_000_000):
+            self.write("lib/a.dll", text)
+            running = [subprocess.Popen(command, stderr=subprocess.PIPE) for _ in range(8)]
+            errors = [process.communicate()[1].decode() for process in running]
+            self.assertEqual([errors, [process.returncode for process in running]], [[""] * 8, [0] * 8])
+            self.assertEqual(self.copies(), {"a.dll": text})
+
     def test_leaves_an_equal_file_of_another_target(self):
         other = self.write("bin/one.txt", "1")
         before = other.stat().st_mtime_ns

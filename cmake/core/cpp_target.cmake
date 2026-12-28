@@ -1129,31 +1129,25 @@ function(_targets_add_cpp_target rule)
     )
   endif()
 
-  # Stage runtime DLLs next to the executable so it launches from the build tree. On Windows the
-  # DLL of a SHARED dependency must sit beside the .exe (or be on PATH), or the process cannot
-  # start. $<TARGET_RUNTIME_DLLS> resolves the transitive set of dependency DLLs for us. It
-  # requires CMake >= 3.21 (this project's floor is 3.20), so it is version guarded and simply
-  # omitted on older CMake.
-  # The copy runs after linking. If only the code of a DLL changes, its import library stays as it
-  # is, and Ninja would see no reason to link the program again. LINK_DEPENDS names the DLLs, so
-  # that it does, as on systems without import libraries.
-  # The command name is chosen at generate time: with no runtime DLLs (e.g. only STATIC deps, or
-  # a non-DLL platform where the list is always empty) it degrades to `cmake -E true`, avoiding
-  # a `copy_if_different` invoked with no source files -- which is an error, not a no-op.
-  # COMMAND_EXPAND_LISTS splits the semicolon-separated DLL list into individual arguments.
+  # Copy the DLLs that a program needs beside it after linking, or it could not start. A program
+  # without any runs "cmake -E true" instead. The list expands to nothing where the condition does
+  # not hold, and COMMAND_EXPAND_LISTS leaves empty arguments out. CMake knows the DLLs since 3.21.
   _targets_setting(stage_runtime_dlls STAGE_RUNTIME_DLLS ON)
-  if(args_TYPE STREQUAL "EXECUTABLE"
-     AND stage_runtime_dlls
+  if(args_TYPE STREQUAL "EXECUTABLE" AND WIN32 AND stage_runtime_dlls
      AND NOT CMAKE_VERSION VERSION_LESS "3.21")
+    set(dlls "$<TARGET_RUNTIME_DLLS:${args_TARGET}>")
+    set(some "$<BOOL:${dlls}>")
+    set(none "$<NOT:${some}>")
+    _targets_python(python)
     add_custom_command(TARGET ${args_TARGET} POST_BUILD
-      COMMAND "${CMAKE_COMMAND}" -E
-        "$<IF:$<BOOL:$<TARGET_RUNTIME_DLLS:${args_TARGET}>>,copy_if_different,true>"
-        "$<TARGET_RUNTIME_DLLS:${args_TARGET}>"
-        "$<TARGET_FILE_DIR:${args_TARGET}>"
+      COMMAND "$<${none}:${CMAKE_COMMAND};-E;true>" "$<${some}:${python};-I;-S;-B>"
+        "$<${some}:${CMAKE_CURRENT_FUNCTION_LIST_DIR}/../../tools/stage_files.py>"
+        "$<${some}:--into;$<TARGET_FILE_DIR:${args_TARGET}>>" "${dlls}"
       COMMAND_EXPAND_LISTS
       VERBATIM)
-    set_property(TARGET ${args_TARGET} APPEND PROPERTY LINK_DEPENDS
-      "$<TARGET_RUNTIME_DLLS:${args_TARGET}>")
+  endif()
+  if(args_SHARED)
+    _targets_relink_users(${args_TARGET})
   endif()
 
   # Refresh platform-filtered DATA even when the executable does not relink.
