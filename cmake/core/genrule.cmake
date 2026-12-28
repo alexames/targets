@@ -16,7 +16,11 @@ cmake_policy(SET CMP0116 NEW)
 # DEPENDENCIES.
 function(_targets_find_generator OUT_VAR ITEM ENTRY ROOT)
   set(${OUT_VAR} "" PARENT_SCOPE)
-  if("${ENTRY}" MATCHES "^$|[/\\\\<>]")
+  if("${ENTRY}" MATCHES ";" AND NOT "${ENTRY}" MATCHES "[$]<")
+    message(FATAL_ERROR
+      "'${ITEM}' lists '${ENTRY}'. CMake cannot keep a name with a semicolon in a list. Rename the "
+      "file, or separate the names of several files with a space.")
+  elseif("${ENTRY}" MATCHES "^$|[/\\\\<>]")
     return()
   endif()
   if("${ENTRY}" MATCHES "::")
@@ -57,17 +61,35 @@ function(_targets_split_generators PATHS_VAR GENERATORS_VAR CONTEXT KEYWORD ITEM
       list(APPEND generators "${generator}")
       continue()
     endif()
+    if("${KEYWORD}" STREQUAL "SOURCES" AND "${entry}" MATCHES "(^|[/\\\\])([^./\\\\]*|[.][.]?)$")
+      get_filename_component(path "${entry}" ABSOLUTE BASE_DIR "${ROOT}")
+      if(IS_DIRECTORY "${path}")
+        message(FATAL_ERROR
+          "${CONTEXT} lists the folder ${entry} under SOURCES. List its files. "
+          "file(GLOB_RECURSE <variable> CONFIGURE_DEPENDS ...) can collect them.")
+      endif()
+    endif()
     # A name without any extension is no source file, unless there is such a header.
     _targets_find_makers(maker "${CMAKE_CURRENT_BINARY_DIR}/${entry}")
     if("${entry}" MATCHES "^[^./\\\\<>]+$" AND NOT EXISTS "${ROOT}/${entry}" AND NOT maker)
       if(TARGET "${entry}")
+        set(advice "A library belongs under DEPENDENCIES.")
+        if("${KEYWORD}" STREQUAL "DATA")
+          set(advice "To have what it builds beside this target, write $<TARGET_FILE:${entry}>.")
+        endif()
         message(FATAL_ERROR
-          "${CONTEXT} lists the target ${entry} under ${KEYWORD}, which makes no files. A "
-          "library belongs under DEPENDENCIES.")
+          "${CONTEXT} lists the target ${entry} under ${KEYWORD}, which is no rule that makes "
+          "files. ${advice}")
+      endif()
+      set(advice "Declare the genrule() before this call, or name one of another directory by its \
+label, as in ${PROJECT_NAME}::Shaders::Compiled.")
+      if("${entry}" MATCHES "^[A-Z][A-Z0-9_]+$")
+        set(advice "If this is meant as a keyword or a platform, check its spelling. The platforms \
+are WINDOWS, LINUX, MACOS, ANDROID and EMSCRIPTEN.")
       endif()
       message(FATAL_ERROR
         "${CONTEXT} lists ${entry} under ${KEYWORD}, but there is no file ${ROOT}/${entry} and no "
-        "rule of that name so far. Declare the genrule() before this call.")
+        "rule of that name so far. ${advice}")
     endif()
     list(APPEND paths "${entry}")
   endforeach()
@@ -153,6 +175,16 @@ function(_targets_input_path OUT_VAR CONTEXT KEYWORD ENTRY)
     message(FATAL_ERROR
       "${CONTEXT} lists ${path} under ${KEYWORD}. CMake cannot keep such a name in a list, because "
       "the square brackets in it are not in pairs. Rename the file.")
+  endif()
+  _targets_find_makers(maker "${path}")
+  set(folders "")
+  if(maker AND TARGET "${maker}")
+    _targets_property(folders TARGET "${maker}" PROPERTY TARGETS_GENERATED_DIRECTORIES)
+  endif()
+  if(path IN_LIST folders)
+    message(FATAL_ERROR
+      "${CONTEXT} lists the folder ${ENTRY} under ${KEYWORD}. Name the rule that makes it instead: "
+      "${maker}.")
   elseif(IS_DIRECTORY "${path}")
     message(FATAL_ERROR
       "${CONTEXT} lists the folder ${ENTRY} under ${KEYWORD}. List its files, so that the build "
@@ -178,6 +210,7 @@ endfunction()
 
 function(_targets_find_libraries)
   _targets_property(programs GLOBAL PROPERTY _targets_tools)
+  set_property(GLOBAL PROPERTY _targets_tools "")  # A rule in a deferred call can follow.
   list(REMOVE_DUPLICATES programs)
   foreach(program IN LISTS programs)
     if(NOT TARGET "${program}")
@@ -212,7 +245,8 @@ function(_targets_codegen_cache OUT_VAR)
   if(disabled OR TARGETS_DISABLE_CODEGEN_CACHE)
     return()
   endif()
-  if(cache STREQUAL "")
+  _targets_is_on(chosen "${cache}")
+  if(cache STREQUAL "" OR chosen)
     if(CMAKE_HOST_WIN32 AND NOT "$ENV{LOCALAPPDATA}" STREQUAL "")
       set(cache "$ENV{LOCALAPPDATA}/Targets/codegen")
     elseif(CMAKE_HOST_APPLE AND NOT "$ENV{HOME}" STREQUAL "")
@@ -255,7 +289,7 @@ function(_targets_find_program OUT_VAR NAME)
     elseif(NOT path)
       message(FATAL_ERROR
         "${context} cannot find its TOOL ${NAME}. Install it, or set CMAKE_PROGRAM_PATH to the "
-        "folder that has it.")
+        "folder that has it. A program that the project builds has to be declared before this rule.")
     endif()
   endif()
   set(${OUT_VAR} "${path}" PARENT_SCOPE)
@@ -269,9 +303,10 @@ function(_targets_find_tool)
   set(script "")
   set(before "")
   if(count GREATER 2)
+    string(REPLACE ";" ", " values "${g_TOOL}")
     message(FATAL_ERROR
-      "${context} has ${count} values under TOOL. It takes a program, and the script if the "
-      "program is an interpreter. Everything else belongs under ARGUMENTS.")
+      "${context} has ${count} values under TOOL: ${values}. It takes a program, and the script if "
+      "the program is an interpreter. Everything else belongs under ARGUMENTS.")
   elseif(count EQUAL 2)
     list(GET g_TOOL 1 script)
   elseif(program MATCHES "[.]py$")
@@ -291,6 +326,8 @@ function(_targets_find_tool)
   if(script)
     _targets_input_path(script "${context}" TOOL "${script}")
     list(APPEND inputs "${script}")
+    _targets_find_makers(makers "${script}")
+    list(APPEND depends ${makers})
   endif()
 
   if(program MATCHES "::")
@@ -350,7 +387,9 @@ macro(_targets_add_program ITEM)
   _targets_watch_libraries("${ITEM}")
   set(loaded "$<TARGET_GENEX_EVAL:${ITEM},$<TARGET_PROPERTY:${ITEM},TARGETS_RUNTIME_LIBRARIES>>")
   list(APPEND libraries "${loaded}")
-  list(APPEND depends "${ITEM}" "${loaded}")
+  # CMake would take an alias such as P::Tool for a path on drive P.
+  get_target_property(name "${ITEM}" NAME)
+  list(APPEND depends "${name}" "${loaded}")
 endmacro()
 
 # Resolve the files that KEYWORD lists. This adds to inputs, trees for whole folders, programs
@@ -375,6 +414,9 @@ function(_targets_find_inputs KEYWORD)
       _targets_property(base TARGET "${generator}" PROPERTY BINARY_DIR)
       list(APPEND inputs ${FILES})
       list(APPEND trees ${DIRECTORIES})
+      if(NOT "${DIRECTORIES}" STREQUAL "")
+        list(APPEND watched ${STAMPS})
+      endif()
       list(APPEND depends "${generator}" ${STAMPS})
       foreach(file IN LISTS FILES)
         list(APPEND bases "${base}")
@@ -408,7 +450,7 @@ function(_targets_find_inputs KEYWORD)
       endif()
     endif()
   endforeach()
-  foreach(name inputs trees programs libraries depends bases)
+  foreach(name inputs trees watched programs libraries depends bases)
     set(${name} "${${name}}" PARENT_SCOPE)
   endforeach()
 endfunction()
@@ -449,6 +491,11 @@ endfunction()
 function(_targets_find_outputs OUT_VAR KEYWORD)
   set(paths "")
   foreach(entry IN LISTS g_${KEYWORD})
+    if("${entry}" MATCHES ";" AND NOT "${entry}" MATCHES "[$]<")
+      message(FATAL_ERROR
+        "${context} lists '${entry}' under ${KEYWORD}. CMake cannot keep a name with a semicolon in "
+        "a list.")
+    endif()
     _targets_fill(path ${KEYWORD} "${entry}")
     string(FIND "${path}" "${CMAKE_BINARY_DIR}/" position)
     if(NOT path MATCHES "[$]<")
@@ -521,11 +568,38 @@ function(_targets_check_folders)
   endwhile()
 endfunction()
 
+# CMake joins a value of a list with the next one if it has an opening square bracket without its
+# counterpart, or ends in a backslash. In the lists that can have any text, replace these characters
+# by separators that no text has. The runner reads them back. COUNT is the number of arguments of the
+# calling function, and ARGN its keywords.
+macro(_targets_protect_text COUNT)
+  set(words "${ARGN}")
+  string(ASCII 27 backslash)
+  string(ASCII 28 opening)
+  string(ASCII 29 closing)
+  set(keyword "")
+  foreach(index RANGE ${COUNT})
+    set(value "${ARGV${index}}")
+    if(value IN_LIST words)
+      set(keyword "${value}")
+    elseif(keyword MATCHES "^(ARGUMENTS|ENVIRONMENT)$" AND value MATCHES "[][\\]")
+      string(REPLACE "\\" "${backslash}" value "${value}")
+      string(REPLACE "[" "${opening}" value "${value}")
+      string(REPLACE "]" "${closing}" value "${value}")
+      set(ARGV${index} "${value}")
+    endif()
+  endforeach()
+endmacro()
+
 # Append KEY=TEXT to the parameters. A line of the file is one value, so a line break in it is
-# written as a separator that no text has.
+# written as a separator, too.
 function(_targets_parameter KEY TEXT)
   string(REPLACE "\n" "${line_feed}" TEXT "${TEXT}")
   string(REPLACE "\r" "${carriage_return}" TEXT "${TEXT}")
+  # CMake would look for the end of an expression in the lines that follow.
+  while("${TEXT}" MATCHES "^(.*)[$]<([^>]*)$")
+    set(TEXT "${CMAKE_MATCH_1}$<1:$><${CMAKE_MATCH_2}")
+  endwhile()
   set(parameters "${parameters}${KEY}=${TEXT}\n" PARENT_SCOPE)
 endfunction()
 
@@ -580,7 +654,7 @@ endfunction()
 
 function(_targets_add_argument VALUE)
   set(kind arg)
-  if("${VALUE}" MATCHES "[$]<")
+  if("${VALUE}" MATCHES "[$]<.*>")
     set(kind args)
   endif()
   _targets_parameter(${kind} "${VALUE}")
@@ -598,22 +672,32 @@ function(_targets_add_step)
   list(GET made 0 first)
   string(SHA256 id "${first}")
   string(SUBSTRING "${id}" 0 8 id)
-  set(base "${CMAKE_CURRENT_BINARY_DIR}/_targets/${g_TARGET}/${id}-$<CONFIG>")
+  set(base "${CMAKE_CURRENT_BINARY_DIR}/_targets/${g_TARGET}/${id}")
+  # What all configurations put in the same place
+  set(shared_files "")
+  list(APPEND shared_files ${outputs} ${byproducts})
+  list(FILTER shared_files EXCLUDE REGEX "[$]<CONFIG>")
+  set(shared_folders "${folders}")
+  list(FILTER shared_folders EXCLUDE REGEX "[$]<CONFIG>")
   # The stamp stands for files that the build system does not know by name. It also lets one
   # configuration notice that another one has replaced its files, whose names are often the same.
   # For files that it knows, Ninja notices that by the command.
   set(stamp "")
+  set(rivals "")
   _targets_property(several GLOBAL PROPERTY GENERATOR_IS_MULTI_CONFIG)
   if(folders OR (several AND NOT CMAKE_GENERATOR MATCHES "Ninja"))
-    set(stamp "${base}.stamp")
+    set(stamp "${base}-$<CONFIG>.stamp")
+    if(CMAKE_CROSS_CONFIGS AND shared_files)
+      # Ninja has one command for all configurations then, and wants no output with one in its name.
+      set(stamp "${base}.stamp")
+    elseif(several AND (shared_files OR shared_folders))
+      foreach(config IN LISTS CMAKE_CONFIGURATION_TYPES)
+        list(APPEND rivals "${base}-${config}.stamp")
+      endforeach()
+    endif()
   endif()
-  set(rivals "")
-  if(stamp AND several AND NOT "${made}" MATCHES "[$]<")
-    foreach(config IN LISTS CMAKE_CONFIGURATION_TYPES)
-      string(REPLACE "$<CONFIG>" "${config}" rival "${stamp}")
-      list(APPEND rivals "${rival}")
-    endforeach()
-  endif()
+  string(APPEND base "-$<CONFIG>")
+  _targets_depfile(depfile "${base}.d")
 
   set(files_INPUTS "${listed}")
   list(APPEND files_INPUTS ${trees})
@@ -633,7 +717,7 @@ function(_targets_add_step)
     set(fill_OUTPUT_DIRECTORY "${folders}")
   endif()
   if(g_DEPFILE)
-    set(fill_DEPFILE "${base}.d")
+    set(fill_DEPFILE "${depfile}")
   endif()
 
   string(ASCII 30 line_feed)
@@ -655,7 +739,8 @@ function(_targets_add_step)
   foreach(entry IN LISTS outputs byproducts)
     _targets_parameter(output "${entry}")
   endforeach()
-  foreach(pair "tree;trees" "program;programs" "library;libraries" "folder;folders" "rival;rivals")
+  foreach(pair "tree;trees" "program;programs" "library;libraries" "folder;folders" "rival;rivals"
+      "watch;watched")
     list(GET pair 0 key)
     list(GET pair 1 variable)
     foreach(entry IN LISTS ${variable})
@@ -663,7 +748,7 @@ function(_targets_add_step)
     endforeach()
   endforeach()
   foreach(setting IN LISTS g_ENVIRONMENT)
-    if(NOT setting MATCHES "^[A-Za-z_][A-Za-z0-9_]*=")
+    if(NOT setting MATCHES "^[^= \t]+=")
       message(FATAL_ERROR "${context} has '${setting}' under ENVIRONMENT. Write NAME=value.")
     endif()
     _targets_fill(setting ENVIRONMENT "${setting}")
@@ -673,15 +758,20 @@ function(_targets_add_step)
     _targets_parameter(stamp "${stamp}")
   endif()
   if(g_DEPFILE)
-    _targets_parameter(depfile "${base}.d")
+    _targets_parameter(depfile "${depfile}")
   endif()
   if(g_LOCAL)
     _targets_parameter(local 1)
   elseif(cache)
     _targets_parameter(cache "${cache}")
   endif()
+  if(g_SEARCH)
+    _targets_parameter(search 1)
+  endif()
   # Ninja notices that a file kept its time, and rebuilds nothing that uses it.
-  if(NOT CMAKE_GENERATOR MATCHES "Ninja")
+  if(CMAKE_GENERATOR MATCHES "Makefiles")
+    _targets_parameter(touch make)
+  elseif(NOT CMAKE_GENERATOR MATCHES "Ninja")
     _targets_parameter(touch 1)
   endif()
 
@@ -696,16 +786,15 @@ function(_targets_add_step)
   _targets_add_arguments(FALSE)
 
   file(GENERATE OUTPUT "${base}.txt" CONTENT "${parameters}")
-  set(depfile "")
-  if(g_DEPFILE)
-    if(CMAKE_VERSION VERSION_LESS 3.21 AND NOT CMAKE_GENERATOR MATCHES "Ninja|Makefiles")
-      message(WARNING
-        "${context} uses DEPFILE, which CMake ${CMAKE_VERSION} ignores with ${CMAKE_GENERATOR}. A "
-        "change to a file that only the tool knows does not run it again.")
-    else()
-      _targets_depfile(depfile "${base}.d")
-      set(depfile DEPFILE "${depfile}")
-    endif()
+  if(NOT g_DEPFILE)
+    set(depfile "")
+  elseif(CMAKE_VERSION VERSION_LESS 3.21 AND NOT CMAKE_GENERATOR MATCHES "Ninja|Makefiles")
+    message(WARNING
+      "${context} uses DEPFILE, which CMake ${CMAKE_VERSION} ignores with ${CMAKE_GENERATOR}. A "
+      "change to a file that only the tool knows does not run it again.")
+    set(depfile "")
+  else()
+    set(depfile DEPFILE "${depfile}")
   endif()
   file(RELATIVE_PATH name "${CMAKE_CURRENT_BINARY_DIR}" "${first}")
   set(runner "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/../../tools/run_generator.py")
@@ -748,7 +837,7 @@ function(_targets_add_steps)
   if(g_CACHEABLE)
     _targets_codegen_cache(cache)
   endif()
-  foreach(name inputs trees programs libraries depends listed
+  foreach(name inputs trees watched programs libraries depends listed
       made_files made_folders made_stamps made_outputs)
     set(${name} "")
   endforeach()
@@ -796,18 +885,18 @@ function(_targets_add_steps)
   endforeach()
 endfunction()
 
-# Create the target of a rule from the g_ variables.
+# Create the target of a rule from the g_ variables. ARGN has the keywords of its lists.
 function(_targets_add_genrule rule)
   # A trailing misspelling would otherwise become another output.
   if("CACCHEABLE" IN_LIST g_OUTPUTS)
     message(FATAL_ERROR "${rule}: unknown CACCHEABLE flag. Use CACHEABLE.")
   endif()
-  _targets_check(${rule} g TOOL INPUTS FOR_EACH OUTPUTS OUTPUT_DIRECTORIES BYPRODUCTS ARGUMENTS
-    DEPENDENCIES ENVIRONMENT)
+  _targets_check(${rule} g ${ARGN})
   if(NOT g_TARGET OR NOT g_TOOL OR NOT (g_OUTPUTS OR g_OUTPUT_DIRECTORIES))
     message(FATAL_ERROR "${rule} requires TARGET, TOOL, and OUTPUTS or OUTPUT_DIRECTORIES")
   endif()
   set(context "${rule}: '${g_TARGET}'")
+  _targets_check_new_target("${g_TARGET}")
   _targets_add_steps()
 
   set(all "")
@@ -838,26 +927,32 @@ endfunction()
 
 # Run a tool during the build to make files. docs/GENERATED_FILES.md describes the arguments.
 function(genrule)
-  cmake_parse_arguments(PARSE_ARGV 0 g "LOCAL;DEPFILE;CACHEABLE;ALL" "TARGET;WORKING_DIRECTORY"
-    "TOOL;INPUTS;FOR_EACH;OUTPUTS;OUTPUT_DIRECTORIES;BYPRODUCTS;ARGUMENTS;ENVIRONMENT")
+  set(switches LOCAL DEPFILE CACHEABLE ALL)
+  set(values TARGET WORKING_DIRECTORY)
+  set(lists TOOL INPUTS FOR_EACH OUTPUTS OUTPUT_DIRECTORIES BYPRODUCTS ARGUMENTS ENVIRONMENT)
+  _targets_protect_text(${ARGC} ${switches} ${values} ${lists})
+  cmake_parse_arguments(PARSE_ARGV 0 g "${switches}" "${values}" "${lists}")
+  set(g_SEARCH "")
   if("FOR_EACH" IN_LIST g_KEYWORDS_MISSING_VALUES)
     set(g_FOR_EACH "")
   endif()
   _targets_pick_platforms(g TOOL INPUTS FOR_EACH OUTPUTS OUTPUT_DIRECTORIES BYPRODUCTS ENVIRONMENT)
-  _targets_add_genrule(genrule)
+  _targets_add_genrule(genrule ${lists})
 endfunction()
 
 # The name that this rule had up to 0.15. DEPENDENCIES is another word for INPUTS here. The
 # keywords that are new in genrule() can still be values.
 function(targets_codegen)
-  cmake_parse_arguments(PARSE_ARGV 0 g "CACHEABLE" "TARGET;WORKING_DIRECTORY"
-    "TOOL;INPUTS;OUTPUTS;ARGUMENTS;BYPRODUCTS;DEPENDENCIES;ENVIRONMENT")
+  set(values TARGET WORKING_DIRECTORY)
+  set(lists TOOL INPUTS OUTPUTS ARGUMENTS BYPRODUCTS DEPENDENCIES ENVIRONMENT)
+  _targets_protect_text(${ARGC} CACHEABLE ${values} ${lists})
+  cmake_parse_arguments(PARSE_ARGV 0 g "CACHEABLE" "${values}" "${lists}")
   list(APPEND g_INPUTS ${g_DEPENDENCIES})
-  foreach(key LOCAL DEPFILE ALL OUTPUT_DIRECTORIES)
+  foreach(key LOCAL DEPFILE ALL OUTPUT_DIRECTORIES SEARCH)
     set(g_${key} "")
   endforeach()
   unset(g_FOR_EACH)
-  _targets_add_genrule(targets_codegen)
+  _targets_add_genrule(targets_codegen ${lists})
 endfunction()
 
 # The functions below serve the rules that make a library from what they generate, such as
@@ -877,7 +972,7 @@ function(_targets_declared_files FILES_VAR RULES_VAR CONTEXT KEYWORD ITEM PATTER
     endif()
     _targets_split_generators(path rule "${CONTEXT}" ${KEYWORD} "${ITEM}" "${root}" "${entry}")
     list(APPEND rules ${rule})
-    if(path)
+    if(NOT "${path}" STREQUAL "")  # A name such as "off" is false.
       if(EXISTS "${root}/${path}")
         set(path "${root}/${path}")
       endif()
@@ -942,13 +1037,15 @@ function(_targets_generated_library RULE ITEM ROOT)
 endfunction()
 
 # Add the commands of such a rule. ARGN is a genrule() call without its TARGET. made_files is set
-# in the calling function.
+# in the calling function. The project cannot set the environment of these tools, so they find their
+# libraries as they do in the shell that builds.
 function(_targets_generate CONTEXT ITEM)
   cmake_parse_arguments(PARSE_ARGV 2 g "" "WORKING_DIRECTORY"
     "TOOL;INPUTS;FOR_EACH;OUTPUTS;BYPRODUCTS;ARGUMENTS;ENVIRONMENT")
   foreach(key LOCAL DEPFILE CACHEABLE ALL OUTPUT_DIRECTORIES)
     set(g_${key} "")
   endforeach()
+  set(g_SEARCH TRUE)
   set(g_TARGET "${ITEM}")
   set(context "${CONTEXT}")
   _targets_check("${CONTEXT}" g INPUTS)

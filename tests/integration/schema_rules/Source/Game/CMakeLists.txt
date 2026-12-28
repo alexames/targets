@@ -3,7 +3,7 @@ flatbuffer_cpp_library(TARGET GameSchemas SCHEMAS Player.fbs v2/Player.fbs
   BINARY_SCHEMA_FLAGS --bfbs-builtins
   DEPENDENCIES SchemaRules::Common::CommonSchemas)
 flatbuffer_cpp_library(TARGET LevelSchemas SCHEMAS schemas/Level.fbs SCHEMA_ROOT_DIR schemas
-  INCLUDE_PREFIX levels)
+  INCLUDE_PREFIX levels FLAGS --keep-prefix)  # Not --scoped-enums
 
 # Each one has a root of its own, and needs those of its indirect dependencies.
 flatbuffer_cpp_library(TARGET BaseSchemas SCHEMAS base/Base.fbs SCHEMA_ROOT_DIR base)
@@ -35,7 +35,7 @@ cpp_binary(TARGET Game SOURCES main.cpp
   DEFINITIONS "FLATC=$<BOOL:${flatc}>" "PROTOC=$<BOOL:${protoc}>"
     "SERVICE=$<BOOL:${service}>"
   DEPENDENCIES GameSchemas SchemaRules::Game::LevelSchemas TopSchemas SchemaRules::Game::GameProtos
-    Assets ${service})
+    Assets FetchedProtos ${service})
 file(GENERATE OUTPUT "${PROJECT_BINARY_DIR}/game-$<CONFIG>" CONTENT "$<TARGET_FILE:Game>")
 file(GENERATE OUTPUT "${PROJECT_BINARY_DIR}/binaries.txt"
   CONTENT "$<TARGET_PROPERTY:GameSchemas,FLATBUFFERS_BINARY_SCHEMAS>")

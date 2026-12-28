@@ -169,6 +169,25 @@ function(flatbuffer_cpp_library)
   list(REMOVE_DUPLICATES roots)
   _targets_schema_inputs(inputs "${context}" "${schemas}" "${args_DEPENDENCIES}" "" "${outside}"
     ${roots})
+  if(args_INCLUDE_PREFIX AND "--keep-prefix" IN_LIST args_FLAGS)
+    foreach(schema IN LISTS schemas)
+      _targets_find_makers(maker "${schema}")
+      set(names "")
+      if(EXISTS "${schema}" AND NOT maker)
+        _targets_schema_imports(names "${schema}")
+      endif()
+      list(FILTER names INCLUDE REGEX "^[.][.]/")
+      foreach(name IN LISTS names)
+        get_filename_component(folder "${schema}" DIRECTORY)
+        get_filename_component(path "${folder}/${name}" ABSOLUTE)
+        file(RELATIVE_PATH path "${root}" "${path}")
+        string(REGEX REPLACE "[.]fbs$" "_generated.h" header "${args_INCLUDE_PREFIX}/${name}")
+        message(FATAL_ERROR
+          "${context}: ${schema} includes ${name}, for which flatc writes #include \"${header}\" with "
+          "this INCLUDE_PREFIX. There is no such file. Include ${path}, the path below SCHEMA_ROOT_DIR.")
+      endforeach()
+    endforeach()
+  endif()
   _targets_option_inputs(named ${args_FLAGS} ${args_BINARY_SCHEMA_FLAGS})
   set(search "")
   foreach(directory IN LISTS roots)
@@ -178,19 +197,29 @@ function(flatbuffer_cpp_library)
   set(headers "")
   set(binaries "")
   foreach(directory IN LISTS directories)
+    # flatc puts all results of a run into one folder.
+    set(places "")
+    set(binary_places "")
     get_filename_component(output "${directory}" ABSOLUTE BASE_DIR "${header_root}")
-    _targets_generate("${context}" "${args_TARGET}" TOOL "${flatc}"
+    get_filename_component(binary_output "${directory}" ABSOLUTE BASE_DIR "${binary_root}")
+    foreach(schema IN LISTS files_${directory})
+      get_filename_component(stem "${schema}" NAME_WLE)
+      list(APPEND places "${output}/${stem}")
+      list(APPEND binary_places "${binary_output}/${stem}")
+    endforeach()
+    _targets_compile_schemas("${context}" "${args_TARGET}" "${files_${directory}}" "${places}"
+      _generated.h
+      TOOL "${flatc}"
       WORKING_DIRECTORY "${CMAKE_BINARY_DIR}"
-      INPUTS ${inputs} ${named} ${rules} FOR_EACH ${files_${directory}}
-      OUTPUTS "${output}/<STEM>_generated.h"
-      ARGUMENTS -o "${output}" ${search} -c <INPUT> ${args_FLAGS})
+      INPUTS ${inputs} ${named} ${rules}
+      ARGUMENTS -c -o "${output}" ${search} ${args_FLAGS})
     list(APPEND headers ${made_files})
-    get_filename_component(output "${directory}" ABSOLUTE BASE_DIR "${binary_root}")
-    _targets_generate("${context}" "${args_TARGET}" TOOL "${flatc}"
+    _targets_compile_schemas("${context}" "${args_TARGET}" "${files_${directory}}" "${binary_places}"
+      .bfbs
+      TOOL "${flatc}"
       WORKING_DIRECTORY "${CMAKE_BINARY_DIR}"
-      INPUTS ${inputs} ${named} ${rules} FOR_EACH ${files_${directory}}
-      OUTPUTS "${output}/<STEM>.bfbs"
-      ARGUMENTS -b --schema -o "${output}" ${search} ${args_BINARY_SCHEMA_FLAGS} <INPUT>)
+      INPUTS ${inputs} ${named} ${rules}
+      ARGUMENTS -b --schema -o "${binary_output}" ${search} ${args_BINARY_SCHEMA_FLAGS})
     list(APPEND binaries ${made_files})
   endforeach()
 

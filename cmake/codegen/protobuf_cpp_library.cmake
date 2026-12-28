@@ -170,35 +170,33 @@ function(_targets_protobuf_cpp_library RULE)
     list(APPEND arguments -I "${directory}")
   endforeach()
   list(APPEND arguments "--cpp_out=${generated_root}")
-  set(kinds .pb)
+  set(endings .pb.h .pb.cc)
   if(plugin)
     list(APPEND arguments "--grpc_out=${generated_root}"
       "--plugin=protoc-gen-grpc=$<TARGET_FILE:${plugin}>")
-    list(APPEND kinds .grpc.pb)
+    list(APPEND endings .grpc.pb.h .grpc.pb.cc)
   endif()
 
   # protoc names its results after the location of the schema below its root.
-  set(headers "")
-  set(sources "")
+  set(schemas "")
+  set(places "")
   foreach(directory IN LISTS directories)
-    get_filename_component(output "${directory}" ABSOLUTE BASE_DIR "${generated_root}")
-    set(outputs "")
-    foreach(kind IN LISTS kinds)
-      list(APPEND outputs "${output}/<STEM>${kind}.h" "${output}/<STEM>${kind}.cc")
-    endforeach()
-    _targets_generate("${context}" "${args_TARGET}" TOOL "${protoc}"
-      WORKING_DIRECTORY "${CMAKE_BINARY_DIR}"
-      INPUTS ${inputs} ${named} ${rules} ${plugin} FOR_EACH ${files_${directory}}
-      OUTPUTS ${outputs}
-      ARGUMENTS ${arguments} ${args_FLAGS} <INPUT>)
-    foreach(file IN LISTS made_files)
-      if(file MATCHES "[.]h$")
-        list(APPEND headers "${file}")
-      else()
-        list(APPEND sources "${file}")
-      endif()
+    foreach(schema IN LISTS files_${directory})
+      get_filename_component(stem "${schema}" NAME_WLE)
+      get_filename_component(place "${directory}/${stem}" ABSOLUTE BASE_DIR "${generated_root}")
+      list(APPEND schemas "${schema}")
+      list(APPEND places "${place}")
     endforeach()
   endforeach()
+  _targets_compile_schemas("${context}" "${args_TARGET}" "${schemas}" "${places}" "${endings}"
+    TOOL "${protoc}"
+    WORKING_DIRECTORY "${CMAKE_BINARY_DIR}"
+    INPUTS ${inputs} ${named} ${rules} ${plugin}
+    ARGUMENTS ${arguments} ${args_FLAGS})
+  set(headers "${made_files}")
+  list(FILTER headers INCLUDE REGEX "[.]h$")
+  set(sources "${made_files}")
+  list(FILTER sources EXCLUDE REGEX "[.]h$")
 
   set(arguments "")
   if(args_NAMESPACE_ROOT)

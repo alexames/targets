@@ -1,13 +1,14 @@
 """Write the contents of a file as a C++ array, for embed_binary().
 
-usage: embed_file.py <file> <source> <namespace> <identifier>
+usage: embed_file.py <file> <source> <namespace>::<identifier>
 """
 
 import os
 import sys
 
 
-def main(path, source, namespace, identifier):
+def main(path, source, name):
+    namespace, _, identifier = name.rpartition("::")
     with open(path, "rb") as file:
         data = file.read()
     numbers = [f"{value}," for value in range(256)]

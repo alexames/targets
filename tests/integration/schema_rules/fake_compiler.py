@@ -28,7 +28,11 @@ def main(arguments):
     proto = path.endswith(".proto")
     suffix = ".pb.h" if proto else "_generated.h"
     header = "#pragma once\n"
+    if proto and " optional " in text and "--experimental_allow_proto3_optional" not in sys.argv:
+        sys.exit(f"{path}: This file contains proto3 optional fields, but the flag is not set")
     for name in re.findall(r'^(?:include|import) "([^"]+)";', text, re.MULTILINE):
+        if name == "google/protobuf/timestamp.proto":
+            continue  # protoc brings it.
         if not any(os.path.exists(f"{folder}/{name}") for folder in (os.path.dirname(path), *folders)):
             sys.exit(f"error: unable to locate include file: {name}, from {path}")
         if not name.startswith("google/"):
@@ -38,7 +42,10 @@ def main(arguments):
         header += f"namespace {scope[1]} {{\n"
     for name, values in re.findall(r"enum (\w+)[^{]*{ ([^}]*) }", text):
         values = values.replace(";", ",")
-        header += f"enum {'' if proto else 'class '}{name} : int {{ {values} }};\n"
+        kind = "enum" if proto else "enum class"
+        if not proto and "--scoped-enums" not in sys.argv:
+            kind, values = "enum", re.sub(r"(\w+)(?=,|$| =)", rf"{name}_\1", values.strip())
+        header += f"{kind} {name} : int {{ {values} }};\n"
     if scope:
         header += "}\n"
 

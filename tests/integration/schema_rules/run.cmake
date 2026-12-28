@@ -63,6 +63,16 @@ endif()
 run("${CMAKE_COMMAND}" "${build}")
 build("game.Greeter 2 2 1 1; 256 32640; 0; bye" none)
 
+# A schema from IMPORT_DIRS imports another one. The build finds out by itself.
+file(WRITE "${source}/Source/Game/vendored/google/protobuf/any.proto" "syntax = \"proto3\";
+package google.protobuf;
+message Any { string type_url = 1; bytes value = 2; }
+")
+file(READ "${source}/Source/Game/vendored/api/label.proto" schema)
+string(REPLACE "import " "import \"google/protobuf/any.proto\";\nimport " schema "${schema}")
+file(WRITE "${source}/Source/Game/vendored/api/label.proto" "${schema}")
+build("game.Greeter 2 2 1 1; 256 32640; 0; bye")
+
 # The project compares the settings of its libraries. These would only slow down the builds above.
 run("${CMAKE_COMMAND}" "${build}" -DTARGETS_LTO=ON -DTARGETS_SANITIZERS=address
   -DTARGETS_LINKOPTS=-Wl,-s)

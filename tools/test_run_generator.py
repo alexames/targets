@@ -6,6 +6,7 @@ import sys
 import tempfile
 import time
 import unittest
+from unittest import mock
 
 import run_generator
 
@@ -42,13 +43,14 @@ class Base(unittest.TestCase):
             self.write(path, text)
         return path
 
-    def generate(self, code, *fields, status=0, env=None, **kwargs):
+    def generate(self, code, *fields, status=0, env=None, interrupted=False, **kwargs):
         result = subprocess.run(
             [sys.executable, "-I", "-S", "-B", SCRIPT, self.parameters(code, *fields, **kwargs)],
             stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=env)
         printed = result.stdout.decode("utf-8").replace("\r\n", "\n")
         self.assertEqual(result.returncode, status, printed)
-        self.assertEqual([path for path in (self.binary / "_targets").glob("run/*") if path.is_dir()], [])
+        if not interrupted:
+            self.assertEqual([path for path in (self.binary / "_targets").glob("run/*") if path.is_dir()], [])
         return printed
 
     def made(self):
@@ -81,7 +83,10 @@ class Apart(Base):
     def test_undeclared_and_missing_outputs(self):
         printed = self.generate("open('extra.txt', 'w'); open('out.txt', 'w')", "output=out.txt", status=1)
         self.assertIn("genrule: 'Test': error: the tool wrote files that the rule does not declare: "
-                      "bin/sub/extra.txt", printed)
+                      "extra.txt\n", printed)
+        printed = self.generate("open('../up.txt', 'w'); open('../../src/a.txt', 'w'); open('out.txt', 'w')",
+                                "output=out.txt", status=1)
+        self.assertIn(f"{self.binary.as_posix()}/up.txt, {self.source.as_posix()}/a.txt\n", printed)
         printed = self.generate("pass", "output=out.txt", status=1)
         self.assertIn(f"the tool did not make {self.here.as_posix()}/out.txt", printed)
         self.assertEqual(self.made(), {})
@@ -98,6 +103,62 @@ class Apart(Base):
         self.assertIn("failed with exit status 7", lines[3])
         self.assertIn("a.txt", printed.split("failed with exit status 7")[1])
         self.assertEqual(self.made(), {"out.txt": "old"})
+
+    def test_failure_of_a_tool_that_needs_the_shell(self):
+        for status, hinted in ((run_generator.NOT_FOUND[-1], True), (3, False)):
+            for fields in ([], ["search=1"], ["local=1"]):
+                printed = self.generate(f"import os; os._exit({status})", "output=a", *fields, status=1)
+                self.assertEqual("of this shell either" in printed, hinted and not fields, printed)
+
+    def test_libraries_of_the_shell(self):
+        name = run_generator.LIBRARY_PATHS[0]
+        environment = {**os.environ, name: os.pathsep.join(["/some/where", os.environ.get(name, "")])}
+        for fields in ([], ["search=1"]):
+            self.generate(f"import os; print(os.environ.get('{name}'), file=open('out.txt', 'w', encoding='utf-8'))",
+                          "output=out.txt", *fields, env=environment)
+            self.assertEqual("/some/where" in self.made()["out.txt"], bool(fields))
+
+    @unittest.skipIf(os.name == "nt", "Windows derives them from the name")
+    def test_permissions(self):
+        for mode in (0o644, 0o755, 0o640):
+            self.generate(f"import os; open('out.txt', 'w'); os.chmod('out.txt', {mode})", "output=out.txt")
+            self.assertEqual(stat.S_IMODE((self.here / "out.txt").stat().st_mode), mode)
+
+    def test_leaves_no_part_of_a_result(self):
+        path = self.parameters("open('out.txt', 'w'); open('all/a', 'w')", "output=out.txt", "folder=all")
+        with mock.patch.object(run_generator, "move", side_effect=KeyboardInterrupt):
+            self.assertRaises(KeyboardInterrupt, run_generator.main, path)
+        self.assertEqual(self.made(), {})
+
+    def test_the_first_result_comes_last(self):
+        # Make looks at no other.
+        path = self.parameters("[open(name, 'w') for name in 'abc']", "output=a", "output=b", "output=c")
+        with mock.patch.object(run_generator, "copy", wraps=run_generator.copy) as copied:
+            self.assertEqual(run_generator.main(path), 0)
+        self.assertEqual([call[0][1][-1] for call in copied.call_args_list], ["c", "b", "a"])
+
+    def test_make_does_not_start_it_again(self):
+        # In a CMake project, it would do so if an input rule has a newer stamp.
+        for fields in ([], ["touch=1"], ["touch=make"]):
+            times = []
+            for _ in range(2):
+                self.generate("open('out.txt', 'w')", "output=out.txt", *fields)
+                times.append((self.here / "out.txt").stat().st_mtime_ns)
+                time.sleep(0.02)
+            self.assertEqual(times[1] > times[0], fields == ["touch=make"])
+
+    def test_a_process_that_the_tool_leaves_behind(self):
+        flag = pathlib.Path(self.write(self.root / "flag", ""))
+        wait = f"import os, time\nfor _ in range(600): os.path.exists({flag.as_posix()!r}) and time.sleep(0.05)"
+        code = ("import subprocess, sys; open('out.txt', 'w').write(sys.argv[1])\n"
+                f"subprocess.Popen([sys.executable, '-c', {wait!r}])")
+        begin = time.monotonic()
+        for text in "123":
+            self.generate(code, "output=out.txt", arguments=[text], interrupted=True)
+            self.assertEqual(self.made()["out.txt"], text)
+        self.assertLess(time.monotonic() - begin, 25)
+        flag.unlink()
+        run_generator.remove(self.binary / "_targets")
 
     def test_equal_result_keeps_its_time(self):
         path = pathlib.Path(self.write(self.source / "a.txt", "1"))
@@ -185,6 +246,20 @@ class Apart(Base):
                 for folder in (self.here / "all", self.binary / "_targets"):
                     run_generator.remove(folder)
 
+    def test_folder_that_somebody_writes_to_during_the_run(self):
+        theirs = self.here / "all/theirs"
+        theirs.parent.mkdir()
+        # Backwards, so that it stays the real path.
+        self.generate(f"open('all/a', 'w'); open({theirs.as_posix()[::-1]!r}[::-1], 'w')", "folder=all")
+        self.assertEqual(sorted(self.made()), ["all/a", "all/theirs"])
+
+    def test_a_file_becomes_a_folder_and_back(self):
+        for local in ([], ["local=1"]):
+            for field, name in (("output=a", "a"), ("folder=a", "a/b"), ("output=a", "a")):
+                with self.subTest(local=local, field=field):
+                    self.generate("import sys; open(sys.argv[1], 'w')", field, *local, arguments=[name])
+                    self.assertEqual(list(self.made()), [name])
+
     def test_folder_whose_files_change_their_kind(self):
         code = ("import os, sys\n"
                 "for name in sys.argv[1:]:\n"
@@ -198,8 +273,10 @@ class Apart(Base):
 
     def test_file_in_the_folder_named_as_well(self):
         for local in ([], ["local=1"]):
-            self.generate("open('all/a', 'w'); open('all/b', 'w')", "folder=all", "output=all/a", *local)
-            self.assertEqual(sorted(self.made()), ["all/a", "all/b"])
+            for text in "12":
+                self.generate("import sys; [open(name, 'w').write(sys.argv[1]) for name in ('all/a', 'all/b')]",
+                              "folder=all", "output=all/a", *local, arguments=[text])
+                self.assertEqual(self.made(), {"all/a": text, "all/b": text})
         self.assertIn("did not make", self.generate(
             "open('all/b', 'w')", "folder=all", "output=all/a", status=1))
 
@@ -264,13 +341,28 @@ class Apart(Base):
 
     def test_arguments(self):
         self.generate("import sys; print(sys.argv[1:], file=open('out.txt', 'w', encoding='utf-8'))",
-                      "output=out.txt", "args=x;y", "args=", "arg=", "arg=p;q", "arg=1\x1e2\x1f", "arg=ü \"'$")
-        self.assertEqual(self.made(), {"out.txt": repr(["x", "y", "", "p;q", "1\n2\r", "ü \"'$"]) + "\n"})
+                      "output=out.txt", "args=x;y", "args=", "arg=", "arg=p;q", "arg=1\x1e2\x1f",
+                      "arg=\x1ca\x1d\x1b", "arg=ü \"'$")
+        self.assertEqual(self.made(), {
+            "out.txt": repr(["x", "y", "", "p;q", "1\n2\r", "[a]\\", "ü \"'$"]) + "\n"})
+
+    @unittest.skipUnless(os.name == "nt", "batch files")
+    def test_batch_file(self):
+        tool = self.write(self.source / "R&D (x86)/tool.cmd", f"""@echo off
+"{sys.executable}" -c "import sys; print(sys.argv[1:], file=open('out.txt', 'w', encoding='utf-8'))" %*
+""")
+        arguments = ["a&b", "x|y", "100%", "%PATH%", "a^b", "<in>", "two words", "(1)", "!", "", "end\\"]
+        self.generate("", "output=out.txt", tool=tool, arguments=arguments)
+        self.assertEqual(self.made(), {"out.txt": repr(arguments) + "\n"})
+        self.assertIn("cannot get an argument with a line break", self.generate(
+            "", "output=out.txt", tool=tool, arguments=["1\x1e2"], status=1))
 
     def test_environment(self):
         self.generate("import os; print(os.environ['ABOVE'], os.environ['ROOT'], os.environ['GIT_CEILING_DIRECTORIES'],"
                       " os.getcwd(), file=open('out.txt', 'w', encoding='utf-8'))",
                       "output=out.txt", f"env=ABOVE={self.root.as_posix()}", f"env=ROOT={self.source.as_posix()}")
+        self.generate("import os; path = os.environ['TEMP']; assert os.path.normpath(path) == path; open('a', 'w')",
+                      "output=a")
         above, root, *rest = self.made()["out.txt"].replace(os.sep, "/").split(" ../../src ")
         self.assertEqual(above, self.root.as_posix())
         private = root.split("/_targets/run/")[1].split()[0]
@@ -338,6 +430,24 @@ class Local(Base):
                       arguments=[path.as_posix(), copy.as_posix()])
         self.assertEqual([path.read_text(), copy.read_text()], ["1", "1"])
 
+    @unittest.skipIf(os.name == "nt", "needs links")
+    def test_a_result_that_is_a_link(self):
+        for text in "12":
+            path = self.write(self.source / f"{text}.txt", text)
+            self.generate("import os, sys; os.symlink(sys.argv[1], 'out.txt')",
+                          "local=1", "output=out.txt", f"input={path}", arguments=[path])
+            self.assertEqual(os.readlink(self.here / "out.txt"), path)
+
+    @unittest.skipIf(os.name == "nt", "needs signals")
+    def test_a_run_that_is_stopped(self):
+        self.write(self.here / "all/theirs", "")
+        code = ("import os, sys; open('all/' + sys.argv[1], 'w')\n"
+                "if sys.argv[1] == 'half': os.kill(os.getppid(), 9)")
+        fields = ["local=1", "folder=all"]
+        self.generate(code, *fields, arguments=["half"], status=-9, interrupted=True)
+        self.generate(code, *fields, arguments=["whole"])
+        self.assertEqual(sorted(self.made()), ["all/theirs", "all/whole"])
+
     def test_failure_leaves_no_result(self):
         self.write(self.here / "out.txt", "old")
         self.generate("import sys; open('out.txt', 'w').write('half'); sys.exit(1)",
@@ -354,7 +464,7 @@ class Local(Base):
         arguments = [f"{self.here.as_posix()}/out.d", escaped]
         self.generate(code, *fields, arguments=arguments)
         here = self.here.as_posix().replace(" ", "\\ ")
-        self.assertEqual(self.made()["out.d"], f"{here}/out.txt: \\\n  {here}/rel.txt \\\n  {escaped}\n")
+        self.assertEqual(self.made()["out.d"], f"{here}/out.txt: \\\n  {here}/rel.txt \\\n  {escaped} \n")
         self.generate(code, *fields, arguments=arguments)
         self.assertEqual(log.read_text(), "x")
         include.write_text("changed")
@@ -366,6 +476,9 @@ class Local(Base):
                           "open('out.d', 'w', encoding='mbcs').write('out.txt: ' + sys.argv[1].replace(' ', '\\\\ '))",
                           *fields, arguments=[other])
             self.assertIn("/é.txt", self.made()["out.d"])
+        # A tool may find nothing. CMake 3.20 wants a space behind the colon.
+        self.generate("open('out.txt', 'w'); open('out.d', 'w').write('out.txt:')", *fields)
+        self.assertEqual(self.made()["out.d"], f"{here}/out.txt: \n")
         printed = self.generate("open('out.txt', 'w')", *fields, status=1)
         self.assertIn("Give it <DEPFILE> in ARGUMENTS", printed)
 
@@ -588,6 +701,23 @@ class Paths(unittest.TestCase):
                 "/build/;/src/a": "./;../src/a"}.items():
             with self.subTest(text):
                 self.assertEqual(layout.rewrite(text), expected)
+
+    def test_restore(self):
+        root = "C:" if os.name == "nt" else ""
+        layout = self.layout(f"{root}/src", f"{root}/build")
+        for text, expected in {
+                "../../src/a.txt:3: no": f"{root}/src/a.txt:3: no", "../x.txt": "../x.txt",
+                "include '../common/x.txt'": "include '../common/x.txt'",
+                "/tmp/run/src/a.txt": f"{root}/src/a.txt", "/tmp/run/bin/sub/b": f"{root}/build/sub/b"}.items():
+            with self.subTest(text):
+                self.assertEqual(layout.restore(text, "/tmp/run"), expected)
+
+    @unittest.skipUnless(os.name == "nt", "Windows paths")
+    def test_build_at_the_root_of_a_drive(self):
+        layout = self.layout("C:/src", "S:/", directory="S:/")
+        self.assertEqual([layout.rewrite(text) for text in ("S:/a.txt", "-IS:/sub/b", "C:/src/c")],
+                         ["a.txt", "-Isub/b", "../src/c"])
+        self.assertEqual(layout.real("bin/a.txt"), "S:/a.txt")
 
     @unittest.skipUnless(os.name == "nt", "Windows paths")
     def test_rewrite_on_windows(self):

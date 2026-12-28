@@ -24,6 +24,12 @@ else()
   set(Protobuf_PROTOC_EXECUTABLE "${CMAKE_CURRENT_SOURCE_DIR}/fake_compiler.py")
   set(GRPC_CPP_PLUGIN_EXECUTABLE "${CMAKE_CURRENT_SOURCE_DIR}/fake_compiler.py")
 endif()
+# This is where FetchContent puts the sources of a library.
+file(COPY fetched DESTINATION "${CMAKE_BINARY_DIR}/_deps")
+add_subdirectory("${CMAKE_BINARY_DIR}/_deps/fetched" "${CMAKE_BINARY_DIR}/_deps/fetched-build")
+if(NOT TARGET Fetched::fetched::FetchedProtos)
+  message(SEND_ERROR "NAMESPACE_ROOT was ignored")
+endif()
 # The driver counts how often CMake runs.
 file(APPEND "${CMAKE_BINARY_DIR}/configures" "x")
 targets_import_all(Source)

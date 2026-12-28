@@ -56,6 +56,27 @@ endfunction()
 # The compilers run in CMAKE_BINARY_DIR. There, all paths into the source tree start alike, and
 # protoc takes a schema only if its path starts like that of a folder that it searches.
 
+# Set OUT_VAR to the names that the schema PATH imports or includes.
+function(_targets_schema_imports OUT_VAR PATH)
+  file(READ "${PATH}" text)
+  # No name of a schema has an escaped character. The others would split or join elements of a list.
+  string(REGEX REPLACE "\\\\[^\n]" "" text "${text}")
+  foreach(character "\\" ";" "[" "]")
+    string(REPLACE "${character}" "," text "${text}")
+  endforeach()
+  # A string can have what looks like a comment, and the other way round, so list all words, strings,
+  # comments and signs in their order. The patterns repeat a set of characters rather than a group,
+  # which would use up the stack of CMake in a long comment.
+  string(REGEX MATCHALL
+    "[A-Za-z0-9_]+|\"[^\"\n]*\"|'[^'\n]*'|//[^\n]*|/[*][^*]*[*]+([^/*][^*]*[*]+)*/|[^ \t\r\n]"
+    words "${text}")
+  list(FILTER words EXCLUDE REGEX "^(//|/[*]|(public|weak|option)$)")
+  string(REGEX MATCHALL "(^|;)(import|include);[\"'][^;]*" names "${words}")
+  list(FILTER names INCLUDE REGEX "^[\"']")
+  string(REGEX REPLACE "[\"']" "" names "${names}")
+  set(${OUT_VAR} "${names}" PARENT_SCOPE)
+endfunction()
+
 # Set OUT_VAR to the schemas that a compiler may read for FILES: those, all that the dependencies
 # are made from, and what they import from IMPORT_DIRS. It runs in a folder with nothing else, so
 # an undeclared import cannot go unnoticed. ARGN lists the directories that it searches. Looking
@@ -76,10 +97,6 @@ function(_targets_schema_inputs OUT_VAR CONTEXT FILES DEPENDENCIES IMPORT_DIRS O
     endif()
   endforeach()
   list(REMOVE_DUPLICATES closure)
-  if(IMPORT_DIRS)
-    # Which files the compiler needs from there depends on the text of the schemas.
-    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${FILES})
-  endif()
 
   # A link can give a file two names.
   set(real "")
@@ -92,17 +109,28 @@ function(_targets_schema_inputs OUT_VAR CONTEXT FILES DEPENDENCIES IMPORT_DIRS O
   set(pending "${FILES}")
   while(pending)
     list(POP_FRONT pending path)
-    # What is in the build tree now can be out of date.
-    cmake_path(IS_PREFIX CMAKE_BINARY_DIR "${path}" NORMALIZE generated)
-    if(generated)
+    # What the build makes can be out of date now, or missing.
+    _targets_find_makers(maker "${path}")
+    get_source_file_property(generated "${path}" GENERATED)
+    if(maker OR generated OR NOT EXISTS "${path}")
+      foreach(root IN LISTS IMPORT_DIRS)
+        # It can import any of these.
+        _targets_glob_path(pattern "${root}")
+        get_filename_component(extension "${path}" LAST_EXT)
+        file(GLOB_RECURSE files CONFIGURE_DEPENDS "${pattern}/*${extension}")
+        list(APPEND closure ${files})
+      endforeach()
+      list(REMOVE_DUPLICATES closure)
       continue()
     endif()
-    file(READ "${path}" text)
-    string(REGEX REPLACE "//[^\n]*|/[*]([^*]|[*]+[^*/])*[*]+/" " " text "${text}")
-    string(REGEX REPLACE "[\n\r\t]" " " text "${text}")
-    string(REGEX MATCHALL "(include|import) +((public|weak) +)?\"[^\"]+\"" lines "${text}")
-    foreach(line IN LISTS lines)
-      string(REGEX REPLACE "^.*\"([^\"]+)\"$" "\\1" name "${line}")
+    if(IMPORT_DIRS)
+      # Which files the compiler needs from there depends on the text of the schemas.
+      set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${path}")
+    endif()
+    # A command that CMake does not know of can have made this one. The compiler reports a problem.
+    cmake_path(IS_PREFIX CMAKE_BINARY_DIR "${path}" NORMALIZE uncertain)
+    _targets_schema_imports(names "${path}")
+    foreach(name IN LISTS names)
       set(roots "${ARGN}")
       get_filename_component(parent "${path}" DIRECTORY)
       if(path MATCHES "[.]fbs$")
@@ -121,7 +149,7 @@ function(_targets_schema_inputs OUT_VAR CONTEXT FILES DEPENDENCIES IMPORT_DIRS O
               list(APPEND closure "${candidate}")
               list(APPEND pending "${candidate}")
             endif()
-          elseif(NOT found IN_LIST real)
+          elseif(NOT found IN_LIST real AND NOT uncertain)
             set(advice "Declare it, or list the target that does under DEPENDENCIES.")
             targets_get_file_owner(FILE "${candidate}" OUTPUT owners)
             if(owners)
@@ -133,19 +161,51 @@ function(_targets_schema_inputs OUT_VAR CONTEXT FILES DEPENDENCIES IMPORT_DIRS O
           break()
         endif()
       endforeach()
+      if(found STREQUAL "")
+        if(NOT uncertain AND NOT name MATCHES "^google/protobuf/")  # protoc brings these.
+          string(REPLACE ";" ", " roots "${roots}")
+          message(FATAL_ERROR "${CONTEXT}: ${path} imports ${name}, which is in none of ${roots}.")
+        endif()
+        continue()
+      endif()
       get_filename_component(folder "${found}" DIRECTORY)
       if(found IN_LIST OUTSIDE AND NOT folder STREQUAL parent)
         message(FATAL_ERROR
           "${CONTEXT}: ${path} includes ${found}, which is outside of SCHEMA_ROOT_DIR. Choose one "
           "that holds both, or make a library of its own from ${found}.")
       endif()
-      if(NOT found AND NOT name MATCHES "^google/protobuf/")  # protoc brings these.
-        string(REPLACE ";" ", " roots "${roots}")
-        message(FATAL_ERROR "${CONTEXT}: ${path} imports ${name}, which is in none of ${roots}.")
-      endif()
     endforeach()
   endwhile()
   set(${OUT_VAR} "${closure}" PARENT_SCOPE)
+endfunction()
+
+# Run a compiler for the schemas in FILES, and set made_files to what it makes: for each schema, its
+# path in PLACES with each of the ENDINGS. ARGN is the rest of a genrule() call, and the schemas
+# follow its last argument. Each run starts with copies of everything that it may read, so one takes
+# many schemas, but no more than fit into a command on Windows.
+function(_targets_compile_schemas CONTEXT ITEM FILES PLACES ENDINGS)
+  set(all "")
+  while(NOT "${FILES}" STREQUAL "")
+    set(outputs "")
+    list(SUBLIST PLACES 0 50 places)
+    foreach(place IN LISTS places)
+      foreach(ending IN LISTS ENDINGS)
+        list(APPEND outputs "${place}${ending}")
+      endforeach()
+    endforeach()
+    list(SUBLIST FILES 0 50 files)
+    _targets_generate("${CONTEXT}" "${ITEM}" OUTPUTS ${outputs} ${ARGN} ${files})
+    list(APPEND all ${made_files})
+    foreach(list FILES PLACES)
+      list(LENGTH ${list} count)
+      if(count GREATER 50)
+        list(SUBLIST ${list} 50 -1 ${list})
+      else()
+        set(${list} "")
+      endif()
+    endforeach()
+  endwhile()
+  set(made_files "${all}" PARENT_SCOPE)
 endfunction()
 
 # Record the schemas FILES of the library ITEM for the libraries that depend on it. INPUTS is

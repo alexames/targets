@@ -1453,6 +1453,9 @@ add_error_test(configure in_function "does not have the settings of the call, be
 add_test(NAME genrule COMMAND "${CMAKE_COMMAND}" "-Drepo=${PROJECT_SOURCE_DIR}"
   "-Dwork=${CMAKE_CURRENT_BINARY_DIR}/genrule"
   -P "${CMAKE_CURRENT_LIST_DIR}/integration/genrule/run.cmake")
+add_test(NAME genrule_details COMMAND "${CMAKE_COMMAND}" "-Drepo=${PROJECT_SOURCE_DIR}"
+  "-Dwork=${CMAKE_CURRENT_BINARY_DIR}/genrule_details"
+  -P "${CMAKE_CURRENT_LIST_DIR}/integration/genrule_details/run.cmake")
 add_error_test(genrule_errors placeholder "unknown placeholder <OUTPU> under ARGUMENTS")
 add_error_test(genrule_errors one_input "needs FOR_EACH, or exactly one file under INPUTS")
 add_error_test(genrule_errors one_output "needs exactly one file under OUTPUTS")
@@ -1461,6 +1464,9 @@ add_error_test(genrule_errors directory "files below the directory of the rule")
 add_error_test(genrule_errors missing_input "nowhere.txt does not exist")
 add_error_test(genrule_errors missing_script "nowhere.py does not exist")
 add_error_test(genrule_errors folder_input "lists the folder")
+add_error_test(genrule_errors made_folder "Name the rule that makes it instead: Folder")
+add_error_test(genrule_errors semicolon "lists 'a;b.txt'. CMake cannot keep a name with a semicolon")
+add_error_test(genrule_errors semicolon_output "lists 'a;b.txt' under OUTPUTS. CMake cannot keep")
 add_error_test(genrule_errors library_input "Library under INPUTS, which is no file to read")
 add_error_test(genrule_errors program_each "Program under FOR_EACH, which is no file to read")
 add_error_test(genrule_errors file_as_tool "write ./CMakeLists.txt")
@@ -1473,7 +1479,8 @@ add_error_test(genrule_errors folder_each "OUTPUT_DIRECTORIES under FOR_EACH")
 add_error_test(genrule_errors depfile_apart "uses DEPFILE without LOCAL")
 add_error_test(genrule_errors depfile_untold "does not tell the tool where <DEPFILE> is")
 add_error_test(genrule_errors local_cached "both LOCAL and CACHEABLE")
-add_error_test(genrule_errors no_tool "cannot find its TOOL no-such-program")
+add_error_test(genrule_errors no_tool
+  "cannot find its TOOL no-such-program. .*the project builds has to be declared before this rule")
 add_error_test(genrule_errors library_tool "Library as its TOOL, which is no program")
 add_error_test(genrule_errors long_tool "3 values under TOOL")
 add_error_test(genrule_errors foreign_tool "needs a host tool or an emulator")
@@ -1485,20 +1492,26 @@ add_error_test(genrule_errors unknown_source "Headers under SOURCES, but there i
 add_error_test(genrule_errors unknown_data "Headers under DATA, but there is no file")
 add_error_test(genrule_errors data_folder "lists the folder .*/folder under FILES. It belongs under")
 add_error_test(genrule_errors data_target "there is no target Unknown so far")
-add_error_test(genrule_errors library_source "Library under SOURCES, which makes no files")
+add_error_test(genrule_errors library_source
+  "Library under SOURCES, which is no rule that makes files. A library belongs under DEPENDENCIES")
 add_error_test(genrule_errors folder_source "Folder under SOURCES, which has OUTPUT_DIRECTORIES")
 add_error_test(genrule_errors schema_rule "Header under SCHEMAS, which makes no such file")
 add_error_test(genrule_errors schema_import "imports the undeclared schema .*/inner/common.proto. Declare it")
+add_error_test(genrule_errors schema_misspelled "misspelled.proto imports comon.proto, which is in none of")
+add_error_test(genrule_errors schema_prefix "Include b.fbs, the path below SCHEMA_ROOT_DIR")
 add_error_test(genrule_errors schema_outside "/b.fbs, which is outside of SCHEMA_ROOT_DIR")
 add_error_test(genrule_errors embed_rule "Folder under FILES, which has OUTPUT_DIRECTORIES")
 add_error_test(genrule_errors embed_missing "nowhere.bin does not exist")
-add_error_test(genrule_errors embed_twice "which both become CMakeLists_txt")
+add_error_test(genrule_errors embed_twice "which both become CMakeLists_txt. .*a NAMESPACE of its own")
 
 add_error_test(rule_errors before_project "'Early' comes before project[(][)]. Call that first")
+add_error_test(rule_errors folder "lists the folder folder under SOURCES. List its files")
 add_error_test(rule_errors near_keyword "COPT, which is probably meant as the keyword COPTS")
 add_error_test(rule_errors near_keyword_of_executable "which is probably meant as the keyword LINKOPTS")
+add_error_test(rule_errors unknown_platform "The platforms are WINDOWS, LINUX, MACOS, ANDROID")
 add_error_test(rule_errors interface "Its SOURCES can only be PUBLIC headers")
 add_error_test(rule_errors missing_data "which does not exist, and no rule before this one makes it")
+add_error_test(rule_errors target_as_data "write [$]<TARGET_FILE:Tool>")
 add_error_test(rule_errors data_of_objects "cannot have data. Its type is OBJECT_LIBRARY")
 add_error_test(rule_errors resources_of_interface "cannot have data. Its type is INTERFACE_LIBRARY")
 add_error_test(rule_errors literal "LITERAL is the last word of the list DEFINITIONS")
@@ -1508,6 +1521,7 @@ add_error_test(rule_errors no_source_root "targets_import_all: there is no direc
 add_error_test(rule_errors find_nowhere "find_targets: there is no folder")
 add_error_test(rule_errors find_what "find_targets: unexpected arguments: folder")
 add_error_test(rule_errors same_name "'Part': there is a target of that name already, in")
+add_error_test(rule_errors same_name_of_rule "genrule: 'Part': there is a target of that name already")
 add_test(NAME rule_details COMMAND "${CMAKE_COMMAND}" "-Drepo=${PROJECT_SOURCE_DIR}"
   "-DCMAKE_CTEST_COMMAND=${CMAKE_CTEST_COMMAND}" "-Dwork=${CMAKE_CURRENT_BINARY_DIR}/rule_details"
   -P "${CMAKE_CURRENT_LIST_DIR}/integration/rule_details/run.cmake")
@@ -1610,6 +1624,9 @@ add_test(NAME data_staging COMMAND "${CMAKE_COMMAND}" "-Drepo=${PROJECT_SOURCE_D
 
 add_test(NAME expressions COMMAND "${CMAKE_COMMAND}"
   -P "${CMAKE_CURRENT_LIST_DIR}/unit/test_expressions.cmake")
+add_test(NAME schema_imports COMMAND "${CMAKE_COMMAND}"
+  "-Dwork=${CMAKE_CURRENT_BINARY_DIR}/schema_imports"
+  -P "${CMAKE_CURRENT_LIST_DIR}/unit/test_schema_imports.cmake")
 add_test(NAME path_names COMMAND "${CMAKE_COMMAND}"
   "-Dwork=${CMAKE_CURRENT_BINARY_DIR}/path_names"
   -P "${CMAKE_CURRENT_LIST_DIR}/unit/test_path_names.cmake")

@@ -83,7 +83,7 @@ function(embed_binary)
       list(GET files ${index} other)
       message(FATAL_ERROR
         "${context} embeds ${other} and ${file}, which both become ${identifier}. Rename one of "
-        "them, or embed it with a target of its own.")
+        "them, or embed it with a target and a NAMESPACE of its own.")
     endif()
     list(APPEND names "${name}")
 
@@ -112,7 +112,7 @@ ${closing} // namespace ${args_NAMESPACE}
     _targets_generate("${context}" "${args_TARGET}" TOOL "${tool}"
       INPUTS "${file}" ${rules}
       OUTPUTS "${output}/${identifier}.cpp"
-      ARGUMENTS "${file}" <OUTPUT> "${args_NAMESPACE}" "${identifier}")
+      ARGUMENTS "${file}" <OUTPUT> "${args_NAMESPACE}::${identifier}")
     list(APPEND sources ${made_files})
   endforeach()
 
