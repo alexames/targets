@@ -47,6 +47,12 @@ genrule(TARGET Copies ALL
   ARGUMENTS -E copy <INPUT> <OUTPUT>)
 genrule(TARGET Listed ALL TOOL list.py INPUTS Pages OUTPUTS listed.txt ARGUMENTS <OUTPUT> <INPUTS>)
 
+# A tool gets every value as the project wrote it.
+set(NAME "another value")
+genrule(TARGET Values ALL TOOL show.py OUTPUTS values.txt
+  ARGUMENTS <OUTPUT> "" "a;b" "\\n" "\\d+" "\${NAME}" "C:\\Program Files" "two\nlines"
+  ENVIRONMENT "VALUE=\\d\${NAME}")
+
 # A tool for another system, which an emulator runs.
 set(CMAKE_CROSSCOMPILING TRUE)
 cpp_binary(TARGET Foreign SOURCES join.cpp)

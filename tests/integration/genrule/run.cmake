@@ -57,6 +57,16 @@ expect(counted.txt 1)
 expect(copies/found.txt "first\npart\n")
 expect(copies/deep/other.txt "")
 expect(listed.txt "pages one.txt\npages two.txt\n")
+expect(values.txt [=[
+''
+'a;b'
+'\\n'
+'\\d+'
+'${NAME}'
+'C:\\Program Files'
+'two\nlines'
+'\\d${NAME}'
+]=])
 expect_program("myRed myRound; page one; page two; -; first part; found")
 build("" no change)
 run("${CMAKE_CTEST_COMMAND}" --test-dir "${build}" -C Release --no-tests=error --output-on-failure)
