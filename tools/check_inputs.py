@@ -1,144 +1,209 @@
-"""Validate declared C++ include edges using the generated configuration map."""
+"""Check that the files each target declares include only what the target may include.
+
+  check_inputs.py <map>                    check every target
+  check_inputs.py <map> <target> <policy>  check one target, then write the policy that
+                                           compile_checked.py applies to its compiles
+
+This reads the files and runs no compiler. It sees an include line whatever #if surrounds it,
+and misses one that needs a macro from another file.
+"""
+import functools
 import os
 import re
 import sys
-from collections import defaultdict
-from pathlib import Path
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from compile_checked import Policy, norm, values  # noqa: E402
 
 
-def norm(path):
-    """Use the host filesystem's case conventions, including on Windows."""
-    return os.path.normcase(os.path.normpath(path))
+class Inputs(Policy):
+    """The map of the whole project, which can also explain a violation."""
 
-
-def values(record, key):
-    return [s for s in record.get("TARGETS_" + key, "").split(";") if s]
-
-
-def read_map(filename):
-    """Load a generated map without executing any project-provided code."""
-    records = {}
-    for line in Path(filename).read_text(encoding="utf-8").splitlines():
-        key, value = line.split("=", 1)
-        if key == "target":
-            current = records[value] = {}
-        else:
-            current[key] = value
-    return records
-
-
-class Inputs:
-    def __init__(self, records):
-        self.records = records
-        self.owners = defaultdict(dict)
-        self.names = defaultdict(set)
-        self.aliases = {}
-        self.views = {}
-        self.spellings = defaultdict(set)
-        for target, record in records.items():
-            alias = record["TARGETS_ALIAS"]
-            if alias:
-                self.aliases[alias] = target
-            for scope, key, root in (("PUBLIC", "PUBLIC_HEADERS", "HEADER_ROOT"),
-                                     ("PRIVATE", "PRIVATE_FILES", "SOURCE_ROOT")):
-                base = record["TARGETS_" + root]
-                view = record["TARGETS_" + scope + "_VIEW"]
-                for path in values(record, key):
-                    path = norm(path)
-                    self.owners[path][target] = scope
-                    if base and path.startswith(norm(base) + os.sep):
-                        name = os.path.relpath(path, norm(base))
-                        self.names[name].add(path)
-                        if view:
-                            self.views[norm(os.path.join(view, name))] = path
-            for path in values(record, "EXPORT_HEADER"):
-                self.owners[norm(path)][target] = "PUBLIC"
-                self.names[norm(os.path.basename(path))].add(norm(path))
-
+    def __init__(self, filename):
+        super().__init__(filename)
+        self.other = {}  # Files declared for other platforms, owned as in self.owners
+        for target, record in self.records.items():
+            for scope in ("PRIVATE", "PUBLIC"):
+                for path in values(record, "OTHER_" + scope):
+                    self.other.setdefault(norm(path), {})[target] = scope
+        self.spellings = {}
         if sys.platform == "darwin":
-            for path in (*self.owners, *self.views):
-                self.spellings[path.casefold()].add(path)
+            for path in self.owners:
+                self.spellings.setdefault(path.casefold(), []).append(path)
 
     def canonical(self, path):
         # macOS supports both case-sensitive and case-insensitive volumes.
-        if sys.platform == "darwin" and path not in self.views and path not in self.owners:
+        if self.spellings and path not in self.owners:
             for candidate in self.spellings.get(path.casefold(), ()):
                 if os.path.isfile(candidate) and os.path.isfile(path) and os.path.samefile(path, candidate):
                     return candidate
         return path
 
-    def deps(self, target, scope):
-        return {self.aliases.get(d, d) for d in values(self.records[target], scope + "_DEPS")}
+    def unowned(self, target, public, path):
+        if path in self.other:
+            return f"{path} is declared for another platform. Declare it in SOURCES for this one."
+        libraries, folder = self.libraries(path)
+        if libraries:
+            return self.missing(public, path, libraries[0] if len(libraries) == 1 else
+                                f"the library that provides {folder}")
+        return super().unowned(target, public, path)
+
+    def libraries(self, path):
+        """The plain CMake libraries that provide a file, unless a rule's directory is closer."""
+        longest = self.closest(path, self.records.values())
+        found = []
+        for name, record in self.plain.items():
+            length = self.closest(path, (record,))
+            if length > longest:
+                longest, found = length, [name]
+            elif found and length == longest:
+                found.append(name)
+        return found, path[:longest]
+
+
+class Scan(Inputs):
+    """Resolves and judges include lines, which may belong to another platform."""
+
+    def __init__(self, filename):
+        super().__init__(filename)
+        self.names = {}  # Name that consumers write -> public headers
+        for record in self.records.values():
+            base = norm(record["HEADER_ROOT"]) + os.sep if record["HEADER_ROOT"] else None
+            for path in map(norm, values(record, "PUBLIC_HEADERS")):
+                if base and path.startswith(base):
+                    self.names.setdefault(path[len(base):], set()).add(path)
+            for path in map(norm, values(record, "EXPORT_HEADER")):
+                self.names.setdefault(os.path.basename(path), set()).add(path)
+
+    def deps(self, target, public):
+        return super().deps(target, public) + values(self.records[target], "OTHER_DEPS")
 
     def check(self, target, public, path):
-        """Return a violation for a resolved edge, or None for a permitted one."""
-        path = self.views.get(path, path)
-        owners = self.owners.get(path, {})
-        if not owners:
-            return f"undeclared file {path}. Declare it in SOURCES."
-        if target in owners:
-            if public and owners[target] == "PRIVATE":
-                return f"public header includes its own private file {path}"
-            return None
-        exposed = {t for t in owners if owners[t] == "PUBLIC"}
-        if not exposed:
-            return f"private file {path} belongs to {', '.join(sorted(owners))}"
-        if exposed & self.deps(target, "PUBLIC"):
-            return None
-        if not public and exposed & self.deps(target, "PRIVATE"):
-            return None
-        scope = "PUBLIC" if public else "PRIVATE"
-        labels = [self.records[t]["TARGETS_ALIAS"] or t for t in sorted(exposed)]
-        return f"{path} requires a direct {scope} dependency on {' or '.join(labels)}"
+        if path not in self.owners and path in self.other:
+            return self.judge(target, public, path, self.other[path])
+        return super().check(target, public, path)
 
-    def resolve(self, target, source, quote, name):
-        """Resolve adjacent quoted files before consulting declared include roots."""
-        record = self.records[target]
-        roots = []
-        if quote == '"':
-            roots.append(os.path.dirname(source))
-        for key in ("HEADER_ROOT", "PUBLIC_ROOTS", "SOURCE_ROOT", "PRIVATE_ROOTS"):
-            roots.extend(os.path.join(record["SOURCE_DIR"], r) for r in values(record, key))
-        for root in roots:
-            path = self.canonical(norm(os.path.join(root, name)))
-            if path in self.owners or path in self.views:
-                return path
-            if os.path.isfile(path):
-                # An explicitly supplied external SDK is an opaque dependency.
-                if not any(path.startswith(norm(record[k]) + os.sep)
-                           for k in ("SOURCE_DIR", "BINARY_DIR", "PROJECT_SOURCE_DIR", "PROJECT_BINARY_DIR")):
-                    if not os.path.isabs(name) and ".." not in Path(name).parts:
-                        continue
-                return path
-        candidates = self.names.get(norm(name), set())
-        direct = self.deps(target, "PUBLIC") | self.deps(target, "PRIVATE") | {target}
-        visible = [p for p in candidates if direct.intersection(self.owners[p])]
-        if len(visible) > 1:
-            raise ValueError(f"ambiguous include {name}: {', '.join(sorted(visible))}")
-        if visible:
-            return visible[0]
-        if candidates:
-            return sorted(candidates)[0]
-        # Unresolved system and imported headers are left to the toolchain.
+    def unowned(self, target, public, path):
+        if self.provided(target, path):
+            return None
+        if any(library in self.reach(target, public) for library in self.libraries(path)[0]):
+            return None
+        return super().unowned(target, public, path)
+
+    @functools.lru_cache(maxsize=None)
+    def reach(self, target, public):
+        """The targets whose headers are on the include path of target, or of its consumers."""
+        queue = self.deps(target, public)
+        found = {}
+        while queue:
+            name = queue.pop()
+            if name not in found and name != target:
+                found[name] = None
+                queue += values(self.records.get(name) or self.plain.get(name) or {}, "PUBLIC_DEPS")
+        return found
+
+    @functools.lru_cache(maxsize=None)
+    def listing(self, root):
+        try:
+            return {entry.casefold() for entry in os.listdir(root)}
+        except OSError:
+            return set()
+
+    def find(self, target, public, source, quoted, name):
+        """Return the file an include line names, or None when only the toolchain can tell."""
+        name = norm(name)
+        beside = quoted and self.probe(target, os.path.dirname(source), name)
+        # A directory without declared headers is not on the include path. Search it as well, to
+        # explain why the compiler finds no file there, unless <name> may be a standard header.
+        return beside or self.search(target, public, name, quoted or os.sep in name)
+
+    def probe(self, target, root, name):
+        path = self.canonical(norm(os.path.join(root, name)))
+        if path in self.owners or path in self.other:
+            return path
+        # A header of an external SDK is the toolchain's business, unless a path leads there.
+        explicit = os.path.isabs(name) or os.pardir in name.split(os.sep)
+        if (explicit or path.startswith(self.project(target))) and os.path.isfile(path):
+            return path
         return None
 
+    @functools.lru_cache(maxsize=None)
+    def search(self, target, public, name, everywhere):
+        """Look a name up in the include directories of a target and its dependencies."""
+        def folders(owner, *keys):
+            return [root for key in keys for root in values(self.records.get(owner, {}), key)]
+
+        roots = folders(target, "PUBLIC_ROOTS", "PRIVATE_ROOTS")
+        if everywhere:
+            roots += folders(target, "HEADER_ROOT", "SOURCE_ROOT")
+        for root in roots:
+            path = self.probe(target, root, name)
+            if path:
+                return path
+        candidates = self.names.get(name, ())
+        direct = {target, *self.deps(target, False)}
+        visible = sorted(path for path in candidates if direct.intersection(self.owners[path]))
+        if len(visible) > 1:
+            raise ValueError(f"ambiguous include {name}: {', '.join(visible)}")
+        if visible:
+            return visible[0]
+        # The include directories of a dependency also hold files that it does not declare.
+        found = None
+        first = name.split(os.sep)[0].casefold()
+        for dep in self.reach(target, False):
+            for root in folders(dep, "PUBLIC_ROOTS", *["HEADER_ROOT"] * everywhere):
+                if first in self.listing(root) or first == os.pardir:
+                    path = self.probe(dep, root, name)
+                    if path and not self.check(target, public, path):
+                        return path
+                    found = found or path
+        return found or min(candidates, default=None)
+
     def audit(self, target):
-        record = self.records[target]
+        """List the include lines of a target's files that it may not write."""
         errors = []
-        for key in ("PUBLIC_HEADERS", "PRIVATE_FILES"):
-            for source in values(record, key):
+        for public, key in ((True, "PUBLIC_HEADERS"), (False, "PRIVATE_FILES")):
+            for source in values(self.records[target], key):
                 if not os.path.isfile(source):
                     continue
-                text = Path(source).read_text(encoding="utf-8-sig", errors="replace")
-                for number, quote, name in includes(text):
+                with open(source, encoding="utf-8-sig", errors="replace") as file:
+                    text = file.read()
+                for number, quoted, name in includes(text):
                     try:
-                        path = self.resolve(target, source, quote, name)
-                        issue = path and self.check(target, key == "PUBLIC_HEADERS", path)
-                    except ValueError as exc:
-                        issue = str(exc)
+                        path = self.find(target, public, source, quoted, name)
+                        issue = path and self.check(target, public, path)
+                    except ValueError as error:
+                        issue = str(error)
                     if issue:
                         errors.append(f"{source}:{number}: {target} includes {name}: {issue}")
         return errors
+
+    def write_policy(self, filename, target):
+        """Write the records that the compiles of one target need, with every path normalized."""
+        def field(record, key):
+            return f"{key}={';'.join(map(norm, values(record, key)))}"
+
+        reachable = [target, *(name for name in self.reach(target, False) if name in self.records)]
+        lines = [f"map={os.path.abspath(self.map)}"]
+        for name in reachable:
+            record = self.records[name]
+            lines += [f"target={name}", f"PUBLIC_DEPS={record['PUBLIC_DEPS']}"]
+            keys = ["PUBLIC_HEADERS", "EXPORT_HEADER", "HEADER_ROOT", "SOURCE_ROOT", "PUBLIC_ROOTS"]
+            if name == target:
+                lines.append(f"PRIVATE_DEPS={record['PRIVATE_DEPS']}")
+                keys += ["PRIVATE_FILES", "PRIVATE_ROOTS", "PROJECT_SOURCE_DIR", "PROJECT_BINARY_DIR"]
+            lines += [field(record, key) for key in keys]
+        # A plain library may offer a directory that holds the files of unrelated rules.
+        shared = tuple(norm(root) + os.sep for record in self.plain.values()
+                       for root in values(record, "PUBLIC_ROOTS"))
+        nested = {norm(root) for name, record in self.records.items() if name not in reachable
+                  for key in ("HEADER_ROOT", "SOURCE_ROOT") for root in values(record, key)
+                  if (norm(root) + os.sep).startswith(shared)} if shared else ()
+        lines += ["target=", f"PUBLIC_ROOTS={';'.join(sorted(nested))}"]
+        os.makedirs(os.path.dirname(filename), exist_ok=True)
+        with open(filename + ".tmp", "w", encoding="utf-8", errors="surrogateescape", newline="\n") as file:
+            file.write("\n".join(lines) + "\n")
+        os.replace(filename + ".tmp", filename)
 
 
 DIRECTIVE = re.compile(r'^\s*#\s*(?:include|import|include_next)\s*([<"])([^">]+)[">]')
@@ -148,89 +213,37 @@ COMMENTS = re.compile(r'//[^\n]*|/\*.*?\*/|"(?:\\.|[^"\\])*"', re.S)
 
 
 def includes(text):
-    """Keep line numbers when removing comments, including multiline blocks."""
+    """Yield (line, quoted, name) for each include line outside comments."""
     def clean(match):
         token = match.group()
         return token if token.startswith('"') else ' ' + '\n' * token.count('\n')
 
     text = COMMENTS.sub(clean, text.replace("\\\n", ""))
-    definitions = defaultdict(set)
+    definitions = {}
     for line, directive in enumerate(text.splitlines(), 1):
+        if "#" not in directive:
+            continue
         definition = DEFINE.match(directive)
         if definition:
-            definitions[definition[1]].add((definition[2], definition[3]))
+            definitions.setdefault(definition[1], set()).add((definition[2] == '"', definition[3]))
         macro = MACRO.match(directive)
         if macro:
-            for quote, name in sorted(definitions[macro[1]]):
-                yield line, quote, name
+            for quoted, name in sorted(definitions.get(macro[1], ())):
+                yield line, quoted, name
         match = DIRECTIVE.match(directive)
         if match:
-            yield line, *match.groups()
+            yield line, match[1] == '"', match[2]
 
 
-def compile_checked(policy, target, mode, command):
-    """Validate the actual include stack, preserving Ninja's dependency stream."""
-    import subprocess
-
-    msvc = mode.startswith("msvc:")
-    prefix = (mode[5:] or "Note: including file: ").encode()
-    if not msvc:
-        command.append("-H")
-    process = subprocess.run(command, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
-    roots = tuple(norm(policy.records[target][k]) + os.sep
-                  for k in ("PROJECT_SOURCE_DIR", "PROJECT_BINARY_DIR"))
-    problems = set()
-    stack = []
-    for stream, data in ((sys.stdout.buffer, process.stdout), (sys.stderr.buffer, process.stderr)):
-        for line in data.splitlines(keepends=True):
-            if msvc:
-                stream.write(line)
-                if not line.startswith(prefix):
-                    continue
-                rest = line[len(prefix):]
-                level = len(rest) - len(rest.lstrip())
-                raw = rest.strip()
-            else:
-                match = re.match(rb"^(\.+) (.+)", line)
-                if not match:
-                    stream.write(line)
-                    continue
-                level = len(match.group(1)) - 1
-                raw = match.group(2).strip()
-            path = policy.canonical(norm(os.path.abspath(os.fsdecode(raw))))
-            path = policy.views.get(path, path)
-            del stack[level:]
-            parent = stack[-1] if stack else None
-            stack.append(path)
-            owner = target
-            public = False
-            if parent:
-                owners = policy.owners.get(parent)
-                if not owners:
-                    continue  # Inside an external library.
-                owner = target if target in owners else next(iter(owners))
-                public = owners[owner] == "PUBLIC"
-            if path not in policy.owners:
-                if not path.startswith(roots):
-                    continue
-                relative = Path(os.path.relpath(path, next(r for r in roots if path.startswith(r))))
-                if any(p in ("_deps", "vcpkg_installed", "CMakeFiles") for p in relative.parts):
-                    continue
-            issue = policy.check(owner, public, path)
-            if issue:
-                problems.add(f"{parent or target}: {owner}: {issue}")
-    if process.returncode:
-        sys.exit(process.returncode)
-    return sorted(problems)
+def main(filename, target=None, policy=None):
+    scan = Scan(filename)
+    problems = [issue for name in ([target] if target else scan.records) for issue in scan.audit(name)]
+    if problems:
+        return "Targets include violations:\n" + "\n".join(problems)
+    if policy:
+        scan.write_policy(policy, target)
+    return 0
 
 
 if __name__ == "__main__":
-    policy = Inputs(read_map(sys.argv[1]))
-    if len(sys.argv) > 3:
-        problems = compile_checked(policy, sys.argv[2], sys.argv[3], sys.argv[4:])
-    elif len(sys.argv) == 3:
-        problems = policy.audit(sys.argv[2])
-    else:
-        problems = [issue for target in policy.records for issue in policy.audit(target)]
-    if problems:
-        sys.exit("Targets include violations:\n" + "\n".join(problems))
+    sys.exit(main(*sys.argv[1:]))

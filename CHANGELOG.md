@@ -7,6 +7,29 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- Headers are included where they are instead of from copies in the build tree. Editing a
+  header no longer runs CMake again, checkouts share compiler cache entries when the build
+  tree is outside the source tree, and diagnostics, `__FILE__` and `compile_commands.json` name
+  the real file (#146).
+- The include checks take account of headers and dependencies declared for other platforms
+  (#148), of libraries that plain CMake or a package provides inside the project (#149) and of
+  dependencies added with `target_link_libraries()`. A changed target is checked again together
+  with its direct dependents, not the whole project.
+- The compile check starts faster: it reads a small policy per target, and skips the virtual
+  environment or Microsoft Store alias in front of `TARGETS_PYTHON` (#151).
+- Helper targets have the IDE folder `Targets` (#150).
+
+### Fixed
+
+- Precompiled headers no longer fail the include check on Windows with Ninja (#147).
+- The include check no longer prints GCC's advice about include guards (#150).
+- MSVC builds under a path with non-ASCII characters no longer fail the include check.
+- A public header outside `HEADER_DIR` is installed under each name that `INCLUDES PUBLIC`
+  gives it. One that no public directory holds is an error in `targets_package` and a warning
+  with `INSTALL`, which used to skip it silently.
+
 ## [0.15.0] - 2026-12-20
 
 ### Changed

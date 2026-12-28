@@ -44,6 +44,7 @@ set(_TARGETS_PLATFORM_ESCAPE LITERAL)
 #   - The output is: unconditional tokens + the tokens from the PLATFORM
 #     bucket if PLATFORM was listed, otherwise the DEFAULT bucket if one
 #     was provided, otherwise nothing.
+#   - OUT_VAR_OTHER receives the tokens of every bucket that was left out.
 #
 # Usage:
 #   _targets_parse_platforms_for(OUT_VAR "WINDOWS" <tokens...>)
@@ -87,13 +88,23 @@ function(_targets_parse_platforms_for OUT_VAR PLATFORM)
   endif()
 
   set(_result ${_unconditional})
+  set(_chosen "")
   if("${PLATFORM}" IN_LIST _listed_platforms)
-    list(APPEND _result ${_section_${PLATFORM}})
+    set(_chosen "${PLATFORM}")
   elseif("DEFAULT" IN_LIST _listed_platforms)
-    list(APPEND _result ${_section_DEFAULT})
+    set(_chosen DEFAULT)
   endif()
+  set(_other "")
+  foreach(_kw IN LISTS _listed_platforms)
+    if(_kw STREQUAL _chosen)
+      list(APPEND _result ${_section_${_kw}})
+    else()
+      list(APPEND _other ${_section_${_kw}})
+    endif()
+  endforeach()
 
   set(${OUT_VAR} "${_result}" PARENT_SCOPE)
+  set(${OUT_VAR}_OTHER "${_other}" PARENT_SCOPE)
 endfunction()
 
 # Filter a token list by the current build platform. Convenience wrapper
@@ -102,4 +113,5 @@ function(_targets_parse_platforms OUT_VAR)
   _targets_get_current_platform(_current)
   _targets_parse_platforms_for(_result "${_current}" ${ARGN})
   set(${OUT_VAR} "${_result}" PARENT_SCOPE)
+  set(${OUT_VAR}_OTHER "${_result_OTHER}" PARENT_SCOPE)
 endfunction()

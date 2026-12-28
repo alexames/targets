@@ -30,18 +30,20 @@ function(targets_package_files)
 endfunction()
 
 function(_targets_package_headers item)
-  get_property(headers TARGET "${item}" PROPERTY TARGETS_PUBLIC_HEADERS)
-  get_property(root TARGET "${item}" PROPERTY TARGETS_HEADER_ROOT)
-  get_property(extra TARGET "${item}" PROPERTY TARGETS_EXPORT_HEADER)
-  foreach(header IN LISTS headers extra)
-    if(header STREQUAL extra)
-      set(dir "")
-    else()
-      file(RELATIVE_PATH relative "${root}" "${header}")
-      get_filename_component(dir "${relative}" DIRECTORY)
+  _targets_installed_headers(headers "${item}")
+  foreach(header IN LISTS headers)
+    _targets_include_names(names "${item}" "${header}")
+    if(NOT names)
+      message(FATAL_ERROR
+        "targets_package: ${item} declares the public header ${header}, but none of its PUBLIC "
+        "include directories holds it, so an installed copy could not be included. Name its "
+        "directory under INCLUDES PUBLIC.")
     endif()
-    targets_package_files(PACKAGE "${p_NAME}" FILES "${header}"
-      DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}/${dir}" COMPONENT "${dev}")
+    foreach(name IN LISTS names)
+      get_filename_component(dir "${name}" DIRECTORY)
+      targets_package_files(PACKAGE "${p_NAME}" FILES "${header}"
+        DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}/${dir}" COMPONENT "${dev}")
+    endforeach()
   endforeach()
   get_property(entries TARGET "${item}" PROPERTY INTERFACE_INCLUDE_DIRECTORIES)
   set(wrapped "")

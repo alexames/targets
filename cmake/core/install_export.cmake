@@ -9,7 +9,7 @@
 #   * public include directories are wrapped in $<BUILD_INTERFACE:...> and given a matching
 #     $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}> so the target is export-safe,
 #   * install(TARGETS ... EXPORT <set>) installs the built artifact into the export set,
-#   * the public headers are installed under ${CMAKE_INSTALL_INCLUDEDIR}, and
+#   * the declared public headers are installed under ${CMAKE_INSTALL_INCLUDEDIR}, and
 #   * a relocatable <Project>Config.cmake + <Project>ConfigVersion.cmake + the exported
 #     targets files are collected in one project config, so that downstream
 #     find_package(<Project> CONFIG REQUIRED) yields the namespaced target (e.g.
@@ -86,6 +86,35 @@ function(_targets_finalize_export_set EXPORT_SET NAMESPACE item)
   endif()
 endfunction()
 
+# Report the names that consumers include a public header by: its path below HEADER_DIR, or
+# else its path below each public include directory that holds it. None when no public include
+# directory holds the header.
+function(_targets_include_names out item header)
+  get_property(roots TARGET "${item}" PROPERTY TARGETS_HEADER_ROOT)
+  cmake_path(IS_PREFIX roots "${header}" NORMALIZE inside)
+  if(NOT inside)
+    _targets_include_roots(roots "${item}" INTERFACE_INCLUDE_DIRECTORIES)
+  endif()
+  set(names "")
+  foreach(root IN LISTS roots)
+    cmake_path(IS_PREFIX root "${header}" NORMALIZE inside)
+    if(inside)
+      file(RELATIVE_PATH name "${root}" "${header}")
+      list(APPEND names "${name}")
+    endif()
+  endforeach()
+  list(REMOVE_DUPLICATES names)
+  set(${out} "${names}" PARENT_SCOPE)
+endfunction()
+
+# Report the headers of a target that an installation ships.
+function(_targets_installed_headers out item)
+  get_property(headers TARGET "${item}" PROPERTY TARGETS_PUBLIC_HEADERS)
+  get_property(export TARGET "${item}" PROPERTY TARGETS_EXPORT_HEADER)
+  list(FILTER headers EXCLUDE REGEX "[.](cpp|cxx|cc|c|m|mm|cu)$")
+  set(${out} ${headers} ${export} PARENT_SCOPE)
+endfunction()
+
 # Install a cpp_target-created target and, when an export set is named, add it to that set
 # and generate the package config for downstream find_package. Called by cpp_target when
 # INSTALL/EXPORT is requested.
@@ -93,11 +122,10 @@ endfunction()
 # TARGET      the target to install (required).
 # EXPORT      export-set name; when empty the target is installed but not exported.
 # NAMESPACE   the target's namespace (without ::), used as the export namespace.
-# HEADER_DIRS absolute directories whose contents are installed as public headers.
 function(_targets_install_target)
   set(options)
   set(one_value_args TARGET EXPORT NAMESPACE)
-  set(multi_value_args HEADER_DIRS)
+  set(multi_value_args)
   cmake_parse_arguments(PARSE_ARGV 0 install
     "${options}" "${one_value_args}" "${multi_value_args}")
 
@@ -117,21 +145,19 @@ function(_targets_install_target)
     LIBRARY DESTINATION "${CMAKE_INSTALL_LIBDIR}"
     RUNTIME DESTINATION "${CMAKE_INSTALL_BINDIR}")
 
-  # Install the public headers: the contents of each public include directory that exists.
-  # A trailing slash on the source installs the directory contents (preserving any nested
-  # layout) rather than the directory itself. Directories are de-duplicated so an include
-  # dir that coincides with HEADER_DIR is not installed twice.
-  set(seen "")
-  foreach(dir IN LISTS install_HEADER_DIRS)
-    get_filename_component(dir_abs "${dir}" ABSOLUTE)
-    if(NOT IS_DIRECTORY "${dir_abs}")
-      continue()
+  # Install the declared public headers and nothing else that shares their directory.
+  _targets_installed_headers(headers "${install_TARGET}")
+  foreach(header IN LISTS headers)
+    _targets_include_names(names "${install_TARGET}" "${header}")
+    foreach(name IN LISTS names)
+      get_filename_component(dir "${name}" DIRECTORY)
+      install(FILES "${header}" DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}/${dir}")
+    endforeach()
+    if(NOT names)
+      message(WARNING
+        "cpp_target: '${install_TARGET}' does not install '${header}', because no PUBLIC "
+        "include directory of the target holds it. Name its directory under INCLUDES PUBLIC.")
     endif()
-    if(dir_abs IN_LIST seen)
-      continue()
-    endif()
-    list(APPEND seen "${dir_abs}")
-    install(DIRECTORY "${dir_abs}/" DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}")
   endforeach()
 
   # Generate the export set's package config once, so downstream find_package works.

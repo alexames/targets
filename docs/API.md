@@ -304,9 +304,8 @@ loads it; Targets handles both.
 
 #### Installing & exporting libraries
 
-By default a `cpp_library` target is build-tree-only: its public include directories are
-staged under its build directory and no install rules are generated, so a downstream project cannot
-consume it via `find_package`. Passing **`INSTALL`** (optionally with **`EXPORT <set>`**)
+By default a `cpp_library` target is build-tree-only: no install rules are generated, so a
+downstream project cannot consume it via `find_package`. Passing **`INSTALL`** (optionally with **`EXPORT <set>`**)
 opts the target into a standard, relocatable install + export:
 
 ```cmake
@@ -331,8 +330,9 @@ This generates ordinary CMake install/export rules:
   matching `$<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>`, so the target is export-safe.
 - `install(TARGETS MyLib EXPORT MyProjectTargets ...)` installs the artifact into the
   standard `GNUInstallDirs` locations.
-- Declared public headers and the generated export header are
-  installed under `${CMAKE_INSTALL_INCLUDEDIR}`.
+- Declared public headers and the generated export header are installed under
+  `${CMAKE_INSTALL_INCLUDEDIR}`, by their path below `HEADER_DIR`. A header elsewhere keeps
+  each name that a directory in `INCLUDES PUBLIC` gives it.
 - A relocatable `<Project>Config.cmake`, a `<Project>ConfigVersion.cmake` (when the project
   declares a `VERSION`), and the exported targets file are generated **once per export
   set** and installed under `${CMAKE_INSTALL_LIBDIR}/cmake/<Project>`.
@@ -920,7 +920,7 @@ cpp_library(
 - **PRIVATE** entries are its implementation. They resolve against `SOURCE_DIR` (default
   the calling `CMakeLists.txt` directory) and appear in "Source Files".
 - Put template implementations that consumers include in a declared public header
-  such as an `.inl` file. The staged include trees omit translation units such as `.cpp` files.
+  such as an `.inl` file, not in a `.cpp` file.
 - A library is **header-only** when it has PUBLIC files and no PRIVATE
   translation unit. Private headers do not change that — there is nothing to compile.
 - This grouping is the `cpp_library` grammar. On `cpp_binary` and `cpp_test` there is one
@@ -1030,6 +1030,9 @@ visibility:
   `${CMAKE_CURRENT_LIST_DIR}/Include`, capital "I").
 
 Pass `SOURCE_DIR` / `HEADER_DIR` to change those bases; an absolute path is used as-is.
+
+Each directory also joins the include path, once the target declares a header under it:
+`HEADER_DIR` for the target and its consumers, `SOURCE_DIR` for the target alone.
 
 ### IDE Integration
 
@@ -1274,7 +1277,7 @@ retain their source-relative semantics.
 | Rule | Default writes |
 | --- | --- |
 | `targets_configure`, imports, discovery | Imported directories use `PROJECT_BINARY_DIR/Source` or `BINARY_ROOT`. Discovery skips the configured build tree. |
-| `cpp_library`, `cpp_binary`, `cpp_target` | CMake target artifacts, staged header views and check stamps in `_targets/<target>`, export headers in `<target>.export`. The shared input map lives in `CMAKE_BINARY_DIR/_targets`. |
+| `cpp_library`, `cpp_binary`, `cpp_target` | CMake target artifacts, the include policy in `_targets/<target>`, export headers in `<target>.export`. The records that all targets share live in `CMAKE_BINARY_DIR/_targets`. |
 | `cpp_test`, `targets_test` | Default test directories under `_tests/`. Test registration and probes stay in the binary tree. |
 | `targets_resources`, `DATA`, runtime DLL staging | Files beside the target binary, with directory manifests in the binary tree. |
 | `embed_binary` | `_embed_binary/<target>` or `OUTPUT_DIR`. |
@@ -1311,18 +1314,28 @@ targets_get_file_owner(FILE Include/Widget.hpp OUTPUT owners)
 
 The query returns registered owners at the point of the call. Paths are
 relative to the calling source directory. Use absolute paths for generated files.
-Only declared headers appear in the default include trees. Extra `INCLUDES`
-provide search paths and do not grant permission to use undeclared project files.
-A direct dependency grants access to its public headers. Its private files and
-its dependencies' headers remain off limits to the caller.
 
-Run `cmake --build build --target targets_audit --config Release` to scan all
-available sources. Generate missing outputs before relying on the full report.
-The scanner checks literal includes even in inactive conditional branches.
-Ninja with MSVC and Ninja or Makefiles with GCC or Clang also check the C++
-compiler include trace, including macro expansions. Native Visual Studio builds
-use the static checks and header trees. System and imported SDK internals are
-trusted. These checks help prevent mistakes and do not sandbox arbitrary tools.
+Headers are included from where they are, so a directory on the include path can hold files
+that no target declares. Including one is an error, whatever `INCLUDES` says:
+
+- A target may include its own files and the public headers of its direct dependencies. The
+  private files of a dependency, and the headers of its dependencies, are off limits.
+- A dependency added with a plain `target_link_libraries()` call counts as well.
+- A header declared for another platform is accepted in the code of that platform. A compile
+  that reaches it here fails.
+- Headers in `PRECOMPILE_HEADERS` need no second mention in `SOURCES`.
+- A library that no rule created, from `add_library()` or a package, declares its headers
+  with its include directories. Including one from inside the project requires a dependency on
+  the library. Its own internals, and headers outside the project, are not checked.
+
+Two checks enforce this. Before a target compiles, a scan reads its files and reports every
+include line that breaks a rule, in inactive `#if` branches too. Then a compiler launcher
+follows each compile, which covers names that a macro assembles. The launcher needs Ninja, or
+Makefiles with GCC or Clang. **Visual Studio and Xcode run no launchers and rely on the scan.**
+
+Run `cmake --build build --target targets_audit --config Release` to scan all targets
+at once. Generate missing outputs before relying on the full report. These checks help
+prevent mistakes and do not sandbox arbitrary tools.
 
 Declare imported schemas on the same rule or a direct schema dependency.
 FlatBuffers and protobuf rules track the declared import closure for rebuilds.

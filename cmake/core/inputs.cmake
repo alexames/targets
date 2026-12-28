@@ -1,45 +1,20 @@
 include_guard(GLOBAL)
+include("${CMAKE_CURRENT_LIST_DIR}/python.cmake")
 
-# Partition by the declared paths, so removing a declaration cannot leave a
-# discoverable header in a previously populated include tree.
-function(_targets_header_view output target scope root)
-  set(paths "")
-  set(files "")
+# Report whether a declared header lies under root. A root that serves none stays off the
+# include path, where it could only offer files that no target declares.
+function(_targets_serves_headers out root)
+  set(${out} FALSE PARENT_SCOPE)
   foreach(path IN LISTS ARGN)
-    if(path MATCHES "[$]<" OR path MATCHES "[.](cpp|cxx|cc|c|m|mm|cu)$")
+    if(path MATCHES "[.](cpp|cxx|cc|c|m|mm|cu)$")
       continue()
     endif()
-    file(RELATIVE_PATH name "${root}" "${path}")
-    if(IS_ABSOLUTE "${name}" OR name MATCHES "^[.][.](/|$)")
-      continue()
-    endif()
-    list(APPEND paths "${name}")
-    list(APPEND files "${path}")
-  endforeach()
-  string(SHA256 id "${paths}")
-  string(SUBSTRING "${id}" 0 12 id)
-  set(view "${CMAKE_CURRENT_BINARY_DIR}/_targets/${target}/${scope}-${id}")
-  file(MAKE_DIRECTORY "${view}")
-  set(generated "")
-  foreach(path name IN ZIP_LISTS files paths)
-    get_source_file_property(late "${path}" GENERATED)
-    if(late OR NOT EXISTS "${path}")
-      get_filename_component(folder "${view}/${name}" DIRECTORY)
-      add_custom_command(OUTPUT "${view}/${name}"
-        COMMAND "${CMAKE_COMMAND}" -E make_directory "${folder}"
-        COMMAND "${CMAKE_COMMAND}" -E copy_if_different "${path}" "${view}/${name}"
-        DEPENDS "${path}" VERBATIM)
-      list(APPEND generated "${view}/${name}")
-    else()
-      configure_file("${path}" "${view}/${name}" COPYONLY)
+    cmake_path(IS_PREFIX root "${path}" NORMALIZE inside)
+    if(inside OR path MATCHES "[$]<")
+      set(${out} TRUE PARENT_SCOPE)
+      return()
     endif()
   endforeach()
-  if(generated)
-    add_custom_target("_headers_${target}_${scope}" DEPENDS ${generated})
-    add_dependencies("${target}" "_headers_${target}_${scope}")
-  endif()
-  set_property(TARGET "${target}" PROPERTY TARGETS_${scope}_VIEW "${view}")
-  set(${output} "${view}" PARENT_SCOPE)
 endfunction()
 
 function(targets_get_file_owner)
@@ -63,32 +38,154 @@ function(_targets_record_files target)
   endforeach()
 endfunction()
 
-# Delay writing the ownership map until forward references and native target
-# adjustments have been resolved. Every build configuration gets its own map.
+# Report the include directories a target property names outright. Any generator expression
+# other than BUILD_INTERFACE has no value until a compile uses it.
+function(_targets_include_roots out item key)
+  get_property(entries TARGET "${item}" PROPERTY "${key}")
+  set(roots "")
+  foreach(entry IN LISTS entries)
+    string(REGEX REPLACE "^[$]<BUILD_INTERFACE:([^<>]*)>$" "\\1" entry "${entry}")
+    if(entry AND NOT entry MATCHES "[<>]")
+      list(APPEND roots "${entry}")
+    endif()
+  endforeach()
+  set(${out} "${roots}" PARENT_SCOPE)
+endfunction()
+
+# Report the targets that link items name, under the names they were created with. An item
+# written as a generator expression counts for every target it mentions.
+function(_targets_linked_targets out)
+  set(found "")
+  foreach(entry IN LISTS ARGN)
+    if(entry MATCHES "[$]<")
+      string(REGEX MATCHALL "[A-Za-z0-9_.+-]+(::[A-Za-z0-9_.+-]+)*" entry "${entry}")
+    endif()
+    foreach(name IN LISTS entry)
+      if(TARGET "${name}")
+        get_target_property(name "${name}" NAME)
+        list(APPEND found "${name}")
+      endif()
+    endforeach()
+  endforeach()
+  list(REMOVE_DUPLICATES found)
+  set(${out} "${found}" PARENT_SCOPE)
+endfunction()
+
+# Write what the checks know of one target, for the map and for change detection.
+function(_targets_input_fields out item)
+  set(record "")
+  foreach(key SOURCE_DIR BINARY_DIR PROJECT_SOURCE_DIR PROJECT_BINARY_DIR)
+    get_property(value TARGET "${item}" PROPERTY "${key}")
+    string(APPEND record "${key}=${value}\n")
+  endforeach()
+  foreach(key ALIAS HEADER_ROOT SOURCE_ROOT PUBLIC_HEADERS PRIVATE_FILES EXPORT_HEADER
+      OTHER_PUBLIC OTHER_PRIVATE)
+    get_property(value TARGET "${item}" PROPERTY "TARGETS_${key}")
+    string(APPEND record "${key}=${value}\n")
+  endforeach()
+  _targets_include_roots(public "${item}" INTERFACE_INCLUDE_DIRECTORIES)
+  _targets_include_roots(private "${item}" INCLUDE_DIRECTORIES)
+  string(APPEND record "PUBLIC_ROOTS=${public}\nPRIVATE_ROOTS=${private}\n")
+  # Read the links themselves, so a native target_link_libraries() call is a declaration too.
+  get_property(public TARGET "${item}" PROPERTY INTERFACE_LINK_LIBRARIES)
+  get_property(private TARGET "${item}" PROPERTY LINK_LIBRARIES)
+  get_property(other TARGET "${item}" PROPERTY TARGETS_OTHER_DEPS)
+  list(FILTER public EXCLUDE REGEX "^[$]<LINK_ONLY:")
+  _targets_linked_targets(public ${public})
+  _targets_linked_targets(private ${private})
+  _targets_linked_targets(other ${other})
+  string(APPEND record "PUBLIC_DEPS=${public}\nPRIVATE_DEPS=${private}\nOTHER_DEPS=${other}\n")
+  set(${out} "${record}" PARENT_SCOPE)
+endfunction()
+
+# Describe the libraries of dir and below that no rule here created. The checks leave their
+# headers alone, and use this to say which of them a file belongs to.
+function(_targets_plain_libraries out dir)
+  set(content "")
+  get_property(items DIRECTORY "${dir}" PROPERTY BUILDSYSTEM_TARGETS)
+  if(CMAKE_VERSION VERSION_GREATER_EQUAL 3.21)
+    get_property(imported DIRECTORY "${dir}" PROPERTY IMPORTED_TARGETS)
+    list(APPEND items ${imported})
+  endif()
+  foreach(item IN LISTS items)
+    # A package found by a subdirectory may be invisible from here.
+    if(NOT TARGET "${item}")
+      continue()
+    endif()
+    get_property(recorded TARGET "${item}" PROPERTY TARGETS_INPUTS_RECORDED)
+    get_property(kind TARGET "${item}" PROPERTY TYPE)
+    if(recorded OR NOT kind MATCHES "_LIBRARY$")
+      continue()
+    endif()
+    _targets_include_roots(roots "${item}" INTERFACE_INCLUDE_DIRECTORIES)
+    get_property(links TARGET "${item}" PROPERTY INTERFACE_LINK_LIBRARIES)
+    _targets_linked_targets(links ${links})
+    if(roots OR links)
+      string(APPEND content "plain=${item}\nPUBLIC_ROOTS=${roots}\nPUBLIC_DEPS=${links}\n")
+    endif()
+  endforeach()
+  get_property(children DIRECTORY "${dir}" PROPERTY SUBDIRECTORIES)
+  foreach(child IN LISTS children)
+    _targets_plain_libraries(nested "${child}")
+    string(APPEND content "${nested}")
+  endforeach()
+  set(${out} "${content}" PARENT_SCOPE)
+endfunction()
+
+function(_targets_input_record_file out item)
+  set(${out} "${CMAKE_BINARY_DIR}/_targets/records/${item}.txt" PARENT_SCOPE)
+endfunction()
+
+function(_targets_write_if_different path content)
+  if(EXISTS "${path}")
+    file(READ "${path}" previous)
+    if("${previous}" STREQUAL "${content}")
+      return()
+    endif()
+  endif()
+  file(WRITE "${path}" "${content}")
+endfunction()
+
+# Delay writing the ownership map until forward references and native target adjustments have
+# been resolved. Every build configuration gets its own map, and every target a record of its
+# own, so that a change to one target checks that target and its dependents again, not all.
 function(_targets_input_map)
-  find_program(TARGETS_PYTHON NAMES python3 python NO_CMAKE_FIND_ROOT_PATH REQUIRED)
   get_property(items GLOBAL PROPERTY _targets_checked_items)
   set(content "")
   foreach(item IN LISTS items)
-    string(APPEND content "target=${item}\n")
-    foreach(key SOURCE_DIR BINARY_DIR PROJECT_SOURCE_DIR PROJECT_BINARY_DIR TARGETS_ALIAS TARGETS_PUBLIC_HEADERS TARGETS_PRIVATE_FILES
-        TARGETS_HEADER_ROOT TARGETS_SOURCE_ROOT TARGETS_PUBLIC_VIEW TARGETS_PRIVATE_VIEW
-        TARGETS_EXPORT_HEADER TARGETS_GENERATED_FILES TARGETS_PUBLIC_DEPS TARGETS_PRIVATE_DEPS
-        TARGETS_PUBLIC_ROOTS TARGETS_PRIVATE_ROOTS)
-      get_property(value TARGET "${item}" PROPERTY "${key}")
-      string(APPEND content "${key}=${value}\n")
-    endforeach()
+    _targets_input_fields(record "${item}")
+    _targets_input_record_file(path "${item}")
+    _targets_write_if_different("${path}" "${record}")
+    string(APPEND content "target=${item}\n${record}")
   endforeach()
+  get_property(awaited GLOBAL PROPERTY _targets_awaited_items)
+  if(awaited)
+    list(REMOVE_DUPLICATES awaited)
+    list(REMOVE_ITEM awaited ${items})
+    foreach(item IN LISTS awaited)
+      _targets_input_record_file(path "${item}")
+      _targets_write_if_different("${path}" "")
+    endforeach()
+  endif()
+  _targets_plain_libraries(plain "${CMAKE_SOURCE_DIR}")
   set(map "${CMAKE_BINARY_DIR}/_targets/inputs-$<CONFIG>.txt")
-  file(GENERATE OUTPUT "${map}" CONTENT "${content}")
+  file(GENERATE OUTPUT "${map}" CONTENT "${content}${plain}")
+  _targets_python(python)
   add_custom_target(targets_audit
-    COMMAND "${TARGETS_PYTHON}" -B "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/../../tools/check_inputs.py" "${map}"
+    COMMAND "${python}" -I -S -B
+      "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/../../tools/check_inputs.py" "${map}"
     VERBATIM)
+  _targets_helper(targets_audit)
+endfunction()
+
+# Keep the targets that only support the rules out of a project's own IDE folders.
+function(_targets_helper item)
+  set_property(TARGET "${item}" PROPERTY FOLDER "Targets")
 endfunction()
 
 function(_targets_input_record item)
   set_target_properties("${item}" PROPERTIES PROJECT_SOURCE_DIR "${PROJECT_SOURCE_DIR}"
-    PROJECT_BINARY_DIR "${PROJECT_BINARY_DIR}")
+    PROJECT_BINARY_DIR "${PROJECT_BINARY_DIR}" TARGETS_INPUTS_RECORDED TRUE)
   get_property(planned GLOBAL PROPERTY _targets_checked_items)
   if(NOT planned)
     cmake_language(DEFER DIRECTORY "${CMAKE_SOURCE_DIR}" CALL _targets_input_map)
@@ -96,21 +193,51 @@ function(_targets_input_record item)
   set_property(GLOBAL APPEND PROPERTY _targets_checked_items "${item}")
 endfunction()
 
+# Check that the files item declares include only what item may include: once by reading them,
+# before item compiles, and where the generator runs a compiler launcher, again by following
+# each compile.
 function(_targets_check_inputs item)
   _targets_input_record("${item}")
   get_property(headers TARGET "${item}" PROPERTY TARGETS_PUBLIC_HEADERS)
   get_property(private TARGET "${item}" PROPERTY TARGETS_PRIVATE_FILES)
   get_property(export TARGET "${item}" PROPERTY TARGETS_EXPORT_HEADER)
   _targets_record_files("${item}" ${headers} ${private} ${export})
-  find_program(TARGETS_PYTHON NAMES python3 python NO_CMAKE_FIND_ROOT_PATH REQUIRED)
-  set(checker "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/../../tools/check_inputs.py")
-  set(map "${CMAKE_BINARY_DIR}/_targets/inputs-$<CONFIG>.txt")
-  set(stamp "${CMAKE_CURRENT_BINARY_DIR}/_targets/${item}/checked-$<CONFIG>")
-  add_custom_command(OUTPUT "${stamp}"
-    COMMAND "${TARGETS_PYTHON}" -B "${checker}" "${map}" "${item}"
-    COMMAND "${CMAKE_COMMAND}" -E touch "${stamp}"
-    DEPENDS "${checker}" "${map}" ${private} ${headers} VERBATIM)
-  add_custom_target("_check_inputs_${item}" DEPENDS "${stamp}")
+
+  # The check depends on what its own target and the direct dependencies declare. A plain name
+  # that is no target yet may become one in a later directory.
+  _targets_input_record_file(records "${item}")
+  get_property(public_deps TARGET "${item}" PROPERTY TARGETS_PUBLIC_DEPS)
+  get_property(private_deps TARGET "${item}" PROPERTY TARGETS_PRIVATE_DEPS)
+  foreach(dep IN LISTS public_deps private_deps)
+    if(TARGET "${dep}")
+      get_target_property(dep "${dep}" NAME)
+      get_property(recorded TARGET "${dep}" PROPERTY TARGETS_INPUTS_RECORDED)
+      if(NOT recorded)
+        continue()
+      endif()
+    elseif(dep MATCHES "^[A-Za-z0-9_][A-Za-z0-9_.+-]*$")
+      set_property(GLOBAL APPEND PROPERTY _targets_awaited_items "${dep}")
+    else()
+      continue()
+    endif()
+    _targets_input_record_file(record "${dep}")
+    list(APPEND records "${record}")
+  endforeach()
+  list(REMOVE_DUPLICATES records)
+
+  _targets_python(python)
+  set(tools "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/../../tools")
+  set(launcher "${python}" -I -S -B "${tools}/compile_checked.py")
+  set(policy "${CMAKE_CURRENT_BINARY_DIR}/_targets/${item}/policy-$<CONFIG>.txt")
+  add_custom_command(OUTPUT "${policy}"
+    COMMAND "${python}" -I -S -B "${tools}/check_inputs.py"
+      "${CMAKE_BINARY_DIR}/_targets/inputs-$<CONFIG>.txt" "${item}" "${policy}"
+    DEPENDS "${tools}/check_inputs.py" "${tools}/compile_checked.py" ${records}
+      ${private} ${headers}
+    COMMENT "Checking the includes of ${item}"
+    VERBATIM)
+  add_custom_target("_check_inputs_${item}" DEPENDS "${policy}")
+  _targets_helper("_check_inputs_${item}")
   add_dependencies("${item}" "_check_inputs_${item}")
 
   # Wrap (rather than replace) ccache and other compiler launchers. Ninja
@@ -129,10 +256,10 @@ function(_targets_check_inputs item)
       if(CMAKE_CONFIGURATION_TYPES)
         return()
       endif()
-      set(map "${CMAKE_BINARY_DIR}/_targets/inputs-${CMAKE_BUILD_TYPE}.txt")
+      string(REPLACE "$<CONFIG>" "${CMAKE_BUILD_TYPE}" policy "${policy}")
     endif()
     get_property(previous TARGET "${item}" PROPERTY CXX_COMPILER_LAUNCHER)
     set_property(TARGET "${item}" PROPERTY CXX_COMPILER_LAUNCHER
-      "${TARGETS_PYTHON}" -B "${checker}" "${map}" "${item}" "${trace}" ${previous})
+      ${launcher} "${policy}" "${item}" "${trace}" ${previous})
   endif()
 endfunction()

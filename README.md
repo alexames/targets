@@ -281,7 +281,8 @@ Targets requires a host Python 3 interpreter. List every project header in
 `SOURCES`, including private headers. Add direct dependencies for headers
 you include, with `PUBLIC` visibility for dependencies used by public headers.
 These checks run automatically. Run `cmake --build build --target targets_audit`
-to check all configured C++ rules without compiling them.
+to check all configured C++ rules without compiling them. Visual Studio and Xcode builds
+check the include lines of each file; Ninja and Makefiles also follow each compile.
 
 See [input checks](docs/API.md#declared-build-inputs) for dependency visibility
 and enforcement limits, and the [upgrade checklist](docs/MIGRATION.md#upgrading-from-0130)

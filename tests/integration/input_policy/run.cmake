@@ -1,25 +1,82 @@
 cmake_minimum_required(VERSION 3.20)
+file(REMOVE_RECURSE "${work}")
 execute_process(COMMAND "${CMAKE_COMMAND}" -S "${CMAKE_CURRENT_LIST_DIR}" -B "${work}"
   COMMAND_ERROR_IS_FATAL ANY)
-function(check item expected)
-  execute_process(COMMAND "${CMAKE_COMMAND}" --build "${work}" --target "${item}" --config Release
+file(STRINGS "${work}/CMakeCache.txt" generator REGEX "^CMAKE_GENERATOR:")
+# Report every violation of one build, rather than stop at the first.
+set(keep_going "")
+if(generator MATCHES "Ninja")
+  set(keep_going -- -k 0)
+elseif(generator MATCHES "Makefiles")
+  set(keep_going -- -k)
+endif()
+
+function(build item)
+  execute_process(COMMAND "${CMAKE_COMMAND}" --build "${work}" --target "${item}" --config Release ${ARGN}
     RESULT_VARIABLE result OUTPUT_VARIABLE out ERROR_VARIABLE err)
-  if(expected STREQUAL "pass")
-    if(result)
-      message(FATAL_ERROR "${item}: ${out}${err}")
-    endif()
-  elseif(NOT result OR NOT "${out}${err}" MATCHES "${expected}")
-    message(FATAL_ERROR "${item}: expected failure matching ${expected}, got ${out}${err}")
-  endif()
+  set(result "${result}" PARENT_SCOPE)
+  # Ninja and MSBuild wrap or repeat long lines, so compare without line breaks.
+  string(REGEX REPLACE "[\r\n]+" " " log "${out} ${err}")
+  set(log "${log}" PARENT_SCOPE)
 endfunction()
-check(Good pass)
-check(Transitive "direct PRIVATE dependency")
-check(Rogue "undeclared file")
-check(Escape "private file")
-check(PublicLeak "own private file")
-check(WrongScope "direct PUBLIC dependency")
-check(Macro "undeclared file")
-check(targets_audit "direct PRIVATE dependency")
+function(expect)
+  foreach(pattern IN LISTS ARGN)
+    if(NOT log MATCHES "${pattern}")
+      message(FATAL_ERROR "Expected ${pattern} in ${log}")
+    endif()
+  endforeach()
+endfunction()
+
+build(Passing)
+if(result)
+  message(FATAL_ERROR "Passing: ${log}")
+endif()
+
+# An edited header rebuilds its users without another configure.
+file(READ "${work}/configures" before)
+file(APPEND "${work}/tree/dual/one.h" "struct Another {};\n")
+build(Dual)
+file(READ "${work}/configures" after)
+if(result OR NOT before STREQUAL after)
+  message(FATAL_ERROR "A header edit ran CMake again or failed: ${before} ${after} ${log}")
+endif()
+
+build(Failing ${keep_going})
+if(NOT result)
+  message(FATAL_ERROR "The violations built: ${log}")
+endif()
+expect("Transitive includes leaf[.]h: [^ ]+ requires a direct PRIVATE dependency on Policy::Leaf"
+  "Rogue includes rogue[.]h: undeclared file"
+  "Macro includes rogue[.]h: undeclared file"
+  "Escape includes private[.]h: private file [^ ]+ belongs to Leaf"
+  "PublicLeak includes ../private[.]h: public header includes its own private file"
+  "WrongScope includes leaf[.]h: [^ ]+ requires a direct PUBLIC dependency on Policy::Leaf"
+  "Neighbor includes undeclared[.]h: undeclared file"
+  "PlainMissing includes third_party/zip/zip[.]h: [^ ]+ requires a direct PRIVATE dependency on zip"
+  "PlainScope includes ../third_party/zip/zip[.]h: [^ ]+ requires a direct PUBLIC dependency on zip")
+
+# Visual Studio and Xcode run no compiler launcher, so only these generators follow a compile.
+if(generator MATCHES "Ninja|Makefiles")
+  build(FailingCompile ${keep_going})
+  if(NOT result)
+    message(FATAL_ERROR "The violations that only a compile shows built: ${log}")
+  endif()
+  expect("Command: Command: undeclared file"
+    "PlatformCompiled: PlatformCompiled: [^ ]+ is declared for another platform")
+endif()
+file(READ "${work}/compiler" compiler)
+if(compiler STREQUAL "GNU")
+  build(Guards)
+  if(result OR NOT log MATCHES "warning: #warning visible" OR log MATCHES "Multiple include guards")
+    message(FATAL_ERROR "Expected the warning without the trace's advice: ${log}")
+  endif()
+endif()
+
+build(targets_audit)
+if(NOT result)
+  message(FATAL_ERROR "The audit passed: ${log}")
+endif()
+expect("Transitive includes leaf[.]h" "Rogue includes rogue[.]h")
 execute_process(COMMAND "${CMAKE_COMMAND}" -S "${CMAKE_CURRENT_LIST_DIR}" -B "${work}-schema"
   -Dschema=ON RESULT_VARIABLE result ERROR_VARIABLE err)
 if(NOT result OR NOT err MATCHES "undeclared")

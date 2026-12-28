@@ -60,5 +60,6 @@ function(targets_resources)
   # CMP0112 NEW lets the stage target refer to the output directory without a cycle.
   set(stage "_targets_resources_${item}_${count}")
   add_custom_target("${stage}" ${commands} DEPENDS ${r_FILES} VERBATIM)
+  _targets_helper("${stage}")
   add_dependencies("${item}" "${stage}")
 endfunction()

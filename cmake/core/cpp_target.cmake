@@ -317,6 +317,19 @@ function(_targets_warn_legacy_source_spelling TARGET_NAME SPELLING)
     "spelling still works and is scheduled for removal.${remaining_hint}")
 endfunction()
 
+# Resolve the relative entries of a file list against ROOT, and return the list in OUT_VAR.
+function(_targets_absolute_files OUT_VAR ROOT)
+  set(files "")
+  foreach(entry IN LISTS ARGN)
+    if(IS_ABSOLUTE "${entry}")
+      list(APPEND files "${entry}")
+    else()
+      list(APPEND files "${ROOT}/${entry}")
+    endif()
+  endforeach()
+  set(${OUT_VAR} "${files}" PARENT_SCOPE)
+endfunction()
+
 # Partition absolute file paths into those located under ROOT and those outside it.
 # source_group(TREE ROOT FILES ...) is a hard configure error for any file that is not under
 # ROOT: this happens for generated files in an out-of-source build tree, or for "../shared"
@@ -775,19 +788,13 @@ function(cpp_target)
   _targets_parse_platforms(PRIVATE_SOURCES ${PRIVATE_SOURCES})
   _targets_parse_platforms(args_HEADERS ${args_HEADERS})
   list(APPEND PUBLIC_SOURCES ${args_HEADERS})
+  list(APPEND PUBLIC_SOURCES_OTHER ${args_HEADERS_OTHER})
   # DATA carries no PUBLIC/PRIVATE (a runtime file has no visibility), so it is platform-
   # filtered directly here; COPTS/LINKOPTS carry visibility and are parsed in the compiled
   # branch alongside DEFINITIONS.
   _targets_parse_platforms(args_DATA ${args_DATA})
 
-  unset(private_files)
-  foreach(entry ${PRIVATE_SOURCES})
-    if(IS_ABSOLUTE "${entry}")
-      list(APPEND private_files "${entry}")
-    else()
-      list(APPEND private_files "${args_SOURCE_DIR}/${entry}")
-    endif()
-  endforeach()
+  _targets_absolute_files(private_files "${args_SOURCE_DIR}" ${PRIVATE_SOURCES})
 
   # Create source groups for IDE organization. source_group(TREE ...) hard-errors on any file
   # outside the tree root, so out-of-root files (generated files in an out-of-source build tree,
@@ -806,14 +813,7 @@ function(cpp_target)
     endif()
   endif()
 
-  unset(public_files)
-  foreach(entry ${PUBLIC_SOURCES})
-    if(IS_ABSOLUTE "${entry}")
-      list(APPEND public_files "${entry}")
-    else()
-      list(APPEND public_files "${args_HEADER_DIR}/${entry}")
-    endif()
-  endforeach()
+  _targets_absolute_files(public_files "${args_HEADER_DIR}" ${PUBLIC_SOURCES})
 
   # Create public source groups. Out-of-root public files get the same flat "Generated
   # Files" grouping as private ones so a generated header never aborts configuration.
@@ -997,8 +997,13 @@ function(cpp_target)
   if(args_INTERFACE)
     set(scope INTERFACE)
   endif()
-  _targets_header_view(public_view "${args_TARGET}" PUBLIC "${args_HEADER_DIR}" ${public_files})
-  set(_public_include_entries "$<BUILD_INTERFACE:${public_view}>")
+  # A directory joins the include path when the target declares a header in it. The include
+  # checks reject whatever else it holds.
+  set(_public_include_entries "")
+  _targets_serves_headers(serves_public "${args_HEADER_DIR}" ${public_files})
+  if(serves_public)
+    list(APPEND _public_include_entries "$<BUILD_INTERFACE:${args_HEADER_DIR}>")
+  endif()
   foreach(dir IN LISTS PUBLIC_INCLUDES)
     if(dir MATCHES "[$]<")
       list(APPEND _public_include_entries "${dir}")
@@ -1017,15 +1022,14 @@ function(cpp_target)
   if(_do_install)
     include(GNUInstallDirs)
     list(APPEND _public_include_entries "$<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>")
-    set(_header_install_dirs "${public_view}")
-    if(args_EXPORT_HEADER)
-      list(APPEND _header_install_dirs "${_export_header_dir}")
-    endif()
   endif()
   target_include_directories(${args_TARGET} ${scope} ${_public_include_entries})
   if(NOT args_INTERFACE)
-    _targets_header_view(private_view "${args_TARGET}" PRIVATE "${args_SOURCE_DIR}" ${private_files})
-    target_include_directories(${args_TARGET} PRIVATE "${private_view}" ${PRIVATE_INCLUDES})
+    _targets_serves_headers(serves_private "${args_SOURCE_DIR}" ${private_files})
+    if(serves_private)
+      target_include_directories(${args_TARGET} PRIVATE "${args_SOURCE_DIR}")
+    endif()
+    target_include_directories(${args_TARGET} PRIVATE ${PRIVATE_INCLUDES})
   endif()
   _targets_parse_access_specifier("cpp_target" "${args_TYPE}" COMPILE_FEATURES ${args_COMPILE_FEATURES})
   foreach(access PUBLIC PRIVATE)
@@ -1222,13 +1226,26 @@ function(cpp_target)
     set_target_properties(${args_TARGET} PROPERTIES ${args_PROPERTIES})
   endif()
 
+  # Naming a header to precompile declares it.
+  foreach(entry IN LISTS args_PRECOMPILE_HEADERS)
+    if(NOT entry MATCHES "[<>\"]")
+      get_filename_component(entry "${entry}" ABSOLUTE)
+      if(NOT entry IN_LIST private_files AND NOT entry IN_LIST public_files)
+        list(APPEND private_files "${entry}")
+      endif()
+    endif()
+  endforeach()
+  # The include checks need to know what was declared for the other platforms as well.
+  _targets_absolute_files(other_public "${args_HEADER_DIR}" ${PUBLIC_SOURCES_OTHER})
+  _targets_absolute_files(other_private "${args_SOURCE_DIR}" ${PRIVATE_SOURCES_OTHER})
   set_target_properties("${args_TARGET}" PROPERTIES
     TARGETS_PRIVATE_FILES "${private_files}"
     TARGETS_SOURCE_ROOT "${args_SOURCE_DIR}"
     TARGETS_PUBLIC_DEPS "${PUBLIC_DEPENDENCIES}"
     TARGETS_PRIVATE_DEPS "${PRIVATE_DEPENDENCIES}"
-    TARGETS_PUBLIC_ROOTS "${PUBLIC_INCLUDES}"
-    TARGETS_PRIVATE_ROOTS "${PRIVATE_INCLUDES}")
+    TARGETS_OTHER_PUBLIC "${other_public}"
+    TARGETS_OTHER_PRIVATE "${other_private}"
+    TARGETS_OTHER_DEPS "${PUBLIC_DEPENDENCIES_OTHER};${PRIVATE_DEPENDENCIES_OTHER}")
   _targets_check_inputs("${args_TARGET}")
 
   # Generate install/export rules when requested. The public-include wrapping above already made
@@ -1241,7 +1258,6 @@ function(cpp_target)
       TARGET ${args_TARGET}
       EXPORT "${_export_set}"
       NAMESPACE "${namespace}"
-      HEADER_DIRS ${_header_install_dirs}
     )
   endif()
 endfunction()
