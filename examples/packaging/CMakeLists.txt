@@ -12,10 +12,10 @@ include(Targets)
 targets_configure(SOURCE_ROOT Source HEADER_DIR . CXX_STANDARD 17)
 
 # The labels import the directories below Source. Other projects can use the library as
-# Hello::Greeter::Greeter after find_package(Hello 1.0 CONFIG REQUIRED).
+# Hello::Welcome::Welcome after find_package(Hello 1.0 CONFIG REQUIRED).
 targets_package(
     NAME Hello
-    LIBRARIES PackagingExample::Greeter::Greeter
+    LIBRARIES PackagingExample::Welcome::Welcome
     BINARIES PackagingExample::App::HelloApp
     DIRECTORIES Phrases
     EXCLUDE "*.draft"

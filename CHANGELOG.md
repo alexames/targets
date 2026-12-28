@@ -32,6 +32,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   generated files, configuration, packages and errors. It is available as a plugin of Claude Code, with
   `gh skill install`, and through `targets_deploy_skills()`, which keeps it up to date in `.claude/skills`
   and `.agents/skills` (#174).
+- A FlatBuffers example. CI runs the test suite with Ninja on Windows and with the oldest CMake and
+  Python, and uses real schema compilers and Google Test (#171).
 - The migration guide covers Bazel, and the reference has a complete signature for every function (#173).
 
 ### Changed
@@ -102,6 +104,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Precompiled headers no longer fail the include check on Windows with Ninja (#147).
 - The include check no longer prints GCC's advice about include guards (#150).
 - MSVC builds under a path with non-ASCII characters no longer fail the include check.
+- The include check accepts a file by another case where the file system does, also on Windows drives
+  in WSL.
 - A public header outside `HEADER_DIR` is installed under each name that `INCLUDES PUBLIC`
   gives it. One that no public directory holds is an error. It used to be left out silently.
 - The config of a package finds the external packages that its libraries need. Without them,

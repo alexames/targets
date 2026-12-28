@@ -158,6 +158,21 @@ class LauncherTest(Project):
 
 
 class ScanTest(Project):
+    @unittest.skipIf(os.name == "nt", "norm() does this on Windows")
+    def test_finds_a_file_by_another_case(self):
+        declared = Path(self.file("Include/a.h"))
+        other = self.root / "include"
+        self.target("A", PUBLIC_HEADERS="Include/a.h", PUBLIC_ROOTS="Include")
+        self.target("B", PRIVATE_FILES=self.file("b.cpp", '#include "a.h"\n'), HEADER_ROOT="include",
+                    PRIVATE_DEPS="A")
+        if not other.exists():
+            other.mkdir()
+            (other / "a.h").touch()
+            self.assertIn("undeclared file", "".join(self.audit("B")))
+            (other / "a.h").unlink()
+            (other / "a.h").symlink_to(declared)
+        self.assertEqual(self.audit("B"), [])
+
     def test_leaves_standard_headers_alone(self):
         self.file("VERSION")
         self.file("a.cpp", "#include <version>\n#include <VERSION>\n#include <vector>\n")

@@ -12,17 +12,9 @@ add_subdirectory(data_files)
 add_subdirectory(generated_files)
 add_subdirectory(toolchain_hygiene)
 
-# Add FlatBuffers example if FlatBuffers is available
-find_package(Flatbuffers QUIET)
-if(Flatbuffers_FOUND OR TARGET flatbuffers::flatc OR TARGET flatc)
-    add_subdirectory(codegen_flatbuffers)
-endif()
-
-# Add the Protobuf example. Unlike the FlatBuffers guard above, protobuf is NOT probed here:
-# find_package(Protobuf) pulls in FindThreads, which hard-errors unless a compiler language is
-# enabled -- and this top-level examples project is LANGUAGES NONE (each example enables CXX in
-# its own project()). The example's subdirectory declares project(... LANGUAGES CXX) and runs
-# find_package(Protobuf QUIET) there, returning early when Protocol Buffers is absent, so a
-# toolchain without it still configures and builds cleanly.
+# These return early when FlatBuffers or Protocol Buffers is absent, so a toolchain without them
+# still configures and builds cleanly. They look for the packages themselves, because a package may
+# need the C++ language, which this project does not enable.
+add_subdirectory(codegen_flatbuffers)
 add_subdirectory(codegen_protobuf)
 add_subdirectory(custom_rule)

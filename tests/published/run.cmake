@@ -2,6 +2,10 @@
 cmake_minimum_required(VERSION 3.20)
 file(REMOVE_RECURSE "${work}")
 set(repo "${CMAKE_CURRENT_LIST_DIR}/../..")
+# Stand-ins for Google Test and {fmt}. With -Dpackages=/usr, for example, the real ones there count.
+if(NOT packages)
+  set(packages "${CMAKE_CURRENT_LIST_DIR}/packages")
+endif()
 
 function(run)
   execute_process(COMMAND ${ARGV} RESULT_VARIABLE result OUTPUT_VARIABLE output ERROR_VARIABLE output)
@@ -31,7 +35,7 @@ function(build name project)
   list(TRANSFORM ARGN PREPEND "${repo}/")
   run("${python}" -B "${CMAKE_CURRENT_LIST_DIR}/documents.py" "${source}" ${ARGN})
   run("${CMAKE_COMMAND}" -S "${source}" -B "${source}/build" -DCMAKE_BUILD_TYPE=Release
-    "-DCMAKE_PREFIX_PATH=${work}/prefix\\;${CMAKE_CURRENT_LIST_DIR}/packages"
+    "-DCMAKE_PREFIX_PATH=${work}/prefix\\;${packages}"
     "-DTARGETS_PYTHON=${python}")
   run("${CMAKE_COMMAND}" --build "${source}/build" --config Release)
   run("${CMAKE_CTEST_COMMAND}" --test-dir "${source}/build" -C Release --output-on-failure)

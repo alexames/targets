@@ -1,4 +1,4 @@
-#include "hello/greeter.h"
+#include "hello/welcome.h"
 
 namespace hello {
 

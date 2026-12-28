@@ -1,0 +1,8 @@
+namespace game;
+
+enum Rarity : byte { Common, Rare, Legendary }
+
+table Item {
+  name: string (required);
+  rarity: Rarity;
+}

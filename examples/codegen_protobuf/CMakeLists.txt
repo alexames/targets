@@ -15,11 +15,10 @@ list(APPEND CMAKE_MODULE_PATH "${CMAKE_CURRENT_LIST_DIR}/../../cmake")
 include(Targets)
 
 # Probe for Protocol Buffers in this CXX scope (find_package(Protobuf) needs an enabled
-# language). protobuf_cpp_library needs protoc specifically, so gate on it and skip cleanly
-# when it is not discoverable.
+# language). It takes both protoc and the library, so skip cleanly when either is missing.
 find_package(Protobuf QUIET)
-if(NOT (TARGET protobuf::protoc OR Protobuf_PROTOC_EXECUTABLE))
-    message(STATUS "Example: codegen_protobuf - Protocol Buffers (protoc) not found; skipping")
+if(NOT Protobuf_FOUND OR NOT (TARGET protobuf::protoc OR Protobuf_PROTOC_EXECUTABLE))
+    message(STATUS "Example: codegen_protobuf - Protocol Buffers not found; skipping")
     return()
 endif()
 

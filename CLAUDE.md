@@ -71,8 +71,8 @@ ctest --test-dir "$scratch/build" -C Release --output-on-failure
 python -B -m unittest discover -s tools
 ```
 
-CI covers Windows, Linux, macOS and a separate CMake 3.20 floor build. Guard newer
-features. Preserve native CMake behavior and existing rule defaults.
+CI covers Windows (Visual Studio and Ninja), Linux, macOS, the minimum versions of CMake and
+Python, and real schema compilers and Google Test. Guard newer features. Preserve native CMake behavior and existing rule defaults.
 
 ## Conventions
 

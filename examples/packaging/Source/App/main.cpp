@@ -2,7 +2,7 @@
 #include <iostream>
 #include <string>
 
-#include "hello/greeter.h"
+#include "hello/welcome.h"
 
 // DATA puts names.txt beside the program, in the build and in the package.
 int main() {

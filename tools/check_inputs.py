@@ -27,12 +27,13 @@ class Inputs(Policy):
                 for path in values(record, "OTHER_" + scope):
                     self.other.setdefault(norm(path), {})[target] = scope
         self.spellings = {}
-        if sys.platform == "darwin":
+        if os.name != "nt":
             for path in self.owners:
                 self.spellings.setdefault(path.casefold(), []).append(path)
 
     def canonical(self, path):
-        # macOS supports both case-sensitive and case-insensitive volumes.
+        # macOS has volumes that ignore case, and so do the Windows drives in WSL. norm() does not
+        # know which one a path is on.
         if self.spellings and path not in self.owners:
             for candidate in self.spellings.get(path.casefold(), ()):
                 if os.path.isfile(candidate) and os.path.isfile(path) and os.path.samefile(path, candidate):

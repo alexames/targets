@@ -58,7 +58,9 @@ python -B -m unittest discover -s tools
   built. They begin with a comment that names their file. What the text does not show is in
   `tests/published`.
 
-CI runs all of this on Linux, macOS and Windows, and with the oldest CMake that Targets supports.
+CI runs all of this on Linux, macOS and Windows, there with Visual Studio and with Ninja, and with
+the oldest CMake and Python that Targets supports. One job replaces the stand-ins with real schema
+compilers and Google Test.
 It also uses the installation and the port in a separate project.
 
 ## Branches and pull requests
