@@ -890,8 +890,12 @@ function(_targets_add_cpp_target rule)
   else()
     message(FATAL_ERROR "cpp_target: Invalid TYPE '${args_TYPE}'. Must be LIBRARY or EXECUTABLE")
   endif()
-  if(public_rules OR private_rules)
-    add_dependencies(${args_TARGET} ${public_rules} ${private_rules})
+  # A file of a rule can also be listed by its path.
+  _targets_find_makers(makers ${public_files} ${private_files})
+  list(REMOVE_ITEM makers "${args_TARGET}")
+  set(rules ${public_rules} ${private_rules} ${makers})
+  if(rules)
+    add_dependencies(${args_TARGET} ${rules})
   endif()
 
   if(EXISTS "${args_NAMESPACE_ROOT}")
@@ -1238,7 +1242,7 @@ function(_targets_add_cpp_target rule)
     TARGETS_OTHER_PUBLIC "${other_public}"
     TARGETS_OTHER_PRIVATE "${other_private}"
     TARGETS_OTHER_DEPS "${PUBLIC_DEPENDENCIES_OTHER};${PRIVATE_DEPENDENCIES_OTHER}")
-  _targets_check_inputs("${args_TARGET}" ${public_rules} ${private_rules})
+  _targets_check_inputs("${args_TARGET}" ${rules})
 
   if(_do_install)
     _targets_plan_install("${args_TARGET}" "${_export_set}")

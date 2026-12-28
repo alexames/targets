@@ -37,15 +37,18 @@ packages. These calls and variables became simpler:
 
 `targets_codegen()` still works. [`genrule()`](GENERATED_FILES.md) is the new name, and does more.
 
-- An argument that contains a generator expression is split at semicolons, and left out if it is
+- A script under `TOOL` runs as a copy, with the Python that builds use and without the packages of
+  `pip install --user`. List the modules that it imports from its folder under `INPUTS`.
+- The tool gets a relative path for each absolute one in `ARGUMENTS` and `ENVIRONMENT`. One that changes
+  its working directory has to make them absolute first, for example with `os.path.abspath()`.
+- A semicolon in an argument reaches the tool. Remove a backslash that you put in front of it.
+- An argument that contains a generator expression is still split at semicolons. It is left out if it is
   empty.
 - Words such as `<INPUT>` in `ARGUMENTS`, `OUTPUTS` and `ENVIRONMENT` are placeholders.
-- Paths in `ENVIRONMENT` lead to the private folder of the tool, as those in `ARGUMENTS` did
-  already. They are relative there.
 - An input that is a folder, or that neither exists nor is made by an earlier rule, is an error
   when CMake runs.
 - The property `TARGETS_GENERATED_FILES` holds full paths.
-- Results in the old cache folder are not used again. You can delete the folder.
+- Results that 0.15 has put into the cache are not used again. They disappear after 30 days.
 
 The schema rules and `embed_binary()` work the same way now:
 

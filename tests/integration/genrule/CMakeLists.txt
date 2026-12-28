@@ -17,7 +17,7 @@ genrule(TARGET Enums
 # One run for all files, by a program of this project that prints what it writes.
 cpp_binary(TARGET Join SOURCES join.cpp)
 genrule(TARGET Joined ALL
-  TOOL Join
+  TOOL Generated::Join
   INPUTS prefix.txt Enums
   OUTPUTS "joined $<CONFIG>.txt"
   BYPRODUCTS count.txt
@@ -29,7 +29,7 @@ genrule(TARGET Pages
   TOOL split.cmake
   INPUTS pages.txt
   OUTPUT_DIRECTORIES pages
-  ARGUMENTS -Dpages=<INPUT> -Dout=<OUTPUT_DIRECTORY> "-Dlog=${log}")
+  ARGUMENTS -Dpages=<INPUT> -D out=<OUTPUT_DIRECTORY> "-Dlog=${log}")
 
 # A tool that finds its files itself, and says which.
 genrule(TARGET Found LOCAL DEPFILE
@@ -46,6 +46,16 @@ genrule(TARGET Copies ALL
   OUTPUTS copies/<DIRECTORY>/<NAME>
   ARGUMENTS -E copy <INPUT> <OUTPUT>)
 genrule(TARGET Listed ALL TOOL list.py INPUTS Pages OUTPUTS listed.txt ARGUMENTS <OUTPUT> <INPUTS>)
+genrule(TARGET ByPath ALL TOOL cmake INPUTS "${CMAKE_CURRENT_BINARY_DIR}/other/deep/other.txt"
+  OUTPUTS "$<LOWER_CASE:By_Path>.txt" ARGUMENTS -E copy <INPUT> <OUTPUT>)
+
+# A folder with one file that the rule names as well.
+genrule(TARGET Both ALL TOOL cmake OUTPUT_DIRECTORIES both OUTPUTS both/a.txt
+  ARGUMENTS -E touch <OUTPUT> <OUTPUT_DIRECTORY>/b.txt)
+
+# Another result in each configuration, under the same name.
+genrule(TARGET Configured ALL TOOL show.py OUTPUTS configured.txt OUTPUT_DIRECTORIES configured
+  ARGUMENTS <OUTPUT> $<CONFIG> ENVIRONMENT "VALUE=<OUTPUT_DIRECTORY>/$<CONFIG>")
 
 # A tool gets every value as the project wrote it.
 set(NAME "another value")
@@ -61,14 +71,24 @@ genrule(TARGET Emulated ALL TOOL Foreign INPUTS prefix.txt OUTPUTS emulated.txt 
   ARGUMENTS <OUTPUT> counted.txt <INPUT>)
 set(CMAKE_CROSSCOMPILING FALSE)
 
+# An object file.
+cpp_library(TARGET Answers OBJECT SOURCES PRIVATE answer.cpp)
+genrule(TARGET Answer TOOL cmake INPUTS $<TARGET_OBJECTS:Answers>
+  OUTPUTS answer${CMAKE_CXX_OUTPUT_EXTENSION}
+  ARGUMENTS -E copy $<TARGET_OBJECTS:Answers> <OUTPUT>)
+
 # Generated headers and sources in a library, and generated files beside a program.
-cpp_library(TARGET Names SOURCES PUBLIC Enums names.h PRIVATE names.cpp)
+cpp_library(TARGET Names SOURCES PUBLIC Enums names.h PRIVATE names.cpp Answer)
 cpp_binary(TARGET Main SOURCES main.cpp DEPENDENCIES Names DATA Pages Found Generated::other::Other)
 file(GENERATE OUTPUT "${CMAKE_BINARY_DIR}/main-$<CONFIG>" CONTENT "$<TARGET_FILE:Main>")
+
+# The files of a rule by their paths. That rule is in another directory.
+cpp_binary(TARGET Paths SOURCES "${CMAKE_CURRENT_BINARY_DIR}/other/made.cpp"
+  DATA "${CMAKE_CURRENT_BINARY_DIR}/other/deep/other.txt")
 targets_package(NAME Generated BINARIES Main)
 
 # A file that only a test needs.
 genrule(TARGET Expected TOOL "${CMAKE_COMMAND}" OUTPUTS expected.txt ARGUMENTS -E touch <OUTPUT>)
-targets_test(NAME expected COMMAND "${CMAKE_COMMAND}" -E compare_files
+targets_test(NAME "the expected file" COMMAND "${CMAKE_COMMAND}" -E compare_files
   "${CMAKE_CURRENT_BINARY_DIR}/expected.txt" "${CMAKE_CURRENT_BINARY_DIR}/other/deep/other.txt"
   DEPENDENCIES Expected)

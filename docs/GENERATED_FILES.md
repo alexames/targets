@@ -58,7 +58,7 @@ two generated `.cpp` files, and everything that links `Names` can include `color
 | `FOR_EACH <file or rule>...` | Run the tool once for each of these files, instead of once in all. |
 | `OUTPUTS <file>...` | The files that a run makes. |
 | `OUTPUT_DIRECTORIES <folder>...` | Folders whose files [only the tool knows](#files-whose-names-only-the-tool-knows). |
-| `BYPRODUCTS <file>...` | Secondary files that a run makes, such as a listing. |
+| `BYPRODUCTS <file>...` | Further outputs, such as a listing, that the placeholders `<OUTPUT>` and `<OUTPUTS>` leave out. |
 | `ARGUMENTS <argument>...` | The command line of the tool, with [placeholders](#placeholders). |
 | `ENVIRONMENT <NAME=value>...` | Environment variables for the tool. |
 | `WORKING_DIRECTORY <folder>` | Where the tool runs. Default: the build directory of the `CMakeLists.txt`. |
@@ -106,6 +106,10 @@ files with `file(GLOB_RECURSE <variable> CONFIGURE_DEPENDS ...)`.
 Relative names are in the build directory that belongs to the `CMakeLists.txt`. A run has to make
 all of its outputs and nothing else. With `FOR_EACH`, use placeholders to give the outputs of each
 file their own names.
+
+Visual Studio and Ninja Multi-Config build all configurations in one folder. If a file is not the same
+in each of them, put the configuration into its name, as in `OUTPUTS $<CONFIG>/shaders.bin`. Otherwise
+the rule makes it again whenever you switch.
 
 ### Placeholders
 
@@ -179,9 +183,13 @@ genrule(
 cpp_binary(TARGET Reader SOURCES reader.cpp DATA Pages)
 ```
 
-The folder belongs to the rule. A file that the tool no longer makes is removed from it, so no
-other rule can write there. Such a rule can be used under `DATA` and `INPUTS`, but not under
-`SOURCES`: the build has to know the names of source files before it runs any tool.
+The folder belongs to the rule, and no other rule can write there. A file that the tool no longer makes
+is removed. Files that something else has put there stay. Empty folders are not kept, and a link to a
+folder is an error. If you delete a file in there by hand, it comes back when the rule runs the next
+time, or after you delete the whole folder.
+
+Such a rule can be used under `DATA` and `INPUTS`, but not under `SOURCES`: the build has to know the
+names of source files before it runs any tool.
 
 ## Tools that find their own inputs
 
@@ -248,11 +256,12 @@ Unless it is `LOCAL`, the tool runs in a private folder below the build director
   tool are translated back, so that your editor finds the file.
 - All inputs have the same time, 1980-01-02. The locale is `C` and the time zone UTC.
 - `PATH` holds the folder of the tool and those of the system. Variables of your shell are not
-  passed on.
+  passed on, and a Python script does not find packages from `pip install --user`.
 - Afterwards the declared outputs move to their place. A missing or an unexpected file is an error.
 
 This catches mistakes. It is no protection from a hostile tool, which can still use absolute
-paths and the network.
+paths and the network. A tool that searches the parent folders, for a `node_modules` for example,
+can find things there that the rule does not declare.
 
 ## When it does not work
 
