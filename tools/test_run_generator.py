@@ -327,6 +327,19 @@ class Shared(Base):
             self.input.touch()
             self.assertEqual(self.run_cached(*fields), "hit")
 
+    def test_libraries_in_the_build_directory(self):
+        folder = self.binary / "bin"
+        program = self.write(folder / "gen", "loads libone.so.1 and more")
+        self.write(folder / "libone.so.1", "loads two.dll")
+        self.write(folder / "two.dll", "1")
+        self.assertEqual(self.run_cached(f"program={program}"), "miss")
+        self.write(folder / "other.dll", "loads two.dll")
+        self.input.touch()
+        self.assertEqual(self.run_cached(f"program={program}"), "hit")
+        self.write(folder / "two.dll", "2")
+        self.input.touch()
+        self.assertEqual(self.run_cached(f"program={program}"), "miss")
+
     def test_unused_entries_go(self):
         self.run_cached()
         old = self.entries()[0]
@@ -344,6 +357,22 @@ class Shared(Base):
         self.run_cached()
         self.assertFalse(old.exists())
         self.assertEqual(len(self.entries()), 2)
+
+    def test_other_folders_in_the_cache_stay(self):
+        self.run_cached()
+        others = [self.cache / name for name in ("ccache", "a" * 64, "0" * 63, "b" * 65)]
+        interrupted = self.cache / ("c" * 64 + ".123")
+        former = self.cache / ("d" * 64)
+        month_ago = time.time() - 31 * run_generator.DAY
+        for folder in (*others, interrupted, former):
+            self.write(folder / ("complete" if folder == former else "file"), "")
+            os.utime(folder, (month_ago, month_ago))
+        os.utime(self.cache / "tidied", (month_ago, month_ago))
+        self.input.write_text("2")
+        self.run_cached()
+        self.assertEqual([path.name for path in others if not path.exists()], [])
+        self.assertFalse(interrupted.exists())
+        self.assertFalse(former.exists())
 
     def test_cache_that_cannot_be_written(self):
         self.write(self.root / "file", "")

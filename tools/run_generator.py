@@ -531,14 +531,33 @@ class Cache:
         return digest.hexdigest()
 
     def companions(self):
-        """The libraries that a tool may load: those that the rule names and those beside it."""
+        """The libraries that a tool may load: those that the rule names and those beside it.
+
+        In the build directory, other targets put libraries beside a tool as well, at any time.
+        There, only those count whose name is in the tool or in a library that it loads.
+        """
         found = {*self.step.libraries, *self.step.programs}
+        beside = set()
         for folder in {os.path.dirname(path) for path in (self.step.tool, *self.step.programs)}:
             if WINDOWS and below(folder, clean(os.environ.get("SystemRoot", "C:/Windows"))) is not None:
                 continue
-            for name in os.listdir(folder):
-                if re.search(r"\.(dll|dylib|so)(\.[0-9.]+)?$", name.lower()):
-                    found.add(f"{folder}/{name}")
+            paths = found if below(folder, self.step.binary) is None else beside
+            paths.update(f"{folder}/{name}" for name in os.listdir(folder)
+                         if re.search(r"\.(dll|dylib|so)(\.[0-9.]+)?$", name.lower()))
+        beside -= found
+        unread = [self.step.tool, *found]
+        while beside and unread:
+            try:
+                with open(unread.pop(), "rb") as file:
+                    content = file.read()
+            except OSError:
+                continue  # Windows cannot read what the Store installs.
+            if WINDOWS:
+                content = content.lower()
+            loaded = {path for path in beside if os.fsencode(fold(os.path.basename(path))) in content}
+            unread += loaded
+            found |= loaded
+            beside -= loaded
         return found
 
     def load(self):
@@ -577,7 +596,8 @@ class Cache:
             remove(partial)  # Another build has just stored the same.
 
     def tidy(self):
-        """Once a day, remove what no build has used for 30 days."""
+        """Once a day, remove entries that no build has used for 30 days, and nothing else that is
+        in the folder."""
         marker = f"{self.step.cache}/tidied"
         now = time.time()
         if os.path.exists(marker) and now - os.stat(marker).st_mtime < DAY:
@@ -585,7 +605,13 @@ class Cache:
         with open(marker, "w", encoding="utf-8"):
             pass
         for entry in os.scandir(self.step.cache):
-            if entry.is_dir() and now - entry.stat().st_mtime > 30 * DAY:
+            name = re.fullmatch(r"[0-9a-f]{64}(\.[0-9]+)?", entry.name)
+            if not name or not entry.is_dir(follow_symlinks=False):
+                continue
+            # An interrupted build leaves one with a number behind. Version 0.15 wrote "complete".
+            ours = name[1] or any(os.path.exists(f"{entry.path}/{file}")
+                                  for file in ("manifest", "complete"))
+            if ours and now - entry.stat().st_mtime > 30 * DAY:
                 shutil.rmtree(entry.path, ignore_errors=True)
 
 
