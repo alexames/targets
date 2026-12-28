@@ -1153,11 +1153,13 @@ python "$tools/cmake_file_sync.py" --source-dir Source --dry-run
 python "$tools/cmake_regenerate.py" --source-dir Source --namespace MyProject --dry-run
 ```
 
-- `cmake_file_sync.py` follows files that you moved with `git mv`, and takes out entries whose file is
-  gone. It does not add new files, because it cannot know which target they belong to.
+- `cmake_file_sync.py` follows files that you moved with `git mv` below the same directory, and takes
+  out entries whose file is gone. It does not add new files, because it cannot know which target they
+  belong to.
 - `cmake_regenerate.py` derives `DEPENDENCIES` from the `#include` lines. It knows the headers of
-  packages with `--vcpkg-installed <folder of the triplet>`. Check the result for libraries that are
-  linked but never included.
+  packages with `--vcpkg-installed <folder of the triplet>`. It keeps what it cannot judge: packages
+  that it does not know, targets of other rules, and lists with platform keywords. Check the result for
+  libraries that are linked but never included.
 
 Replace `--dry-run` with `--write` to change the files. Both know the C++ rules and
 `flatbuffer_cpp_library()`, and leave other calls alone.

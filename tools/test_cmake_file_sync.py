@@ -2,6 +2,9 @@
 Unit tests for the CMake file synchronizer module.
 """
 
+import shutil
+import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -228,6 +231,29 @@ class TestApplyRename(unittest.TestCase):
         result = apply_rename('utils/old.cpp', renames, Path('Source'))
         self.assertEqual(result, 'utils/new.cpp')
 
+    def test_a_file_of_the_same_name_elsewhere_is_no_match(self):
+        renames = {'/p/Source/B/main.cpp': '/p/Source/B/app.cpp'}
+        self.assertEqual(apply_rename('main.cpp', renames, Path('/p/Source/A')), 'main.cpp')
+        self.assertEqual(apply_rename('domain.cpp', {'main.cpp': 'app.cpp'}, Path('/p')),
+                         'domain.cpp')
+
+    def test_a_file_that_moves_within_the_directory(self):
+        folder = Path('/p/Source/A')
+        renames = {'/p/Source/A/a.cpp': '/p/Source/A/more/a.cpp',
+                   '/p/Source/A/more/b.cpp': '/p/Source/A/b.cpp',
+                   '/p/Source/A/c.cpp': '/p/Source/B/c.cpp',
+                   '/p/Source/shared/d.cpp': '/p/Source/shared/e.cpp'}
+        for entry, expected in (('a.cpp', 'more/a.cpp'), ('more/b.cpp', 'b.cpp'),
+                                ('c.cpp', 'c.cpp'), ('../shared/d.cpp', '../shared/e.cpp'),
+                                ('./a.cpp', 'more/a.cpp')):
+            with self.subTest(entry=entry):
+                if ':' in str(folder.absolute()):
+                    drive = folder.absolute().drive
+                    changes = {drive + old: drive + new for old, new in renames.items()}
+                else:
+                    changes = renames
+                self.assertEqual(apply_rename(entry, changes, folder), expected)
+
     def test_empty_renames(self):
         result = apply_rename('main.cpp', {}, Path('/project'))
         self.assertEqual(result, 'main.cpp')
@@ -414,6 +440,54 @@ cpp_library(
             self.assertIn('"new.cpp"', actual_content)
         finally:
             temp_path.unlink()
+
+
+@unittest.skipUnless(shutil.which('git'), 'needs git')
+class TestGitMove(unittest.TestCase):
+    """The whole script, in a repository with files that git mv has moved."""
+
+    def git(self, *arguments):
+        subprocess.run(['git', '-c', 'user.name=T', '-c', 'user.email=t@example.com',
+                        '-c', 'commit.gpgsign=false', *arguments],
+                       cwd=self.root, check=True, capture_output=True)
+
+    def test_entries_follow_their_files(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            self.root = Path(tmpdir)
+            files = {
+                'Source/A/CMakeLists.txt': (
+                    'cpp_library(\n    TARGET A\n    SOURCES\n        PUBLIC a.h\n'
+                    '        PRIVATE\n            one.cpp  # first\n            "two.cpp" three.cpp\n'
+                    '            WINDOWS four.cpp\n)\n'),
+                'Source/B/CMakeLists.txt': 'cpp_binary(TARGET B SOURCES one.cpp)\n',
+            }
+            for name in ('a.h', 'one.cpp', 'two.cpp', 'three.cpp', 'four.cpp'):
+                files['Source/A/' + name] = f'// {name} {"x" * 40}\n' * 9
+            files['Source/A/Include/a.h'] = files.pop('Source/A/a.h')
+            files['Source/B/one.cpp'] = '// Another file\n' * 9
+            for name, text in files.items():
+                path = self.root / name
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text(text)
+            self.git('init', '-q')
+            self.git('add', '-A')
+            self.git('commit', '-q', '-m', 'Files')
+            (self.root / 'Source/A/more').mkdir()
+            self.git('mv', 'Source/A/Include/a.h', 'Source/A/Include/b.h')
+            self.git('mv', 'Source/A/one.cpp', 'Source/A/uno.cpp')
+            self.git('mv', 'Source/A/two.cpp', 'Source/A/due due.cpp')
+            self.git('mv', 'Source/A/three.cpp', 'Source/A/three three.cpp')
+            self.git('mv', 'Source/A/four.cpp', 'Source/A/more/four.cpp')
+            script = Path(__file__).parent / 'cmake_file_sync.py'
+            subprocess.run([sys.executable, '-B', str(script), '--source-dir', 'Source', '--write'],
+                           cwd=self.root, check=True, capture_output=True)
+            self.assertEqual((self.root / 'Source/A/CMakeLists.txt').read_text(), (
+                'cpp_library(\n    TARGET A\n    SOURCES\n        PUBLIC b.h\n'
+                '        PRIVATE\n            uno.cpp  # first\n'
+                '            "due due.cpp" "three three.cpp"\n'
+                '            WINDOWS more/four.cpp\n)\n'))
+            self.assertEqual((self.root / 'Source/B/CMakeLists.txt').read_text(),
+                             files['Source/B/CMakeLists.txt'])
 
 
 class TestGetGitStatus(unittest.TestCase):
@@ -1149,11 +1223,27 @@ class TestTargetDirectories(unittest.TestCase):
             root = self._tree(tmpdir, 'Include/Lib/Thing.hpp')
             self.assertEqual(self._changes(root).missing_headers, [])
 
-    def test_a_header_beside_the_cmake_file_is_not_under_the_default(self):
+    def test_a_header_beside_the_cmake_file_is_kept(self):
+        """The project can set HEADER_DIR in a file that this tool does not read."""
         with tempfile.TemporaryDirectory() as tmpdir:
             root = self._tree(tmpdir, 'Lib/Thing.hpp')
-            self.assertEqual(self._changes(root).missing_headers,
-                             ['Lib/Thing.hpp'])
+            with self.assertLogs('cmake_file_sync', 'WARNING') as logs:
+                self.assertEqual(self._changes(root).missing_headers, [])
+            self.assertIn('Lib/Thing.hpp is not in', logs.output[0])
+            changes = self._changes(root, '    HEADER_DIR include')
+            self.assertEqual(changes.missing_headers, ['Lib/Thing.hpp'])
+
+    def test_the_header_dir_of_the_project_counts(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            (root / 'CMakeLists.txt').write_text(
+                'project(P)\ntargets_configure(TESTING HEADER_DIR public CXX_STANDARD 20)\n')
+            self._tree(tmpdir, 'Source/A/public/Here.hpp')
+            cmake_path = root / 'Source' / 'A' / 'CMakeLists.txt'
+            cmake_path.write_text('cpp_library(TARGET A SOURCES PUBLIC Here.hpp Gone.hpp)\n')
+            result = sync_cmake_with_filesystem(cmake_path)
+            self.assertEqual(result.updated_content,
+                             'cpp_library(TARGET A SOURCES PUBLIC Here.hpp )\n')
 
     def test_relative_header_dir_is_taken_from_the_cmake_directory(self):
         with tempfile.TemporaryDirectory() as tmpdir:

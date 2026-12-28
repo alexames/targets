@@ -23,6 +23,8 @@ from typing import Dict, List, Optional, Set, Tuple, Union
 from cmake_parser import (
     ALL_RULE_KEYWORDS,
     LITERAL_KEYWORD,
+    PLATFORM_SENTINELS,
+    VISIBILITY_KEYWORDS,
     CppBinary,
     CppTest,
     CppLibrary,
@@ -36,7 +38,7 @@ from cmake_parser import (
     names_rule,
     parse_flatbuffer_cpp_library,
     parse_genrule,
-    find_value_tokens,
+    project_header_dir,
     strip_quotes,
 )
 from vcpkg_scanner import (
@@ -106,6 +108,8 @@ class TargetRegistry:
     targets: Dict[str, 'CppTarget'] = field(default_factory=dict)
     # Map from the name of a rule to the files that it makes
     rules: Dict[str, GeneratedFiles] = field(default_factory=dict)
+    # Names that other calls declare, or may declare, as targets
+    other_names: Set[str] = field(default_factory=set)
     # Root source directory
     source_root: Path = field(default_factory=lambda: Path("."))
     namespace: str = ""
@@ -162,6 +166,28 @@ class TargetRegistry:
     def find_target_for_header(self, header: str) -> Optional[Union[CppTarget, FlatbuffersCppTarget]]:
         """Find which target provides a given header."""
         return self.header_to_target.get(header)
+
+    def resolve(self, dependency: str) -> str:
+        """The name of the registered target that a dependency means, or the dependency itself."""
+        name = dependency.split('::')[-1]
+        target = self.targets.get(name)
+        if target is not None and self.get_dependency_name(target) == dependency:
+            return name
+        return dependency
+
+    def judges(self, dependency: str) -> bool:
+        """Whether includes can show that a dependency is needed or not.
+
+        They can for registered targets, and for a label of the project that nothing declares.
+        They cannot for libraries of the system, packages that were not scanned, and targets of
+        rules that this tool does not know.
+        """
+        if '$' in dependency:
+            return False
+        if self.resolve(dependency) in self.targets:
+            return True
+        return (bool(self.namespace) and dependency.startswith(self.namespace + '::')
+                and dependency.split('::')[-1] not in self.other_names)
 
     def rename_target(self, old_name: str, new_name: str) -> bool:
         """Rename a registered target, updating all header mappings."""
@@ -339,10 +365,8 @@ def regenerate_target(
     public_deps, private_deps, unknown = analyze_target_dependencies(target, registry, verbose)
 
     if isinstance(target, FlatbuffersCppTarget):
-        # A dependency holding a reference names what only a configure knows,
-        # so no include can justify or retire it.
-        var_deps = [d for d in target.dependencies if '$' in d]
-        all_deps = sorted(public_deps | private_deps) + var_deps
+        kept = [d for d in target.dependencies if not registry.judges(d)]
+        all_deps = sorted(public_deps | private_deps) + kept
 
         new_target = FlatbuffersCppTarget(
             cmake_lists_path=target.cmake_lists_path,
@@ -353,16 +377,16 @@ def regenerate_target(
         )
     else:
         cls = type(target)
-        pub_var_deps = [d for d in target.public_dependencies if '$' in d]
-        priv_var_deps = [d for d in target.private_dependencies if '$' in d]
+        public_kept = [d for d in target.public_dependencies if not registry.judges(d)]
+        private_kept = [d for d in target.private_dependencies if not registry.judges(d)]
 
         new_target = cls(
             cmake_lists_path=target.cmake_lists_path,
             target=target.target,
             sources=target.sources,
             headers=target.headers,
-            public_dependencies=sorted(public_deps) + pub_var_deps,
-            private_dependencies=sorted(private_deps) + priv_var_deps,
+            public_dependencies=sorted(public_deps) + public_kept,
+            private_dependencies=sorted(private_deps) + private_kept,
             working_directory=target.working_directory,
             statement=target.statement
         )
@@ -450,6 +474,11 @@ def _unrewritable_reason(
     Returns:
         A clause for a warning, or None when the rewrite is safe.
     """
+    if dep_range is not None:
+        for token in tokens[dep_range[0]:dep_range[1]]:
+            value = strip_quotes(token.value)
+            if value in PLATFORM_SENTINELS or value == LITERAL_KEYWORD:
+                return f"its DEPENDENCIES hold {value}"
     blocks = sum(1 for token in tokens[start_index + 1:end_index]
                  if token.value == 'DEPENDENCIES')
     if blocks > 1:
@@ -462,87 +491,107 @@ def _unrewritable_reason(
     return None
 
 
-def _format_dependency_name(dep: str, registry: TargetRegistry) -> str:
-    """Get the fully qualified dependency name, handling unknown targets gracefully."""
-    if dep in registry.targets:
-        return registry.get_dependency_name(registry.targets[dep])
-    return dep
-
-
 def _written_dependency(
-    target: CppTarget,
+    target: Union[CppTarget, FlatbuffersCppTarget],
     dep: str,
     registry: TargetRegistry,
-    visibility: str,
 ) -> str:
-    """Spell one of a cpp target's dependencies for its DEPENDENCIES block.
+    """Spell one of a target's dependencies for its DEPENDENCIES block.
 
     Args:
         target: The target the block belongs to. Its `statement`, when set,
-            is the call the dependency was read from.
-        dep: The dependency, quotes stripped, as the target lists it.
-        registry: Resolves a first-party target name to the name a
-            dependency is written as.
-        visibility: 'public' or 'private', the group `dep` is listed under.
+            is the call the dependencies were read from.
+        dep: The dependency, quotes stripped, as the target lists it, or the
+            name of a registered target.
+        registry: Resolves a target to the name a dependency is written as.
 
     Returns:
-        A dependency holding a `$` exactly as the statement writes it, quotes
-        included: stripping them can change what CMake reads, since
-        `"${LIBS}"` and `"$<$<CONFIG:Debug>:a;b>"` are one argument each and
-        their bare spellings may be several. Any other dependency, or one the
-        statement does not hold, as _format_dependency_name gives it.
+        The dependency as the call writes it, quotes included: stripping them
+        can change what CMake reads, since `"${LIBS}"` and
+        `"$<$<CONFIG:Debug>:a;b>"` are one argument each and their bare
+        spellings may be several. For one that the call does not have, the
+        bare name in the file that declares it, and otherwise the label.
     """
-    if '$' in dep and target.statement is not None:
-        for token in find_value_tokens(
-                target.statement, ['DEPENDENCIES'], {dep}, visibility):
-            if strip_quotes(token.value) == dep:
-                return token.value
-    return _format_dependency_name(dep, registry)
+    for token in _dependency_tokens(target):
+        if registry.resolve(strip_quotes(token.value)) == dep:
+            return token.value
+    found = registry.targets.get(dep)
+    if found is None or found.cmake_lists_path == target.cmake_lists_path:
+        return dep
+    return registry.get_dependency_name(found)
+
+
+def _dependency_tokens(target: Union[CppTarget, FlatbuffersCppTarget]) -> List[Token]:
+    """The tokens below DEPENDENCIES in the call of a target."""
+    if target.statement is None:
+        return []
+    found = []
+    inside = False
+    for token in target.statement.arguments:
+        value = strip_quotes(token.value)
+        if value in ALL_RULE_KEYWORDS:
+            inside = value == 'DEPENDENCIES'
+        elif inside:
+            found.append(token)
+    return found
+
+
+def _is_up_to_date(
+    target: Union[CppTarget, FlatbuffersCppTarget],
+    new_target: Union[CppTarget, FlatbuffersCppTarget],
+    registry: TargetRegistry,
+) -> bool:
+    """Whether the call of a target needs no change to get the dependencies of the new one."""
+    def names(dependencies: List[str]) -> Set[str]:
+        return {registry.resolve(dependency) for dependency in dependencies}
+
+    if isinstance(target, FlatbuffersCppTarget):
+        return names(target.dependencies) == names(new_target.dependencies)
+    if isinstance(target, CppLibrary):
+        return (names(target.public_dependencies) == names(new_target.public_dependencies)
+                and names(target.private_dependencies) == names(new_target.private_dependencies))
+    # Up to 0.15, executables took PRIVATE. Now it is an error, which a rewrite fixes.
+    words = {strip_quotes(token.value) for token in _dependency_tokens(target)}
+    return (not words & VISIBILITY_KEYWORDS
+            and names(target.get_all_dependencies()) == names(new_target.get_all_dependencies()))
 
 
 def _generate_deps_text(
     target: Union[CppTarget, FlatbuffersCppTarget],
     registry: TargetRegistry,
-    indent: str = "    ",
+    indent: Optional[str] = "    ",
 ) -> str:
-    """Generate the DEPENDENCIES block text for a target."""
-    lines = []
+    """Generate the DEPENDENCIES block of a target, or nothing without any.
+
+    Args:
+        target: The target with its new dependencies.
+        registry: Knows how to write them.
+        indent: What the lines start with, or None for a block on one line.
+    """
+    def written(dependencies: List[str]) -> List[str]:
+        return sorted(_written_dependency(target, dep, registry) for dep in dependencies)
 
     if isinstance(target, FlatbuffersCppTarget):
-        if not target.dependencies:
-            return ""
-        lines.append(f"{indent}DEPENDENCIES")
-        for dep in sorted(target.dependencies,
-                          key=lambda d: _format_dependency_name(d, registry)):
-            full_name = _format_dependency_name(dep, registry)
-            lines.append(f"{indent}    {full_name}")
+        groups = [("", written(target.dependencies))]
     elif isinstance(target, (CppBinary, CppTest)):
         # Nothing links an executable, so its rules take a plain list.
-        names = [_written_dependency(target, dep, registry, visibility)
-                 for visibility, deps in (('public', target.public_dependencies),
-                                          ('private', target.private_dependencies))
-                 for dep in deps]
-        if not names:
-            return ""
-        lines.append(f"{indent}DEPENDENCIES")
-        lines += [f"{indent}    {name}" for name in sorted(names)]
+        groups = [("", written(target.get_all_dependencies()))]
     else:
-        if not target.public_dependencies and not target.private_dependencies:
-            return ""
-        lines.append(f"{indent}DEPENDENCIES")
-        if target.public_dependencies:
-            lines.append(f"{indent}    PUBLIC")
-            for dep in sorted(target.public_dependencies,
-                              key=lambda d: _format_dependency_name(d, registry)):
-                full_name = _written_dependency(target, dep, registry, 'public')
-                lines.append(f"{indent}        {full_name}")
-        if target.private_dependencies:
-            lines.append(f"{indent}    PRIVATE")
-            for dep in sorted(target.private_dependencies,
-                              key=lambda d: _format_dependency_name(d, registry)):
-                full_name = _written_dependency(target, dep, registry, 'private')
-                lines.append(f"{indent}        {full_name}")
-
+        groups = [("PUBLIC", written(target.public_dependencies)),
+                  ("PRIVATE", written(target.private_dependencies))]
+    groups = [(word, names) for word, names in groups if names]
+    if not groups:
+        return ""
+    if indent is None:
+        return " ".join(["DEPENDENCIES"] + [part for word, names in groups
+                                            for part in ([word] if word else []) + names])
+    lines = [f"{indent}DEPENDENCIES"]
+    for word, names in groups:
+        inner = indent + "    "
+        if word:
+            lines.append(inner + word)
+            inner += "    "
+        lines += [inner + name for name in names]
     return "\n".join(lines)
 
 
@@ -557,11 +606,66 @@ def _token_char_offset(text: str, token: Token) -> int:
     return pos + token.column
 
 
-def _line_start_offset(text: str, offset: int) -> int:
-    """Find the start of the line containing the given offset."""
-    while offset > 0 and text[offset - 1] != '\n':
-        offset -= 1
-    return offset
+def _line_indent(text: str, offset: int) -> Optional[str]:
+    """What the line at an offset starts with, or None when that is more than white space."""
+    before = text[text.rfind('\n', 0, offset) + 1:offset]
+    return None if before.strip() else before
+
+
+def _dependencies_edit(
+    text: str,
+    tokens: List[Token],
+    start_index: int,
+    end_index: int,
+    dep_range: Optional[Tuple[int, int]],
+    new_target: Union[CppTarget, FlatbuffersCppTarget],
+    registry: TargetRegistry,
+) -> Tuple[int, int, str]:
+    """The edit of a call that gives it the dependencies of the new target.
+
+    A block on lines of its own gets one name per line. One in the middle of a line stays there.
+
+    Args:
+        text: The file.
+        tokens: Its tokens, comments included.
+        start_index: Index of the call's `(`.
+        end_index: Index of the `)` matching it.
+        dep_range: What _find_dependencies_range returned for them.
+        new_target: The target with its new dependencies.
+        registry: Knows how to write them.
+
+    Returns:
+        Where the text to replace starts and ends, and what to write there.
+    """
+    def end_of(index: int) -> int:
+        """Where the last token before a token ends, without the comments between them."""
+        index -= 1
+        while tokens[index].value.startswith('#'):
+            index -= 1
+        return _token_char_offset(text, tokens[index]) + len(tokens[index].value)
+
+    if dep_range is not None:
+        start = _token_char_offset(text, tokens[dep_range[0]])
+        end = end_of(dep_range[1])
+        indent = _line_indent(text, start)
+        block = _generate_deps_text(new_target, registry, indent)
+        if block:
+            return start - len(indent or ''), end, block
+        # Take the line, or the space in front, with it.
+        rest = text[end:].split('\n', 1)
+        if indent is not None and not rest[0].strip() and len(rest) > 1:
+            return start - len(indent), end + len(rest[0]) + 1, ''
+        return start - (len(text[:start]) - len(text[:start].rstrip())), end, ''
+
+    close = _token_char_offset(text, tokens[end_index])
+    first = _token_char_offset(text, tokens[start_index + 1])
+    indent = _line_indent(text, first)
+    block = _generate_deps_text(new_target, registry, indent)
+    if _line_indent(text, close) is not None and indent is not None:
+        line = text.rfind('\n', 0, close) + 1
+        return line, line, block + '\n'
+    end = end_of(end_index)
+    return end, end, (' ' if indent is None else '\n') + block
 
 
 def write_cmake_lists(
@@ -628,7 +732,8 @@ def write_cmake_lists(
                 i += 1
                 continue
 
-            if target_name not in new_targets:
+            if target_name not in new_targets or _is_up_to_date(
+                    registry.targets[target_name], new_targets[target_name], registry):
                 i = paren_close_idx + 1
                 continue
 
@@ -641,43 +746,9 @@ def write_cmake_lists(
                       f"dependencies are left as declared", file=sys.stderr)
                 i = paren_close_idx + 1
                 continue
-            indent = "    "
-
-            if dep_range is not None:
-                dep_start_idx, dep_end_idx = dep_range
-                dep_start_tok = tokens[dep_start_idx]
-                dep_start_offset = _token_char_offset(original_text, dep_start_tok)
-                line_start = _line_start_offset(original_text, dep_start_offset)
-
-                if dep_end_idx < len(tokens):
-                    dep_end_tok = tokens[dep_end_idx]
-                    dep_end_offset = _token_char_offset(original_text, dep_end_tok)
-                    dep_end_line_start = _line_start_offset(original_text, dep_end_offset)
-                else:
-                    dep_end_tok = tokens[paren_close_idx]
-                    dep_end_offset = _token_char_offset(original_text, dep_end_tok)
-                    dep_end_line_start = _line_start_offset(original_text, dep_end_offset)
-
-                new_deps_text = _generate_deps_text(new_target, registry, indent)
-                if new_deps_text:
-                    new_deps_text += "\n"
-
-                replacements.append((line_start, dep_end_line_start, new_deps_text))
-            else:
-                # No existing DEPENDENCIES block — insert one before closing paren
-                has_deps = False
-                if isinstance(new_target, FlatbuffersCppTarget):
-                    has_deps = bool(new_target.dependencies)
-                else:
-                    has_deps = bool(new_target.public_dependencies or new_target.private_dependencies)
-
-                if has_deps:
-                    close_tok = tokens[paren_close_idx]
-                    insert_offset = _token_char_offset(original_text, close_tok)
-                    insert_line_start = _line_start_offset(original_text, insert_offset)
-                    new_deps_text = _generate_deps_text(new_target, registry, indent)
-                    replacements.append((insert_line_start, insert_line_start, new_deps_text + "\n"))
-
+            replacements.append(_dependencies_edit(
+                original_text, tokens, paren_open_idx, paren_close_idx, dep_range, new_target,
+                registry))
             i = paren_close_idx + 1
         else:
             i += 1
@@ -711,6 +782,9 @@ def find_cmake_lists(source_dir: Path) -> List[Path]:
     return cmake_files
 
 
+CPP_RULES = {'cpp_library': CppLibrary, 'cpp_binary': CppBinary, 'cpp_test': CppTest}
+
+
 def parse_cmake_directory(
     cmake_path: Path,
     source_root: Path,
@@ -739,13 +813,9 @@ def parse_cmake_directory(
     targets = []
 
     for statement in script.statements:
-        if statement.name.value in ('cpp_binary', 'cpp_test'):
-            kind = CppTest if statement.name.value == 'cpp_test' else CppBinary
-            target = parse_cpp_target(kind, relative_path, statement)
-            targets.append(target)
-            registry.register_target(target)
-        elif statement.name.value == 'cpp_library':
-            target = parse_cpp_target(CppLibrary, relative_path, statement)
+        if statement.name.value in CPP_RULES:
+            target = parse_cpp_target(CPP_RULES[statement.name.value], relative_path, statement)
+            target.header_dir = target.header_dir or project_header_dir(cmake_dir)
             targets.append(target)
             registry.register_target(target)
         elif statement.name.value == 'flatbuffer_cpp_library':
@@ -755,6 +825,11 @@ def parse_cmake_directory(
         elif statement.name.value in ('genrule', 'targets_codegen'):
             rule = parse_genrule(statement)
             registry.rules[rule.target] = rule
+        else:
+            # The name of a target is after TARGET in most rules, and otherwise comes first.
+            words = [strip_quotes(token.value) for token in statement.arguments]
+            registry.other_names.update(
+                words[:1] + [after for word, after in zip(words, words[1:]) if word == 'TARGET'])
 
     return script.tokens, targets
 

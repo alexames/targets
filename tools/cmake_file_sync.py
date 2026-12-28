@@ -27,6 +27,8 @@ Modes:
 import argparse
 import logging
 import os
+import posixpath
+import re
 import subprocess
 import sys
 from dataclasses import dataclass, field
@@ -46,6 +48,7 @@ from cmake_parser import (
     parse_genrule,
     parse,
     parse_targets,
+    project_header_dir,
     read_as_spelled,
     strip_quotes,
 )
@@ -160,8 +163,9 @@ def get_git_status(repo_path: Optional[Path] = None) -> GitStatus:
         if index_status == 'R':
             # Format: "R  old_name -> new_name"
             if ' -> ' in filename:
-                old_path, new_path = filename.split(' -> ', 1)
-                status.renames[old_path.strip()] = new_path.strip()
+                old_path, new_path = (path.strip().strip('"')
+                                      for path in filename.split(' -> ', 1))
+                status.renames[old_path] = new_path
                 logger.debug(f"Detected rename: {old_path} -> {new_path}")
 
         # Track other file states
@@ -324,42 +328,33 @@ def apply_rename(
     Args:
         file_path: An entry as the parsed target holds it, as
             resolve_file_path takes it
-        renames: Dictionary of old_path -> new_path renames
+        renames: Dictionary of old_path -> new_path renames, absolute or
+            relative to a directory above `directory`
         directory: Directory the entry resolves against, as resolve_file_path
             takes it
 
     Returns:
-        Updated file path (unchanged if no rename applies)
+        Updated file path. Unchanged if no rename applies, and if the file
+        has left `directory`, because it may belong to another target now.
     """
-    # Build the full path as it would appear in git status
-    abs_path = resolve_file_path(file_path, directory)
-    rel_path = normalize_path(abs_path)
+    folder = os.path.abspath(directory).replace('\\', '/')
+    path = os.path.abspath(resolve_file_path(file_path, directory)).replace('\\', '/')
 
-    # Also try just the filename for simple matches
-    filename_only = Path(file_path).name.lower()
-
-    # Try to find a matching rename
-    for old_git_path, new_git_path in renames.items():
-        old_normalized = normalize_path(old_git_path)
-        old_filename = Path(old_git_path).name.lower()
-
-        # Match by full path suffix or just filename
-        matches = (
-            rel_path.endswith(old_normalized) or
-            old_normalized.endswith(normalize_path(file_path)) or
-            (filename_only == old_filename and '/' not in file_path)
-        )
-
-        if matches:
-            # Found a match - extract the new filename
-            new_filename = Path(new_git_path).name
-            logger.debug(f"Applying rename: {file_path} -> {new_filename}")
-
-            # Preserve the original path structure
-            original_dir = str(Path(file_path).parent)
-            if original_dir == '.':
-                return new_filename
-            return f"{original_dir}/{new_filename}"
+    for old_path, new_path in renames.items():
+        old_path = old_path.replace('\\', '/')
+        if not ('/' + path).lower().endswith('/' + old_path.lower()):
+            continue
+        if posixpath.dirname(old_path) == posixpath.dirname(new_path):
+            # Keep the folder as it is spelled.
+            renamed = file_path[:len(file_path) - len(posixpath.basename(old_path))]
+            renamed += posixpath.basename(new_path)
+        else:
+            moved = path[:len(path) - len(old_path)] + new_path
+            if not moved.lower().startswith(folder.lower() + '/'):
+                continue
+            renamed = moved[len(folder) + 1:]
+        logger.debug(f"Applying rename: {file_path} -> {renamed}")
+        return renamed
 
     return file_path
 
@@ -512,7 +507,14 @@ def compute_target_changes(
                         f"without CMake, so its files are not checked")
                 continue
             for entry in entries:
-                if judged(entry) and not check_file_exists(directory, entry):
+                if not judged(entry) or check_file_exists(directory, entry):
+                    continue
+                if (keyword == 'HEADER_DIR' and not target.header_dir
+                        and check_file_exists(cmake_dir, entry)):
+                    # The project may set HEADER_DIR where this tool does not see it.
+                    logger.warning(f"  {target.target}: {entry} is not in {directory}, but beside "
+                                   f"the CMakeLists.txt, so it is left in place")
+                else:
                     missing.append(entry)
 
     return changes
@@ -540,6 +542,54 @@ class SyncResult:
         return len(self.errors) == 0
 
 
+def locate_token(content: str, line_starts: List[int],
+                 token: Token) -> Optional[Tuple[int, int]]:
+    """Where a token is in the text, or None with a warning when it is not where it says."""
+    if 0 <= token.line < len(line_starts):
+        line_start = line_starts[token.line]
+        start = line_start + token.column
+        end = start + len(token.value)
+        if ('\n' not in content[line_start:start]
+                and content[start:end] == token.value):
+            return start, end
+    logger.warning(
+        f"Skipping {token.value} at line {token.line + 1}: "
+        f"the text there no longer matches"
+    )
+    return None
+
+
+def find_line_starts(content: str) -> List[int]:
+    """The offset of each line."""
+    return [0] + [index + 1 for index, character in enumerate(content)
+                  if character == '\n']
+
+
+def replace_tokens_in_content(content: str, edits: List[Tuple[Token, str]]) -> str:
+    """Write another value in place of each token, quoted like it or as the value needs.
+
+    Args:
+        content: The text the tokens were parsed from.
+        edits: Tokens with the values that they get, without quotes.
+
+    Returns:
+        The text with those values, and otherwise as it was.
+    """
+    line_starts = find_line_starts(content)
+    spans: Dict[Tuple[int, int], str] = {}
+    for token, value in edits:
+        span = locate_token(content, line_starts, token)
+        if span is not None:
+            if strip_quotes(token.value) != token.value:
+                value = token.value.replace(strip_quotes(token.value), value)
+            elif re.search(r'[\s()#";$\\]', value):
+                value = f'"{value}"'
+            spans[span] = value
+    for (start, end), value in sorted(spans.items(), reverse=True):
+        content = content[:start] + value + content[end:]
+    return content
+
+
 def remove_tokens_from_content(content: str, tokens: List[Token]) -> str:
     """Delete `tokens` from `content`, leaving every other byte as it was.
 
@@ -563,22 +613,12 @@ def remove_tokens_from_content(content: str, tokens: List[Token]) -> str:
     if not tokens:
         return content
 
-    line_starts = [0] + [index + 1 for index, character in enumerate(content)
-                         if character == '\n']
+    line_starts = find_line_starts(content)
     spans: Set[Tuple[int, int]] = set()
     for token in tokens:
-        if 0 <= token.line < len(line_starts):
-            line_start = line_starts[token.line]
-            start = line_start + token.column
-            end = start + len(token.value)
-            if ('\n' not in content[line_start:start]
-                    and content[start:end] == token.value):
-                spans.add((start, end))
-                continue
-        logger.warning(
-            f"Skipping {token.value} at line {token.line + 1}: "
-            f"the text there no longer matches"
-        )
+        span = locate_token(content, line_starts, token)
+        if span is not None:
+            spans.add(span)
 
     kept: List[str] = []
     # Where each removal lands in the returned text, to find the lines it
@@ -611,6 +651,15 @@ def remove_tokens_from_content(content: str, tokens: List[Token]) -> str:
         line for number, line in enumerate(lines)
         if number not in emptied or line.strip() != ''
     )
+
+
+def read_targets(cmake_dir: Path, content: str) -> List[Union[CppTarget, FlatbuffersCppTarget]]:
+    """Parse the targets of a CMakeLists.txt, with the HEADER_DIR that their project sets."""
+    targets = parse_targets(content, str(cmake_dir))
+    for target in targets:
+        if isinstance(target, CppTarget):
+            target.header_dir = target.header_dir or project_header_dir(cmake_dir)
+    return targets
 
 
 def sync_cmake_with_filesystem(
@@ -650,7 +699,7 @@ def sync_cmake_with_filesystem(
             return result
 
     try:
-        targets = parse_targets(result.original_content, str(cmake_path.parent))
+        targets = read_targets(cmake_path.parent, result.original_content)
         # The build makes these, so they are in no source directory.
         made = {output for statement in parse(result.original_content).statements
                 if statement.name.value in ("genrule", "targets_codegen")
@@ -764,8 +813,7 @@ def update_cmake_content(
             return result
 
     try:
-        script = parse(result.original_content)
-        targets = parse_targets(result.original_content, str(cmake_path.parent))
+        targets = read_targets(cmake_path.parent, result.original_content)
     except CMakeParseError as e:
         result.errors.append(f"Failed to parse CMake: {e}")
         return result
@@ -775,57 +823,34 @@ def update_cmake_content(
         result.updated_content = result.original_content
         return result
 
-    # For each target, check if any sources/headers need to be renamed
+    # Token positions refer to the original text, so all edits are applied together at the end.
     cmake_dir = cmake_path.parent
-    updated_content = result.original_content
+    edits: List[Tuple[Token, str]] = []
 
     for target in targets:
-        changes_made = False
-
-        if isinstance(target, (CppBinary, CppLibrary, CppTest)):
-            # cmake_dir stands in for a directory only CMake can resolve:
-            # apply_rename's match by file name does not depend on it.
-            source_directory = (target.source_directory_in(cmake_dir)
-                                or cmake_dir)
-            header_directory = (target.header_directory_in(cmake_dir)
-                                or cmake_dir)
-
-            # Check sources
-            for source in target.sources:
-                new_source = apply_rename(source, renames, source_directory)
-                if new_source != source:
-                    # Replace the quoted version in content
-                    updated_content = updated_content.replace(
-                        f'"{source}"', f'"{new_source}"'
-                    )
-                    changes_made = True
-                    logger.info(f"  {target.target}: {source} -> {new_source}")
-
-            # Check headers
-            for header in target.headers:
-                new_header = apply_rename(header, renames, header_directory)
-                if new_header != header:
-                    updated_content = updated_content.replace(
-                        f'"{header}"', f'"{new_header}"'
-                    )
-                    changes_made = True
-                    logger.info(f"  {target.target}: {header} -> {new_header}")
-
-        elif isinstance(target, FlatbuffersCppTarget):
-            # Check schemas
-            for schema in target.schemas:
-                new_schema = apply_rename(schema, renames, cmake_dir)
-                if new_schema != schema:
-                    updated_content = updated_content.replace(
-                        f'"{schema}"', f'"{new_schema}"'
-                    )
-                    changes_made = True
-                    logger.info(f"  {target.target}: {schema} -> {new_schema}")
-
-        if changes_made:
+        if isinstance(target, FlatbuffersCppTarget):
+            lists = [(target.schemas, ("SCHEMAS",), None, cmake_dir)]
+        else:
+            # Renames in a directory that only CMake can resolve are left to the author.
+            lists = [
+                (target.sources, ("SOURCES",), 'private', target.source_directory_in(cmake_dir)),
+                (target.headers, ("SOURCES", "HEADERS"), 'public',
+                 target.header_directory_in(cmake_dir)),
+            ]
+        found = []
+        for entries, keywords, visibility, directory in lists:
+            for entry in entries if directory is not None else []:
+                renamed = apply_rename(entry, renames, directory)
+                if renamed != entry and read_as_spelled(entry):
+                    logger.info(f"  {target.target}: {entry} -> {renamed}")
+                    found += [(token, renamed) for token in find_value_tokens(
+                                  target.statement, keywords, {entry}, visibility)
+                              if strip_quotes(token.value) == entry]
+        if found:
+            edits += found
             result.targets_updated.append(target.target)
 
-    result.updated_content = updated_content
+    result.updated_content = replace_tokens_in_content(result.original_content, edits)
     return result
 
 
@@ -1045,8 +1070,11 @@ def main() -> int:
     # Get git status for renames (optional, but nice to have)
     git_status = None
     try:
-        git_status = get_git_status()
+        git_status = get_git_status(args.source_dir)
         if git_status.has_renames:
+            top = run_git_command(['rev-parse', '--show-toplevel'], args.source_dir).stdout.strip()
+            git_status.renames = {f"{top}/{old}": f"{top}/{new}"
+                                  for old, new in git_status.renames.items()}
             logger.info(f"Detected {len(git_status.renames)} git rename(s):")
             for old_path, new_path in git_status.renames.items():
                 logger.info(f"  {old_path} -> {new_path}")

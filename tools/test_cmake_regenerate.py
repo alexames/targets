@@ -720,6 +720,7 @@ class TestDependenciesRange(unittest.TestCase):
         cmake_path.write_text(text, encoding='utf-8')
         (self.root / 'Lib' / 'Lib.cpp').write_text('#include "Dep/Dep.hpp"\n',
                                                    encoding='utf-8')
+        (self.root / 'Lib' / 'App.cpp').write_text('', encoding='utf-8')
         tokens, targets = parse_cmake_directory(cmake_path, self.root,
                                                 self.registry)
         regenerated, _ = regenerate_target(targets[0], self.registry)
@@ -789,6 +790,84 @@ class TestDependenciesRange(unittest.TestCase):
                     self.assertIn(
                         f'    DEPENDENCIES\n        {dependency}\n', rewritten)
                     self.assertNotIn('PRIVATE', rewritten)
+
+    def test_the_layout_of_a_call_decides_that_of_the_block(self):
+        dep = 'Composer::Dep::Dep'
+        for text, expected in (
+                # Nothing to add or remove leaves the text alone.
+                (f'cpp_library(TARGET Lib SOURCES PRIVATE Lib.cpp DEPENDENCIES PRIVATE  {dep} )\n',
+                 None),
+                ('cpp_library(TARGET Lib SOURCES PRIVATE Lib.cpp)\n',
+                 f'cpp_library(TARGET Lib SOURCES PRIVATE Lib.cpp DEPENDENCIES PRIVATE {dep})\n'),
+                ('cpp_binary(TARGET Lib SOURCES Lib.cpp DATA pages.txt)\n',
+                 f'cpp_binary(TARGET Lib SOURCES Lib.cpp DATA pages.txt DEPENDENCIES {dep})\n'),
+                ('cpp_test(TARGET Lib DEPENDENCIES Composer::Gone SOURCES Lib.cpp)\n',
+                 f'cpp_test(TARGET Lib DEPENDENCIES {dep} SOURCES Lib.cpp)\n'),
+                ('cpp_binary(\n  TARGET Lib\n  SOURCES Lib.cpp\n  DEPENDENCIES Composer::Gone)\n',
+                 f'cpp_binary(\n  TARGET Lib\n  SOURCES Lib.cpp\n  DEPENDENCIES\n      {dep})\n'),
+                ('cpp_binary(\n  TARGET Lib\n  SOURCES Lib.cpp)\n',
+                 f'cpp_binary(\n  TARGET Lib\n  SOURCES Lib.cpp\n  DEPENDENCIES\n      {dep})\n'),
+                ('cpp_library(\n\tTARGET Lib\n\tSOURCES PRIVATE Lib.cpp # main\n)\n',
+                 '\tDEPENDENCIES\n\t    PRIVATE\n'.join([
+                     'cpp_library(\n\tTARGET Lib\n\tSOURCES PRIVATE Lib.cpp # main\n',
+                     f'\t        {dep}\n)\n']))):
+            with self.subTest(text=text):
+                self.assertEqual(self.rewrite(text), expected or text)
+
+    def test_a_block_that_gets_empty_goes(self):
+        for text, expected in (
+                ('cpp_binary(TARGET App SOURCES App.cpp DEPENDENCIES Composer::Gone)\n',
+                 'cpp_binary(TARGET App SOURCES App.cpp)\n'),
+                ('cpp_binary(\n  TARGET App\n  DEPENDENCIES\n    Composer::Gone\n  SOURCES App.cpp\n)\n',
+                 'cpp_binary(\n  TARGET App\n  SOURCES App.cpp\n)\n'),
+                ('cpp_binary(\n  TARGET App\n  SOURCES App.cpp\n  DEPENDENCIES Composer::Gone)\n',
+                 'cpp_binary(\n  TARGET App\n  SOURCES App.cpp)\n')):
+            with self.subTest(text=text):
+                self.assertEqual(self.rewrite(text), expected)
+
+    def test_a_dependency_that_includes_cannot_judge_stays(self):
+        others = self.root / 'Other' / 'CMakeLists.txt'
+        others.parent.mkdir()
+        others.write_text('protobuf_cpp_library(TARGET Messages SCHEMAS m.proto)\n'
+                          'add_library(Plain STATIC plain.cpp)\n', encoding='utf-8')
+        parse_cmake_directory(others, self.root, self.registry)
+        rewritten = self.rewrite(
+            'cpp_library(\n    TARGET Lib\n    SOURCES PRIVATE Lib.cpp\n    DEPENDENCIES\n'
+            '        PUBLIC fmt::fmt Composer::Other::Messages\n'
+            '        PRIVATE ws2_32 Composer::Other::Plain Composer::Gone\n)\n')
+        lib = parse_targets(rewritten)[0]
+        self.assertEqual(lib.public_dependencies, ['Composer::Other::Messages', 'fmt::fmt'])
+        self.assertEqual(lib.private_dependencies,
+                         ['Composer::Dep::Dep', 'Composer::Other::Plain', 'ws2_32'])
+
+    def test_dependencies_for_some_platforms_stay_as_declared(self):
+        for words in ('WINDOWS winlib::winlib', 'LITERAL WINDOWS'):
+            text = f'cpp_library(TARGET Lib SOURCES PRIVATE Lib.cpp DEPENDENCIES PRIVATE {words})\n'
+            stderr = io.StringIO()
+            with self.subTest(words=words), contextlib.redirect_stderr(stderr):
+                self.assertEqual(self.rewrite(text), text)
+            self.assertIn(f'its DEPENDENCIES hold {words.split()[0]}', stderr.getvalue())
+
+    def test_a_target_of_the_same_file_has_its_bare_name(self):
+        text = ('cpp_library(TARGET Lib SOURCES PRIVATE Lib.cpp)\n'
+                'cpp_library(TARGET Mine HEADER_DIR . SOURCES PUBLIC Dep/Mine.hpp)\n')
+        (self.root / 'Lib').mkdir()
+        (self.root / 'Lib' / 'Lib.cpp').write_text('#include "Dep/Mine.hpp"\n', encoding='utf-8')
+        cmake_path = self.root / 'Lib' / 'CMakeLists.txt'
+        cmake_path.write_text(text, encoding='utf-8')
+        tokens, targets = parse_cmake_directory(cmake_path, self.root, self.registry)
+        regenerated, _ = regenerate_target(targets[0], self.registry)
+        write_cmake_lists(cmake_path, tokens, {'Lib': regenerated}, self.registry)
+        self.assertIn('Lib.cpp DEPENDENCIES PRIVATE Mine)', cmake_path.read_text(encoding='utf-8'))
+
+    def test_the_header_dir_of_the_project_counts(self):
+        (self.root / 'CMakeLists.txt').write_text(
+            'project(Composer)\ntargets_configure(HEADER_DIR .)\n', encoding='utf-8')
+        library = self.root / 'Lib'
+        library.mkdir()
+        (library / 'Lib.hpp').write_text('#include "Dep/Dep.hpp"\n', encoding='utf-8')
+        rewritten = self.rewrite('cpp_library(TARGET Lib SOURCES PUBLIC Lib.hpp PRIVATE Lib.cpp)\n')
+        self.assertIn('DEPENDENCIES PUBLIC Composer::Dep::Dep)', rewritten)
 
     def test_the_range_holds_what_the_parse_assigns_to_dependencies(self):
         for call in ('DEPENDENCIES PUBLIC a PRIVATE b COPTS x',

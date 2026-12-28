@@ -122,6 +122,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `targets_validate(NO_ABSOLUTE_INSTALL_PATHS)` reports library files, too.
 - `add_subdirectory()` and FetchContent no longer add the examples, tests and installation of Targets
   to the project, and `include(Targets)` works afterwards (#172).
+- `cmake_file_sync.py` follows `git mv` for entries without quotes and into subfolders. It used to
+  remove them.
+- `cmake_regenerate.py` keeps dependencies that it cannot judge, such as targets of other rules and
+  lists with platform keywords. It leaves calls alone that need no change, and no longer breaks those
+  on one line. Both scripts know `targets_configure(HEADER_DIR ...)`.
 - `targets_import_all()` and `find_targets()` find the directories of a project whose path contains
   brackets, such as `app [v2]`.
 - Platform keywords such as `WINDOWS` work in every directory that loads Targets by itself, not only

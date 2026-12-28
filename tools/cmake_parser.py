@@ -8,6 +8,7 @@ This module provides functionality to:
 """
 
 import dataclasses
+import functools
 import re
 from pathlib import Path
 from typing import Dict, FrozenSet, Iterable, List, Optional, Set, Union
@@ -862,6 +863,33 @@ def resolve_list_directory(cmake_lists_dir: Path,
     if not read_as_spelled(path):
         return None
     return cmake_lists_dir / path
+
+
+@functools.lru_cache(maxsize=None)
+def project_header_dir(cmake_lists_dir: Path) -> Optional[str]:
+    """HEADER_DIR of targets_configure() in the project around a directory.
+
+    The project is that of the closest CMakeLists.txt above, or in the directory itself, that
+    calls project().
+
+    Returns:
+        The value as the call gives it, or None when there is none.
+    """
+    cmake_lists_dir = cmake_lists_dir.absolute()
+    for directory in (cmake_lists_dir, *cmake_lists_dir.parents):
+        try:
+            text = (directory / "CMakeLists.txt").read_text(encoding="utf-8")
+            statements = parse(text).statements
+        except (OSError, UnicodeDecodeError, CMakeParseError):
+            continue
+        if not any(statement.name.value == "project" for statement in statements):
+            continue
+        for statement in statements:
+            values = [strip_quotes(token.value) for token in statement.arguments]
+            if statement.name.value == "targets_configure" and "HEADER_DIR" in values[:-1]:
+                return values[values.index("HEADER_DIR") + 1]
+        return None
+    return None
 
 
 def parse_filtered_list(tokens: List[Token]) -> "tuple[List[str], List[str]]":
