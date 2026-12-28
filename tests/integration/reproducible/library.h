@@ -1,3 +1,3 @@
 #pragma once
 const char* library();
-const char* included();
+const char* included(int number);

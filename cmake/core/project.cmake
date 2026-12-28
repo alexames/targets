@@ -26,6 +26,66 @@ function(_targets_check rule prefix)
     string(REPLACE ";" ", " keywords "${keywords}")
     message(FATAL_ERROR "${rule}: missing values for ${keywords}.")
   endif()
+  _targets_check_spelling("${rule}" ${prefix} "${ARGN}" ${ARGN})
+endfunction()
+
+# Report keywords without the parts that are easily mistaken: underscores and the plural.
+function(_targets_plain_words out words)
+  string(REPLACE "_" "" words "${words}")
+  string(REGEX REPLACE "IES(;|$)" "Y\\1" words "${words}")
+  string(REGEX REPLACE "S(;|$)" "\\1" words "${words}")
+  set(${out} "${words}" PARENT_SCOPE)
+endfunction()
+
+# Stop at an entry of a list that is almost a keyword. CMake takes a misspelled keyword for one
+# more entry of the list before it. ARGN has the keywords of the lists. In some of them, any word
+# can be right. A macro can have such a name, so that is only a warning. Stop at a LITERAL without a
+# word behind it, too.
+function(_targets_check_spelling rule prefix keywords)
+  _targets_plain_words(plain "${keywords}")
+  foreach(key IN LISTS ARGN)
+    if("${${prefix}_${key}}" MATCHES "(^|;)LITERAL$" AND NOT "${${prefix}_${key}}" MATCHES "LITERAL;LITERAL$"
+       AND NOT key MATCHES "^(PROPERTIES|ARGUMENTS|ARGS|COMMAND)$")
+      message(FATAL_ERROR
+        "${rule}: LITERAL is the last word of the list ${key}. It marks the word after it as a plain "
+        "one that is no platform. For the word LITERAL itself, write LITERAL LITERAL.")
+    endif()
+    if(NOT "${${prefix}_${key}}" MATCHES "(^|;)[A-Z][A-Z_]+(;|$)"
+       OR key MATCHES "^(PROPERTIES|ARGUMENTS|ARGS|COMMAND|ENVIRONMENT)$")
+      continue()
+    endif()
+    set(previous "")
+    foreach(word IN LISTS ${prefix}_${key})
+      _targets_plain_words(short "${word}")
+      list(FIND plain "${short}" index)
+      if(word MATCHES "^[A-Z][A-Z_]+$" AND NOT index EQUAL -1 AND NOT previous STREQUAL "LITERAL")
+        list(GET keywords ${index} keyword)
+        set(level FATAL_ERROR)
+        set(advice "")
+        if(key STREQUAL "DEFINITIONS")
+          set(level WARNING)
+          set(advice " If not, write LITERAL ${word}.")
+        endif()
+        message(${level}
+          "${rule}: the list ${key} has the entry ${word}, which is probably meant as the keyword "
+          "${keyword}.${advice}")
+      endif()
+      set(previous "${word}")
+    endforeach()
+  endforeach()
+endfunction()
+
+# Stop a rule that comes before project(), or whose target has the name of another one. The calling
+# rule has set context.
+function(_targets_check_new_target name)
+  if("${PROJECT_NAME}" STREQUAL "")
+    message(FATAL_ERROR "${context} comes before project(). Call that first.")
+  elseif(TARGET "${name}")
+    _targets_property(place TARGET "${name}" PROPERTY SOURCE_DIR)
+    message(FATAL_ERROR
+      "${context}: there is a target of that name already, in ${place}. In one build, each name can "
+      "stand for one target only.")
+  endif()
 endfunction()
 
 # Report whether the enclosing project is the one that CMake was started for, and not one that
@@ -46,11 +106,21 @@ function(_targets_is_off out value)
   endif()
 endfunction()
 
+# Report whether it only turns the setting on, which leaves the rest to the default.
+function(_targets_is_on out value)
+  string(TOUPPER "${value}" value)
+  set(${out} FALSE PARENT_SCOPE)
+  if(value MATCHES "^(ON|TRUE|YES|1|AUTO)$")
+    set(${out} TRUE PARENT_SCOPE)
+  endif()
+endfunction()
+
 # Report what the enclosing project uses for a setting of targets_configure(). -DTARGETS_<key> on
 # the command line wins over the call. ARGN is the default.
 #
 # The project can have a variable of that name for something else, so only the cache counts. Some
-# settings were variables up to 0.15, and still are.
+# settings were variables up to 0.15, two of them with another name, and still are. An empty entry of
+# the cache is what a cleared field of cmake-gui leaves.
 #
 # Variables reach subdirectories, and so projects that are embedded there. The settings of a
 # call carry the build directory of its project to keep them apart.
@@ -63,10 +133,11 @@ function(_targets_setting out key)
   elseif(key MATCHES "^(STAGE_RUNTIME_DLLS|SCAN_FOR_MODULES)$")
     set(former "TARGETS_${key}")
   endif()
+  set(value "${TARGETS_${key}}")  # Otherwise, CMake would report the option as unused.
   set(value "${ARGN}")
-  if(former AND DEFINED ${former})
+  if(former AND NOT "${${former}}" STREQUAL "")
     set(value "${${former}}")
-  elseif(NOT former AND DEFINED CACHE{TARGETS_${key}})
+  elseif(NOT former STREQUAL "TARGETS_${key}" AND NOT "$CACHE{TARGETS_${key}}" STREQUAL "")
     set(value "$CACHE{TARGETS_${key}}")
   elseif(DEFINED "_targets_${PROJECT_BINARY_DIR}_${key}")
     set(value "${_targets_${PROJECT_BINARY_DIR}_${key}}")
@@ -151,6 +222,7 @@ function(targets_configure)
     endif()
   endforeach()
   _targets_check(targets_configure cfg ${lists})
+  _targets_check_spelling(targets_configure cfg "${switches};${values}" ${lists})
 
   if(NOT PROJECT_BINARY_DIR)
     message(FATAL_ERROR "targets_configure: call project() first, because the settings belong to one.")
@@ -173,7 +245,8 @@ function(targets_configure)
   endforeach()
   _targets_validate_warnings(targets_configure "${cfg_WARNINGS}")
 
-  if(cfg_CODEGEN_CACHE AND NOT cfg_CODEGEN_CACHE STREQUAL "OFF")
+  _targets_is_on(chosen "${cfg_CODEGEN_CACHE}")
+  if(cfg_CODEGEN_CACHE AND NOT chosen AND NOT cfg_CODEGEN_CACHE STREQUAL "OFF")
     get_filename_component(cfg_CODEGEN_CACHE "${cfg_CODEGEN_CACHE}" ABSOLUTE
       BASE_DIR "${CMAKE_BINARY_DIR}")
   endif()
@@ -183,6 +256,9 @@ function(targets_configure)
         BASE_DIR "${CMAKE_CURRENT_${key}_DIR}")
     endif()
   endforeach()
+  if(cfg_CACHE_BASE_DIR)
+    get_filename_component(cfg_CACHE_BASE_DIR "${cfg_CACHE_BASE_DIR}" ABSOLUTE)
+  endif()
   if(cfg_BINARY_ROOT)
     _targets_build_path(cfg_BINARY_ROOT "${cfg_BINARY_ROOT}" "targets_configure BINARY_ROOT")
   endif()
@@ -193,7 +269,8 @@ function(targets_configure)
   endforeach()
   foreach(key SOURCE_ROOT BINARY_ROOT HEADER_DIR CXX_STANDARD WARNINGS WERROR SANITIZERS LTO
       POSITION_INDEPENDENT_CODE DEFINITIONS COPTS LINKOPTS SCAN_FOR_MODULES EDIT_AND_CONTINUE
-      STAGE_RUNTIME_DLLS REPRODUCIBLE INCLUDE_CHECKS TEST_FRAMEWORK CODEGEN_CACHE)
+      STAGE_RUNTIME_DLLS REPRODUCIBLE INCLUDE_CHECKS TEST_FRAMEWORK CODEGEN_CACHE
+      CACHE_BASE_DIR)
     if(DEFINED cfg_${key})
       set(name "_targets_${PROJECT_BINARY_DIR}_${key}")
       set("${name}" "${cfg_${key}}")
@@ -214,6 +291,12 @@ function(targets_configure)
     set(CMAKE_EXPORT_COMPILE_COMMANDS "${cfg_COMPILE_COMMANDS}" PARENT_SCOPE)
   endif()
   if(cfg_TESTING)
+    if("${_targets_no_tests_of}" STREQUAL "${PROJECT_BINARY_DIR}")
+      # An earlier call of this project turned them off.
+      unset(BUILD_TESTING)
+      unset(BUILD_TESTING PARENT_SCOPE)
+      unset(_targets_no_tests_of PARENT_SCOPE)
+    endif()
     option(BUILD_TESTING "Build tests" ON)
     if(BUILD_TESTING)
       enable_testing()
@@ -222,10 +305,20 @@ function(targets_configure)
     endif()
   elseif(DEFINED cfg_TESTING)
     # In the cache, this would count for the other projects of the build and for later calls.
+    if(BUILD_TESTING OR NOT DEFINED BUILD_TESTING)
+      set(_targets_no_tests_of "${PROJECT_BINARY_DIR}" PARENT_SCOPE)
+    endif()
     set(BUILD_TESTING OFF PARENT_SCOPE)
+  endif()
+  # An embedded project does not see the settings of its parent, but it does see a variable of CMake.
+  if(_targets_discovery_of AND NOT _targets_discovery_of STREQUAL PROJECT_BINARY_DIR)
+    unset(CMAKE_GTEST_DISCOVER_TESTS_DISCOVERY_MODE)
+    unset(CMAKE_GTEST_DISCOVER_TESTS_DISCOVERY_MODE PARENT_SCOPE)
+    unset(_targets_discovery_of PARENT_SCOPE)
   endif()
   if(DEFINED cfg_TEST_DISCOVERY AND NOT DEFINED CMAKE_GTEST_DISCOVER_TESTS_DISCOVERY_MODE)
     set(CMAKE_GTEST_DISCOVER_TESTS_DISCOVERY_MODE "${cfg_TEST_DISCOVERY}" PARENT_SCOPE)
+    set(_targets_discovery_of "${PROJECT_BINARY_DIR}" PARENT_SCOPE)
   endif()
   # The command line decides for the project that CMake runs for, and for others that use a cache.
   _targets_cache_choice(choice)
@@ -288,6 +381,19 @@ endfunction()
 
 function(targets_import_all)
   _targets_source_root(root)
+  foreach(folder IN LISTS ARGN)
+    get_filename_component(folder "${folder}" ABSOLUTE)
+    if(NOT folder STREQUAL root)
+      message(FATAL_ERROR
+        "targets_import_all imports what is below ${root}, not ${folder}. Choose the folder with "
+        "targets_configure(SOURCE_ROOT <folder>).")
+    endif()
+  endforeach()
+  if(NOT IS_DIRECTORY "${root}")
+    message(FATAL_ERROR
+      "targets_import_all: there is no directory ${root}. Name the one that holds the sources with "
+      "targets_configure(SOURCE_ROOT <folder>).")
+  endif()
   import_all("${root}")
 endfunction()
 
@@ -330,8 +436,10 @@ endfunction()
 function(targets_get_dependencies)
   cmake_parse_arguments(PARSE_ARGV 0 q "TRANSITIVE" "TARGET;OUTPUT;VISIBILITY" "")
   _targets_check(targets_get_dependencies q)
-  if(NOT q_OUTPUT OR NOT TARGET "${q_TARGET}" OR (q_VISIBILITY AND NOT q_VISIBILITY MATCHES "^(PUBLIC|PRIVATE)$"))
+  if(NOT q_OUTPUT OR NOT q_TARGET OR (q_VISIBILITY AND NOT q_VISIBILITY MATCHES "^(PUBLIC|PRIVATE)$"))
     message(FATAL_ERROR "targets_get_dependencies requires TARGET, OUTPUT and optional VISIBILITY PUBLIC or PRIVATE")
+  elseif(NOT TARGET "${q_TARGET}")
+    message(FATAL_ERROR "targets_get_dependencies: there is no target ${q_TARGET} so far.")
   endif()
   get_target_property(queue "${q_TARGET}" NAME)
   set(origin "${queue}")

@@ -1143,7 +1143,7 @@ if(TARGETS_TEST_NINJA)
     PASS_REGULAR_EXPRESSION "has[ \t\r\n]+no[ \t\r\n]+base[ \t\r\n]+directory[ \t\r\n]+setting"
     FAIL_REGULAR_EXPRESSION "CMake[ \t\r\n]+Error")
 
-  foreach(scenario versions modes embedded default_base_dir)
+  foreach(scenario versions layouts modes embedded former default_base_dir)
     add_test(NAME compiler_cache_${scenario} COMMAND "${CMAKE_COMMAND}"
       -G Ninja "-DCMAKE_MAKE_PROGRAM=${TARGETS_TEST_NINJA}" -DSCENARIO=${scenario}
       -S "${CMAKE_CURRENT_LIST_DIR}/integration/compiler_cache"
@@ -1408,7 +1408,7 @@ foreach(mode ON OFF)
 endforeach()
 
 set(scenarios on off)
-if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang" AND NOT WIN32)
+if(NOT WIN32)
   list(APPEND scenarios sanitizers)
 endif()
 foreach(scenario IN LISTS scenarios)
@@ -1425,6 +1425,9 @@ add_test(NAME configure_order COMMAND "${CMAKE_COMMAND}" -Dscenario=order
 set_tests_properties(configure_order PROPERTIES
   PASS_REGULAR_EXPRESSION "'Fallback'[ \t\r\n]+is[ \t\r\n]+declared[ \t\r\n]+already"
   FAIL_REGULAR_EXPRESSION "CMake[ \t\r\n]+Error")
+add_test(NAME configure_cache COMMAND "${CMAKE_COMMAND}" -Dscenario=cache
+  -S "${CMAKE_CURRENT_LIST_DIR}/integration/configure"
+  -B "${CMAKE_CURRENT_BINARY_DIR}/configure_cache")
 # A scenario of a project in integration/ that has to stop with these words.
 function(add_error_test project scenario message)
   add_test(NAME ${project}_${scenario} COMMAND "${CMAKE_COMMAND}" -Dscenario=${scenario}
@@ -1576,9 +1579,14 @@ add_test(NAME data_staging COMMAND "${CMAKE_COMMAND}" "-Drepo=${PROJECT_SOURCE_D
   "-Dwork=${CMAKE_CURRENT_BINARY_DIR}/staging"
   -P "${CMAKE_CURRENT_LIST_DIR}/integration/staging/run.cmake")
 
-add_test(NAME reproducible COMMAND "${CMAKE_COMMAND}" "-Drepo=${PROJECT_SOURCE_DIR}"
-  "-Dwork=${CMAKE_CURRENT_BINARY_DIR}/reproducible"
-  -P "${CMAKE_CURRENT_LIST_DIR}/integration/reproducible/run.cmake")
+add_test(NAME path_names COMMAND "${CMAKE_COMMAND}"
+  "-Dwork=${CMAKE_CURRENT_BINARY_DIR}/path_names"
+  -P "${CMAKE_CURRENT_LIST_DIR}/unit/test_path_names.cmake")
+foreach(config RelWithDebInfo Release)
+  add_test(NAME reproducible_${config} COMMAND "${CMAKE_COMMAND}" "-Drepo=${PROJECT_SOURCE_DIR}"
+    "-Dwork=${CMAKE_CURRENT_BINARY_DIR}/reproducible_${config}" "-Dconfig=${config}"
+    -P "${CMAKE_CURRENT_LIST_DIR}/integration/reproducible/run.cmake")
+endforeach()
 
 foreach(scenario valid cycle unresolved leak path bad_rule)
   add_test(NAME project_rules_${scenario} COMMAND "${CMAKE_COMMAND}"

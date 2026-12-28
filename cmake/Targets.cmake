@@ -15,6 +15,10 @@ if(CMAKE_VERSION VERSION_LESS "3.20")
     message(FATAL_ERROR "Targets requires CMake 3.20 or later")
 endif()
 
+# The functions below keep these, also in a project that asks for the behavior of an old CMake.
+cmake_policy(SET CMP0054 NEW)
+cmake_policy(SET CMP0057 NEW)
+
 get_filename_component(TARGETS_CMAKE_DIR "${CMAKE_CURRENT_LIST_FILE}" PATH)
 
 list(APPEND CMAKE_MODULE_PATH "${TARGETS_CMAKE_DIR}")
@@ -44,6 +48,7 @@ include("${TARGETS_CMAKE_DIR}/utils/embed_binary.cmake")
 include("${TARGETS_CMAKE_DIR}/utils/compiler_cache.cmake")
 
 _targets_use_ide_folders()
+_targets_forget_former_compiler_cache()
 
 message(STATUS "Targets: Modern CMake build abstraction loaded (version ${TARGETS_VERSION})")
 include("${TARGETS_CMAKE_DIR}/utils/maintenance.cmake")

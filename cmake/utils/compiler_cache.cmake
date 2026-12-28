@@ -11,6 +11,7 @@ include("${_TARGETS_ROOT_DIR}/core/cpp_target.cmake")
 # gives the path of the program to a variable of this name, and up to 0.15 it kept that in the
 # cache.
 function(_targets_cache_choice out)
+  set(choice "${TARGETS_COMPILER_CACHE}")  # Otherwise, CMake would report the option as unused.
   set(choice "$CACHE{TARGETS_COMPILER_CACHE}")
   _targets_is_off(disabled "${choice}")
   if(disabled)
@@ -66,6 +67,14 @@ macro(_targets_forget_compiler_cache)
   endforeach()
 endmacro()
 
+# Remove a launcher that an earlier configure step has left in the cache. A project that has given
+# up its compiler cache does not call the rule any more.
+function(_targets_forget_former_compiler_cache)
+  if(DEFINED CACHE{_targets_cache_program})
+    _targets_forget_compiler_cache()
+  endif()
+endfunction()
+
 # Hand the launcher variables of a function on to its caller.
 macro(_targets_return_compiler_cache)
   foreach(variable TARGETS_COMPILER_CACHE CMAKE_C_COMPILER_LAUNCHER CMAKE_CXX_COMPILER_LAUNCHER
@@ -81,8 +90,14 @@ endmacro()
 # Report the directory below which ccache should write paths relative to the compile's working
 # directory. It covers the source tree and the build tree, because generated headers put the
 # build tree on the include path. A filesystem root would also cover the compiler and the system
-# headers, so it does not qualify, and the build tree is then left out.
+# headers, so it does not qualify, and the build tree is then left out. The project can name another
+# one, which REPRODUCIBLE needs to know even if there is no cache.
 function(_targets_cache_base_dir out)
+  set(chosen "${_targets_${CMAKE_BINARY_DIR}_CACHE_BASE_DIR}")
+  if(chosen)
+    set(${out} "${chosen}" PARENT_SCOPE)
+    return()
+  endif()
   set(${out} "${CMAKE_SOURCE_DIR}" PARENT_SCOPE)
   set(dir "${CMAKE_SOURCE_DIR}")
   cmake_path(GET dir RELATIVE_PART below_root)
@@ -237,15 +252,17 @@ function(targets_enable_compiler_cache)
   endif()
 
   # The options that map paths for REPRODUCIBLE name the directories that they take out of the
-  # result, so they must not tell two checkouts apart. Those of the project itself count. ccache
-  # splits the list at spaces, and takes a star for the rest of an option.
-  _targets_setting(reproducible REPRODUCIBLE OFF)
+  # result, so they must not tell two checkouts apart. ccache never looks at those of GCC and Clang.
+  # Those of the project itself are spelled /pathmap: and count.
   set(ignored "")
-  if(reproducible)
-    _targets_path_maps(maps)
-    list(TRANSFORM maps REPLACE " .*" "*")
-    list(JOIN maps " " ignored)
+  if(MSVC)
+    set(ignored "-pathmap:*")
   endif()
+  # The names that the options give do count. They depend on where the build tree is, seen from the
+  # sources: a library can be built by itself and as a part of something bigger.
+  _targets_path_names(names "${CMAKE_BINARY_DIR}")
+  list(FILTER names EXCLUDE REGEX "^(/|[A-Za-z]:|//)")
+  string(MD5 namespace "${names}")
 
   # hash_dir keeps the working directory out of the hash. ccache otherwise adds it whenever a
   # compile writes debug information, and no two checkouts have the same one.
@@ -257,7 +274,8 @@ function(targets_enable_compiler_cache)
       "targets_enable_compiler_cache: ccache ${version} can give a checkout an object that was "
       "compiled from the headers of another, so this build tree shares its entries with no "
       "other. Install ccache 4.14 or later to share them.")
-    set(launcher "${program}" "namespace=${CMAKE_BINARY_DIR}" "hash_dir=false")
+    set(launcher "${program}" "hash_dir=false")
+    set(namespace "${CMAKE_BINARY_DIR}")
   elseif(version VERSION_GREATER_EQUAL 4.8)
     set(launcher "${program}" "base_dir=${base_dir}" "hash_dir=false")
   else()
@@ -266,10 +284,13 @@ function(targets_enable_compiler_cache)
     if(ignored)
       list(APPEND launcher "CCACHE_IGNOREOPTIONS=${ignored}")
     endif()
-    list(APPEND launcher "${program}")
+    list(APPEND launcher "CCACHE_NAMESPACE=${namespace}" "${program}")
   endif()
-  if(ignored AND version VERSION_GREATER_EQUAL 4.8)
-    list(APPEND launcher "ignore_options=${ignored}")
+  if(version VERSION_GREATER_EQUAL 4.8)
+    list(APPEND launcher "namespace=${namespace}")
+    if(ignored)
+      list(APPEND launcher "ignore_options=${ignored}")
+    endif()
   endif()
 
   # The cache entries show what is in use, and tell a later configure what to replace. An embedded

@@ -57,7 +57,7 @@ elseif(SCENARIO STREQUAL "warnings_strict")
   cpp_library(TARGET HygieneWarn WARNINGS strict SOURCE_DIR "${CMAKE_CURRENT_BINARY_DIR}" SOURCES "${_src}")
   _get_opts(_copts HygieneWarn COMPILE_OPTIONS)
   foreach(_expected
-      "$<$<CXX_COMPILER_ID:MSVC>:/W4>"
+      "$<$<AND:$<CXX_COMPILER_ID:MSVC>,$<COMPILE_LANGUAGE:C,CXX>>:/W4>"
       "$<$<CXX_COMPILER_ID:GNU,Clang,AppleClang>:-Wall>"
       "$<$<CXX_COMPILER_ID:GNU,Clang,AppleClang>:-Wextra>"
       "$<$<CXX_COMPILER_ID:GNU,Clang,AppleClang>:-Wpedantic>")
@@ -71,7 +71,7 @@ elseif(SCENARIO STREQUAL "warnings_off")
   cpp_library(TARGET HygieneWarnOff WARNINGS off SOURCE_DIR "${CMAKE_CURRENT_BINARY_DIR}" SOURCES "${_src}")
   _get_opts(_copts HygieneWarnOff COMPILE_OPTIONS)
   foreach(_expected
-      "$<$<CXX_COMPILER_ID:MSVC>:/W0>"
+      "$<$<AND:$<CXX_COMPILER_ID:MSVC>,$<COMPILE_LANGUAGE:C,CXX>>:/W0>"
       "$<$<CXX_COMPILER_ID:GNU,Clang,AppleClang>:-w>")
     if(NOT "${_expected}" IN_LIST _copts)
       message(FATAL_ERROR "warnings_off: expected '${_expected}' in COMPILE_OPTIONS: ${_copts}")
@@ -88,7 +88,7 @@ elseif(SCENARIO STREQUAL "werror")
   cpp_library(TARGET HygieneWerror WERROR SOURCE_DIR "${CMAKE_CURRENT_BINARY_DIR}" SOURCES "${_src}")
   _get_opts(_copts HygieneWerror COMPILE_OPTIONS)
   foreach(_expected
-      "$<$<CXX_COMPILER_ID:MSVC>:/WX>"
+      "$<$<AND:$<CXX_COMPILER_ID:MSVC>,$<COMPILE_LANGUAGE:C,CXX>>:/WX>"
       "$<$<CXX_COMPILER_ID:GNU,Clang,AppleClang>:-Werror>")
     if(NOT "${_expected}" IN_LIST _copts)
       message(FATAL_ERROR "werror: expected '${_expected}' in COMPILE_OPTIONS: ${_copts}")
@@ -116,7 +116,7 @@ elseif(SCENARIO STREQUAL "sanitizers")
   endif()
   # MSVC: only the address sanitizer, compile-only, and gated to non-Debug configs (Debug's
   # /RTC1 is incompatible with /fsanitize=address).
-  if(NOT "$<$<AND:$<CXX_COMPILER_ID:MSVC>,$<NOT:$<CONFIG:Debug>>>:/fsanitize=address>" IN_LIST _copts)
+  if(NOT "$<$<AND:$<AND:$<CXX_COMPILER_ID:MSVC>,$<COMPILE_LANGUAGE:C,CXX>>,$<NOT:$<CONFIG:Debug>>>:/fsanitize=address>" IN_LIST _copts)
     message(FATAL_ERROR "sanitizers: expected non-Debug-gated MSVC /fsanitize=address in COMPILE_OPTIONS: ${_copts}")
   endif()
   message(FATAL_ERROR "SANITIZERS_OK: sanitizers on compile+link (GCC/Clang) and MSVC ASan")
@@ -150,9 +150,9 @@ elseif(SCENARIO STREQUAL "header_only")
     WERROR)
   _get_opts(_copts HygieneHeaderOnly COMPILE_OPTIONS)
   foreach(_expected
-      "$<$<CXX_COMPILER_ID:MSVC>:/W4>"
+      "$<$<AND:$<CXX_COMPILER_ID:MSVC>,$<COMPILE_LANGUAGE:C,CXX>>:/W4>"
       "$<$<CXX_COMPILER_ID:GNU,Clang,AppleClang>:-Wall>"
-      "$<$<CXX_COMPILER_ID:MSVC>:/WX>"
+      "$<$<AND:$<CXX_COMPILER_ID:MSVC>,$<COMPILE_LANGUAGE:C,CXX>>:/WX>"
       "$<$<CXX_COMPILER_ID:GNU,Clang,AppleClang>:-Werror>")
     if(NOT "${_expected}" IN_LIST _copts)
       message(FATAL_ERROR "header_only: expected '${_expected}' in COMPILE_OPTIONS: ${_copts}")

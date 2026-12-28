@@ -2,7 +2,10 @@
 
 #include <string>
 
+#include "build_info.h"
+#include "external.h"
 #include "generated.h"
+#include "made.h"
 
 namespace {
 struct Local {
@@ -12,4 +15,7 @@ struct Local {
 }  // namespace
 
 const char* library() { return Local().text.empty() ? "" : __FILE__; }
-const char* included() { return generated(); }
+const char* included(int number) {
+  const char* names[] = {generated(), made(), build_info(), external()};
+  return names[number];
+}

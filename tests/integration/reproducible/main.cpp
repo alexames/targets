@@ -6,5 +6,7 @@ const char* shared();
 const char* sharedIncluded();
 
 int main() {
-  std::printf("%s\n%s\n%s\n%s\n", library(), included(), shared(), sharedIncluded());
+  std::printf("%s\n", library());
+  for (int number = 0; number < 4; ++number) std::printf("%s\n", included(number));
+  std::printf("%s\n%s\n", shared(), sharedIncluded());
 }

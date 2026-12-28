@@ -30,7 +30,8 @@ function(assert_no_launcher CONTEXT)
 endfunction()
 
 # Assert that both launchers are exactly the arguments after CONTEXT, which names the scenario
-# in the diagnostic. Fails outright unless the generator runs launchers, so a scenario using
+# in the diagnostic. <layout> stands for a namespace that depends on where the build tree is, seen
+# from the sources. Fails outright unless the generator runs launchers, so a scenario using
 # this must select Ninja or a Makefile generator.
 function(assert_exact_launcher CONTEXT)
   if(NOT CMAKE_GENERATOR MATCHES "Makefiles|Ninja")
@@ -39,9 +40,15 @@ function(assert_exact_launcher CONTEXT)
       "this scenario cannot assert that one was set")
   endif()
   foreach(variable CMAKE_C_COMPILER_LAUNCHER CMAKE_CXX_COMPILER_LAUNCHER)
-    if(NOT "${${variable}}" STREQUAL "${ARGN}" OR NOT "$CACHE{${variable}}" STREQUAL "${ARGN}")
+    set(launcher "${${variable}}")
+    set(cached "$CACHE{${variable}}")
+    foreach(value launcher cached)
+      string(REGEX REPLACE "(NAMESPACE|namespace)=[0-9a-f]+(;|$)" "\\1=<layout>\\2" ${value}
+        "${${value}}")
+    endforeach()
+    if(NOT launcher STREQUAL "${ARGN}" OR NOT cached STREQUAL "${ARGN}")
       message(FATAL_ERROR
-        "${CONTEXT}: ${variable} is '${${variable}}' and '$CACHE{${variable}}' in the cache, "
+        "${CONTEXT}: ${variable} is '${launcher}' and '${cached}' in the cache, "
         "expected '${ARGN}'")
     endif()
   endforeach()
@@ -55,8 +62,8 @@ function(assert_launcher CONTEXT PROGRAM BASE_DIR)
       "${CONTEXT}: TARGETS_COMPILER_CACHE is '${TARGETS_COMPILER_CACHE}', expected "
       "'${PROGRAM}'")
   endif()
-  assert_exact_launcher("${CONTEXT}" "${CMAKE_COMMAND}" -E env
-    "CCACHE_BASEDIR=${BASE_DIR}" "CCACHE_NOHASHDIR=1" "${PROGRAM}")
+  assert_exact_launcher("${CONTEXT}" "${CMAKE_COMMAND}" -E env "CCACHE_BASEDIR=${BASE_DIR}"
+    "CCACHE_NOHASHDIR=1" "CCACHE_NAMESPACE=<layout>" "${PROGRAM}")
 endfunction()
 
 # Write a program into the build tree that reports a ccache version, and return its path.
@@ -116,6 +123,12 @@ elseif(SCENARIO STREQUAL "base_dir")
   get_filename_component(outer_dir "${CMAKE_SOURCE_DIR}" PATH)
   targets_enable_compiler_cache(PROGRAM "${CMAKE_COMMAND}" BASE_DIR "${outer_dir}")
   assert_launcher("base_dir" "${CMAKE_COMMAND}" "${outer_dir}")
+  # The same as a setting of the project, which can be a relative path
+  write_ccache(program bin 4.14)
+  set(_targets_compiler_cache_ccache_sccache "${program}" CACHE FILEPATH "" FORCE)
+  targets_configure(COMPILER_CACHE AUTO CACHE_BASE_DIR ..)
+  assert_exact_launcher("CACHE_BASE_DIR" "${program}" "base_dir=${outer_dir}" "hash_dir=false"
+    "namespace=<layout>")
 
 elseif(SCENARIO STREQUAL "base_dir_case_normalized")
   # The case trap documented on targets_enable_compiler_cache(): an upper-cased path opens
@@ -161,26 +174,77 @@ elseif(SCENARIO STREQUAL "sccache_warning")
 
 elseif(SCENARIO STREQUAL "versions")
   # ccache takes settings as arguments from 4.8 on. With MSVC, 4.12.2 up to 4.14 mixes up the
-  # headers of checkouts that share a base directory, so each build tree keeps to itself.
+  # headers of checkouts that share a base directory, so each build tree keeps to itself. The
+  # directories in the options of REPRODUCIBLE must not count, and with MSVC ccache does not know that.
   foreach(compiler MSVC other)
     set(MSVC OFF)
+    set(old_ignored "")
+    set(ignored "")
     if(compiler STREQUAL "MSVC")
       set(MSVC ON)
+      set(old_ignored "CCACHE_IGNOREOPTIONS=-pathmap:*")
+      set(ignored "ignore_options=-pathmap:*")
     endif()
     foreach(version 3.7.12 4.7.5 4.8 4.9.1 4.12.1 4.12.2 4.13.6 4.14 4.14.1 5.0)
       write_ccache(program "${compiler}/${version}" ${version})
       targets_enable_compiler_cache(PROGRAM "${program}" BASE_DIR "${CMAKE_SOURCE_DIR}")
       if(version VERSION_LESS 4.8)
         set(expected "${CMAKE_COMMAND}" -E env "CCACHE_BASEDIR=${CMAKE_SOURCE_DIR}"
-          "CCACHE_NOHASHDIR=1" "${program}")
+          "CCACHE_NOHASHDIR=1" ${old_ignored} "CCACHE_NAMESPACE=<layout>" "${program}")
       elseif(MSVC AND version MATCHES "^4[.]1(2[.]2|3)")
-        set(expected "${program}" "namespace=${CMAKE_BINARY_DIR}" "hash_dir=false")
+        set(expected "${program}" "hash_dir=false" "namespace=${CMAKE_BINARY_DIR}" ${ignored})
       else()
-        set(expected "${program}" "base_dir=${CMAKE_SOURCE_DIR}" "hash_dir=false")
+        set(expected "${program}" "base_dir=${CMAKE_SOURCE_DIR}" "hash_dir=false"
+          "namespace=<layout>" ${ignored})
       endif()
       assert_exact_launcher("ccache ${version} with ${compiler}" ${expected})
     endforeach()
   endforeach()
+
+elseif(SCENARIO STREQUAL "layouts")
+  # Checkouts share their entries if they have their build trees at the same place. An object of a
+  # library that is built by itself names its files in another way than one of a project around it.
+  write_ccache(program bin 4.14)
+  function(namespace_of out source binary)
+    set(CMAKE_SOURCE_DIR "/work/${source}")
+    set(CMAKE_BINARY_DIR "/work/${binary}")
+    targets_enable_compiler_cache(PROGRAM "${program}")
+    if(NOT CMAKE_CXX_COMPILER_LAUNCHER MATCHES "namespace=([0-9a-f]+)")
+      message(FATAL_ERROR "layouts: ${CMAKE_CXX_COMPILER_LAUNCHER}")
+    endif()
+    set(${out} "${CMAKE_MATCH_1}" PARENT_SCOPE)
+  endfunction()
+  namespace_of(one one one/build)
+  namespace_of(two two two/out)
+  namespace_of(beside two two-build)
+  namespace_of(whole engine engine/build)
+  namespace_of(part engine/libs/core engine/build-core)
+  if(NOT one STREQUAL two OR NOT one STREQUAL whole)
+    message(FATAL_ERROR "layouts: the build trees of ${one}, ${two} and ${whole} share nothing")
+  endif()
+  if(one STREQUAL beside OR whole STREQUAL part)
+    message(FATAL_ERROR "layouts: different places share ${one} or ${whole}")
+  endif()
+
+elseif(SCENARIO STREQUAL "former")
+  # A project that has given up its compiler cache gets rid of the launcher in the build tree. It
+  # does not call the rule any more, so that happens when it loads the module.
+  if(step STREQUAL "first")
+    write_ccache(program bin 4.14)
+    targets_enable_compiler_cache(PROGRAM "${program}")
+  elseif(step STREQUAL "second")
+    assert_no_launcher("former")
+  else()
+    foreach(step first second)
+      execute_process(COMMAND "${CMAKE_COMMAND}" -G "${CMAKE_GENERATOR}"
+        "-DCMAKE_MAKE_PROGRAM=${CMAKE_MAKE_PROGRAM}" -DSCENARIO=former -Dstep=${step}
+        -S "${CMAKE_CURRENT_LIST_DIR}" -B "${CMAKE_BINARY_DIR}/tree"
+        RESULT_VARIABLE result OUTPUT_VARIABLE printed ERROR_VARIABLE printed)
+      if(result OR (step STREQUAL "first" AND NOT printed MATCHES "namespace="))
+        message(FATAL_ERROR "former, ${step} step: ${printed}")
+      endif()
+    endforeach()
+  endif()
 
 elseif(SCENARIO STREQUAL "modes")
   # A later configure of the same build tree starts with the cache entries of the previous
