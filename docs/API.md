@@ -98,13 +98,13 @@ cpp_library(
 | `STATIC`, `SHARED`, `OBJECT`, `INTERFACE` | The kind of library. Default: `STATIC`. An `INTERFACE` library has nothing to compile and no `PRIVATE` part. |
 | `SOURCES` | All files of the library, headers too. `PUBLIC` files are for others to include, `PRIVATE` ones are its own. See [files](#files-of-a-target). |
 | `DEPENDENCIES` | Libraries to link: names, [labels](#labels-and-directories) and targets of packages. `PUBLIC` for those that a `PUBLIC` header includes. |
-| `DATA` | Files, folders and [rules](GENERATED_FILES.md) that programs need when they run. They are copied beside the library and [kept up to date](#targets_resources). |
+| `DATA` | Files, folders and [rules](GENERATED_FILES.md) that programs need when they run. They are copied beside the library and [kept up to date](#targets_resources), and do not follow the library to the programs that link it. What a program reads belongs into its own `DATA`. |
 
 | How to compile it | |
 | --- | --- |
 | `INCLUDES` | Further include directories. `HEADER_DIR` and `SOURCE_DIR` are there already. |
 | `DEFINITIONS` | Preprocessor definitions, such as `NAME` or `NAME=1`. |
-| `COPTS`, `LINKOPTS` | Options for the compiler and the linker. |
+| `COPTS`, `LINKOPTS` | Options for the compiler and the linker. `PRIVATE` linker options of a static library have no effect, because only what links it runs a linker. |
 | `COMPILE_FEATURES` | Names for `target_compile_features()`, such as `cxx_std_20`. A `PUBLIC` one makes consumers use at least that standard. |
 | `CXX_STANDARD` | Default: that of the [project](#project-settings), then `CMAKE_CXX_STANDARD`, then 23. |
 | `WARNINGS`, `WERROR`, `SANITIZERS`, `LTO` | See [warnings, sanitizers and LTO](#warnings-sanitizers-and-lto). |
@@ -310,8 +310,9 @@ flatbuffer_cpp_library(
 | `BINARY_SCHEMAS_DIR` | Where the binary schemas (`.bfbs`) go. Default: `flatbuffers` in the build directory of the project. The property `FLATBUFFERS_BINARY_SCHEMAS` of the target lists them. |
 | `BINARY_SCHEMA_FLAGS` | Flags for the binary schemas, such as `--bfbs-builtins`. |
 
-`flatc` and the runtime library come from `find_package(flatbuffers CONFIG)`. If the package has no
-`flatc`, set `FLATBUFFERS_FLATC_EXECUTABLE` to its path.
+`flatc` and the runtime library come from `find_package(flatbuffers CONFIG)`. Debian and Ubuntu call the
+package `FlatBuffers`, and `find_package(FlatBuffers NAMES flatbuffers FlatBuffers CONFIG)` finds either
+one. If the package has no `flatc`, set `FLATBUFFERS_FLATC_EXECUTABLE` to its path.
 
 ### `protobuf_cpp_library()` / `grpc_cpp_library()`
 
@@ -485,7 +486,8 @@ Every setting is optional. A switch stands alone, or takes `ON` or `OFF`.
 | --- | --- | --- |
 | `CXX_STANDARD` | `CMAKE_CXX_STANDARD`, or else 23 | |
 | `DEFINITIONS`, `COPTS`, `LINKOPTS` | | Private to each target, ahead of its own. |
-| `WARNINGS`, `WERROR`, `SANITIZERS`, `LTO` | off | See [warnings, sanitizers and LTO](#warnings-sanitizers-and-lto). |
+| `WARNINGS` | `default` | See [warnings, sanitizers and LTO](#warnings-sanitizers-and-lto). |
+| `WERROR`, `SANITIZERS`, `LTO` | off | The same. |
 | `POSITION_INDEPENDENT_CODE` | that of CMake | |
 | `REPRODUCIBLE` | off | See [reproducible builds](#reproducible-builds). |
 | `EDIT_AND_CONTINUE` | on | [`/ZI` for Debug builds with MSVC](#msvc-compiler-flags). |
@@ -533,8 +535,8 @@ directories below `SOURCE_ROOT`, and the name of the target.
 | `Source/Audio/Codecs` | `TARGET Ogg` | `Engine::Audio::Codecs::Ogg` |
 
 A label under `DEPENDENCIES`, or among the files or targets of another rule, imports the directory
-that it names, so nobody has to keep `add_subdirectory()` calls in order. A cycle between directories
-is an error. Within one `CMakeLists.txt`, declare a target before you use it.
+that it names, so nobody has to keep `add_subdirectory()` calls in order. Two directories cannot
+import each other. Within one `CMakeLists.txt`, declare a target before you use it.
 
 The name of the project is that of the enclosing `project()`, not of the top-level one. A project
 keeps its labels when another one embeds it.
@@ -546,7 +548,8 @@ keeps its labels when another one embeds it.
 | `import_subdirectory(<dir>)` | Import one directory, relative to `SOURCE_ROOT`, unless that has happened. |
 | `import_dependencies(<target> "<label>;...")` | Import what these labels name. The rules call it for you. |
 
-`find_targets()` adds directories anywhere, in no particular order, and can look for another file:
+`find_targets()` adds all directories below `DIRECTORY` that have a `CMakeLists.txt`, in no particular
+order. With `NAME`, it adds only those that also have a file of that name:
 
 ```cmake
 find_targets(
@@ -739,7 +742,8 @@ reason. So Targets checks every `#include` of a file in the project:
 A violation is an error that names the file, the line, and the target to depend on. The check has
 two parts. Before a target compiles, a scan reads its files and reports every include that breaks a
 rule, also in inactive `#if` branches. Then a compiler launcher follows each compile, which finds
-names that a macro puts together. **Visual Studio and Xcode run no launchers, and rely on the scan.**
+names that a macro puts together. This second part needs Ninja, or Makefiles with GCC or Clang. **All
+other builds rely on the scan**, such as those of Visual Studio, Xcode, NMake and clang-cl.
 
 `cmake --build build --target targets_audit --config Release` checks all targets at once. Generate
 missing files first.
@@ -789,8 +793,8 @@ programs find their libraries where they were built.
 
 ### Warnings, sanitizers and LTO
 
-All of these are off by default. Use them for one target, or for all of a project with
-[`targets_configure()`](#project-settings).
+By default, nothing of this is on, and compilers give the warnings that they always give. Use these
+arguments for one target, or for all of a project with [`targets_configure()`](#project-settings).
 
 | Argument | MSVC | GCC and Clang |
 | --- | --- | --- |
@@ -804,7 +808,8 @@ All of these are off by default. Use them for one target, or for all of a projec
 - MSVC has only the address sanitizer. It does not work with the runtime checks of Debug builds, so
   use RelWithDebInfo. Other sanitizers are left out with a warning.
 - `LTO` is left out with a warning if the compiler does not support it.
-- Generated code gets no warnings, because nobody can fix it.
+- What the schema rules and `embed_binary()` generate gets no warnings, because nobody can fix it. A
+  library with files of a `genrule()` is like any other. Give it `WARNINGS default` if they need that.
 
 ### MSVC compiler flags
 
@@ -954,7 +959,7 @@ cd build && cpack -C Release                          # Engine-<version>-<system
 ```
 
 [Installing & exporting libraries](#installing--exporting-libraries) lists which files go where, and
-how another project uses the libraries. [`examples/packaging`](../examples/packaging) is a small
+how another project uses the libraries. [`examples/packaging`](https://github.com/alexames/targets/tree/main/examples/packaging) is a small
 project to start from.
 
 ### `targets_package()`
@@ -1112,7 +1117,7 @@ Stops if something is wrong with the whole project:
 
 | Argument | Stops if |
 | --- | --- |
-| `NO_CYCLES` | targets link each other in a circle. CMake allows this for static libraries. |
+| `NO_CYCLES` | targets link each other in a circle, and not all of them are static libraries, for which CMake allows this. |
 | `NO_TEST_DEPENDENCIES` | a library or program links a test |
 | `NO_UNRESOLVED_DEPENDENCIES` | a label under `DEPENDENCIES` names no target |
 | `NO_ABSOLUTE_INSTALL_PATHS` | an installed library refers to a folder or a file of this computer |

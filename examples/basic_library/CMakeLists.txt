@@ -16,11 +16,7 @@ cpp_library(
             mathlib/calculator.h
         PRIVATE
             src/calculator.cpp
-    INCLUDES
-        PUBLIC
-            include/
-    HEADER_DIR
-        ${CMAKE_CURRENT_SOURCE_DIR}/include
+    HEADER_DIR include
     CXX_STANDARD 17
     VERSION ${PROJECT_VERSION}
     SOVERSION 1

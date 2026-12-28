@@ -54,7 +54,8 @@ configure_package_config_file(
     "${CMAKE_CURRENT_BINARY_DIR}/TargetsConfig.cmake"
     INSTALL_DESTINATION share/targets
 )
-# Before 1.0, a new minor version may break the projects that use the rules.
+# Before 1.0, a new minor version can break projects. It is found all the same: most of them build
+# with it as they are, and the others get a message that names the call to change.
 write_basic_package_version_file(
     "${CMAKE_CURRENT_BINARY_DIR}/TargetsConfigVersion.cmake"
     VERSION ${PROJECT_VERSION}
@@ -75,6 +76,8 @@ install(
     DESTINATION share/targets
 )
 
+# The documentation links to these two files.
+install(FILES README.md CHANGELOG.md DESTINATION share/targets)
 install(DIRECTORY docs skills DESTINATION share/targets)
 install(DIRECTORY tools/ DESTINATION share/targets/tools
   FILES_MATCHING PATTERN "*.py" PATTERN "test_*" EXCLUDE PATTERN "__pycache__" EXCLUDE)

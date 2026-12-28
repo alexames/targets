@@ -35,7 +35,8 @@ A switch stands alone, or takes `ON` or `OFF`. All are optional.
 | `DEPENDENCIES "<package> <arguments>"...` | | `find_package(... REQUIRED)` for each |
 | `CXX_STANDARD <n>` | `CMAKE_CXX_STANDARD`, else 23 | |
 | `DEFINITIONS`, `COPTS`, `LINKOPTS` | | For each target, as `PRIVATE` |
-| `WARNINGS <off\|default\|strict>`, `WERROR` | off | |
+| `WARNINGS <off\|default\|strict>` | `default` | Those that the compiler always gives |
+| `WERROR` | off | |
 | `SANITIZERS <name>...`, `LTO` | off | |
 | `REPRODUCIBLE` | off | Same sources, same bytes, in any folder |
 | `COMPILER_CACHE <OFF\|AUTO\|REQUIRED>` | | ccache or sccache. Needs Ninja or Makefiles. |
@@ -49,7 +50,8 @@ A switch stands alone, or takes `ON` or `OFF`. All are optional.
 - An argument of a rule overrides the setting: `CXX_STANDARD 17`, `NO_WERROR`, `NO_LTO`, `NO_PIC`,
   `WARNINGS default`, `SANITIZERS OFF`, or `NO_DEFAULT_FLAGS` for all options.
 - `cmake -DTARGETS_<SETTING>=<value>` overrides it for one build directory, for example
-  `-DTARGETS_SANITIZERS=address`. Prefer this to a change of the file for an experiment.
+  `-DTARGETS_SANITIZERS=address`. Prefer this to a change of the file for an experiment. It works for the
+  compiling settings, `HEADER_DIR`, `INCLUDE_CHECKS` and `STAGE_RUNTIME_DLLS`.
 - A project that is embedded in another one keeps its own settings.
 - All lists accept platform keywords.
 

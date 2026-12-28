@@ -33,7 +33,7 @@ two generated `.cpp` files, and everything that links `Names` can include `color
 - A result that is equal to the previous one keeps its time, so with Ninja nothing that uses it is
   rebuilt.
 
-[`examples/generated_files`](../examples/generated_files) is a small project to start from.
+[`examples/generated_files`](https://github.com/alexames/targets/tree/main/examples/generated_files) is a small project to start from.
 
 ## Contents
 
@@ -75,7 +75,7 @@ two generated `.cpp` files, and everything that links `Names` can include `color
 | `TOOL` | Runs |
 | --- | --- |
 | `make_enum.py` | The script, with the Python that builds use (`TARGETS_PYTHON`). |
-| `make_enum.cmake` | The script, with `cmake -P`. `-D` arguments come before the script, as CMake wants them. |
+| `make_enum.cmake` | The script, with `cmake -P`. `-DNAME=value` among the `ARGUMENTS` sets a variable. The first of the others is `CMAKE_ARGV4`, or one number higher for each `-D`. |
 | `Compiler` | A program that the project builds, such as a `cpp_binary()`. It is built first. |
 | `flatbuffers::flatc` | A program that a package provides. |
 | `node make_enum.js` | An interpreter and its script. |
@@ -116,9 +116,9 @@ file their own names.
 | `<OUTPUT>` | The only file of `OUTPUTS` | `ARGUMENTS`, `ENVIRONMENT` |
 | `<OUTPUTS>` | Each file of `OUTPUTS`. The argument is repeated for each | `ARGUMENTS` |
 | `<OUTPUT_DIRECTORY>` | The only folder of `OUTPUT_DIRECTORIES` | `ARGUMENTS`, `ENVIRONMENT` |
-| `<NAME>` | Name of the current file, such as `color.txt` | everywhere |
-| `<STEM>` | The name without its last extension, such as `color` | everywhere |
-| `<DIRECTORY>` | Its folder, relative to the directory of the rule, or `.` | everywhere |
+| `<NAME>` | Name of the current file, such as `color.txt` | `ARGUMENTS`, `ENVIRONMENT`, outputs |
+| `<STEM>` | The name without its last extension, such as `color` | `ARGUMENTS`, `ENVIRONMENT`, outputs |
+| `<DIRECTORY>` | Its folder, relative to the directory of the rule, or `.` | `ARGUMENTS`, `ENVIRONMENT`, outputs |
 | `<DEPFILE>` | Where to write down what the tool read | `ARGUMENTS`, `ENVIRONMENT` |
 
 `<INPUTS>` can be part of an argument: `--file=<INPUTS>` becomes `--file=a.txt --file=b.txt`.
@@ -329,7 +329,7 @@ The rules find files where the function is called, so name the script by its ful
 | `cmd` | `ARGUMENTS`. There is no shell. For pipes and loops, write a script. |
 | `$<`, `$(SRCS)` | `<INPUT>`, `<INPUTS>` |
 | `$@`, `$(OUTS)` | `<OUTPUT>`, `<OUTPUTS>` |
-| `$(@D)`, `$(RULEDIR)` | `<OUTPUT_DIRECTORY>`, `"${CMAKE_CURRENT_BINARY_DIR}"` |
+| `$(@D)`, `$(RULEDIR)` | `"${CMAKE_CURRENT_BINARY_DIR}"`. For a directory as output, `<OUTPUT_DIRECTORY>`. |
 | `$(location x)` | The full path of the file, or `$<TARGET_FILE:x>` for a program |
 | `local = True` | `LOCAL` |
 

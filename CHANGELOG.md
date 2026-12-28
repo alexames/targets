@@ -19,7 +19,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `targets_configure` covers every project setting: `HEADER_DIR`, `DEFINITIONS`, `COPTS`,
   `LINKOPTS`, `DEPENDENCIES`, `EDIT_AND_CONTINUE`, `SCAN_FOR_MODULES`, `INCLUDE_CHECKS`,
   `TEST_FRAMEWORK` and `CACHE_BASE_DIR` are new. Switches take an optional `ON` or `OFF`, and
-  `-DTARGETS_<setting>` overrides a setting for one build tree (#158).
+  `-DTARGETS_<setting>` overrides those for compiling, and some others, for one build tree (#158).
 - `targets_configure(REPRODUCIBLE)` makes builds repeatable, also in another folder (#163).
 - `flatbuffer_cpp_library`, `protobuf_cpp_library`, `grpc_cpp_library` and `embed_binary` accept
   the names of rules that make their files (#155).

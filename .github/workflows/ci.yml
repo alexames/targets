@@ -10,10 +10,9 @@ on:
 permissions:
   contents: read
 
-# A push to a pull request ends the run of the commit before it. Each commit of a branch above has
-# a run of its own.
+# A push to a pull request ends the run of the commit before it. All other runs are independent.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.sha }}
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
   cancel-in-progress: true
 
 jobs:
@@ -99,7 +98,8 @@ jobs:
 
   minimum-versions:
     name: Run test suite with CMake 3.20 and Python 3.8
-    runs-on: ubuntu-latest
+    # setup-python has no Python 3.8 for later versions.
+    runs-on: ubuntu-24.04
 
     steps:
       - name: Checkout repository
@@ -161,7 +161,11 @@ jobs:
         shell: bash
         run: |
           cmake -B build -S . -DTARGETS_BUILD_TESTS=ON -DTARGETS_BUILD_EXAMPLES=OFF
-          ctest --test-dir build --output-on-failure --parallel 4
+          ctest --test-dir build --output-on-failure --parallel 4 2>&1 | tee suite.log
+          if grep -F '***Skipped' suite.log; then
+            echo "This runner skipped the tests above."
+            exit 1
+          fi
 
   real-tools:
     name: Use real schema compilers and Google Test
@@ -349,8 +353,9 @@ jobs:
       # that only include(Targets) and call the rules -- no external dependencies, so no
       # vcpkg toolchain is needed. The scenarios that enable CXX are covered by each runner's
       # default compiler (gcc/clang/MSVC). Examples are OFF here: they are built and run by
-      # the build-examples job. The real-tools job covers the packages that the tests replace. The build tree is shallow (repo-relative "build"), avoiding
-      # the deep-path MSVC FileTracker compiler-detection failures seen under long temp paths.
+      # the build-examples job. The real-tools job covers the packages that the tests replace. The
+      # build tree is shallow (repo-relative "build"), avoiding the deep-path MSVC FileTracker
+      # compiler-detection failures seen under long temp paths.
       - name: Configure with tests enabled
         run: cmake -B build -S . -DTARGETS_BUILD_TESTS=ON -DTARGETS_BUILD_EXAMPLES=OFF
 

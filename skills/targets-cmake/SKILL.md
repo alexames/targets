@@ -57,7 +57,9 @@ cpp_library(
 Further arguments with `PUBLIC` and `PRIVATE`: `DEFINITIONS`, `INCLUDES`, `COPTS`, `LINKOPTS`,
 `COMPILE_FEATURES`. Without them: `DATA`, `CXX_STANDARD`, `WARNINGS <off|default|strict>`, `WERROR`,
 `SANITIZERS`, `LTO`, `PRECOMPILE_HEADERS`, `PROPERTIES`, `FOLDER`, and `SHARED` or `INTERFACE` for the kind
-of library. A `SHARED` one needs `EXPORT_HEADER` or `WINDOWS_EXPORT_ALL_SYMBOLS` to work on Windows.
+of library. A `SHARED` one needs `WINDOWS_EXPORT_ALL_SYMBOLS` or `EXPORT_HEADER` to work on Windows. For a
+target `Greeter`, `EXPORT_HEADER` makes `greeter_export.h` with the macro `GREETER_EXPORT`, which goes in front
+of each public class and function.
 
 ## Programs and tests
 

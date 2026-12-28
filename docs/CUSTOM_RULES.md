@@ -3,7 +3,7 @@
 Most rules of your own come down to a [`genrule()`](GENERATED_FILES.md) that makes files and a
 `cpp_library()` that uses them. [Your own rules](GENERATED_FILES.md#your-own-rules) shows how to wrap
 the two in a function. This page is about the rest: a function that creates a native target of a
-kind that Targets does not know. [`examples/custom_rule`](../examples/custom_rule/CMakeLists.txt)
+kind that Targets does not know. [`examples/custom_rule`](https://github.com/alexames/targets/blob/main/examples/custom_rule/CMakeLists.txt)
 is a complete one, for a collection of scripts.
 
 1. Parse with `cmake_parse_arguments(PARSE_ARGV ...)`. Stop on arguments that are left over, before

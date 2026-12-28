@@ -25,11 +25,7 @@ cpp_library(
             widget/widget.h
         PRIVATE
             src/widget.cpp
-    HEADER_DIR
-        ${CMAKE_CURRENT_SOURCE_DIR}/include
-    INCLUDES
-        PUBLIC
-            include/
+    HEADER_DIR include
     CXX_STANDARD 17
     VERSION ${PROJECT_VERSION}
     SOVERSION 1
@@ -45,11 +41,7 @@ cpp_library(
     SOURCES
         PUBLIC
             widget/widget_traits.h
-    HEADER_DIR
-        ${CMAKE_CURRENT_SOURCE_DIR}/include
-    INCLUDES
-        PUBLIC
-            include/
+    HEADER_DIR include
     CXX_STANDARD 17
     INSTALL
     EXPORT WidgetKitTargets

@@ -54,13 +54,17 @@ nothing to compile.
 }
 ```
 
-and the package to `vcpkg.json`:
+and the package to `vcpkg.json`, beside those that your project uses. The example below needs these:
 
 ```json
 {
-  "dependencies": ["targets"]
+  "dependencies": ["targets", "fmt", "gtest"]
 }
 ```
+
+CMake finds them through
+[vcpkg's toolchain file](https://learn.microsoft.com/vcpkg/users/buildsystems/cmake-integration):
+`cmake -S . -B build -DCMAKE_TOOLCHAIN_FILE=<vcpkg>/scripts/buildsystems/vcpkg.cmake`.
 
 The `baseline` decides which version you get. This one selects 0.15.0. For the newest, take the last
 commit of the registry: `git ls-remote https://github.com/alexames/vcpkg-registry HEAD`.
@@ -156,9 +160,11 @@ cpp_binary(
   enough: the directory is added when it is needed, in whatever order.
 - **Includes.** There are no include directories to set. `#include "audio/mixer.h"` works in every
   target that depends on `Mixer`, and [is an error](docs/API.md#declared-build-inputs) in all others.
-- **Platforms.** `WINDOWS`, `LINUX`, `MACOS` and so on [work in every list](docs/API.md#platform-conditional-entries).
-- **Tests** use Google Test, Catch2 or doctest, or just their exit code.
-- **Data** is copied beside the program, so that it finds the files wherever it is started from an IDE.
+- **Platforms.** In a list, `WINDOWS`, `LINUX`, `MACOS` and so on
+  [begin the entries for one platform](docs/API.md#platform-conditional-entries).
+- **Tests** use Google Test, or the [`FRAMEWORK`](docs/API.md#cpp_test) `catch2`, `doctest` or `none`. With
+  `none`, the exit code counts.
+- **Data** is copied beside the program. An IDE starts it there, so that it finds the files.
 
 ## Generate files
 
@@ -237,7 +243,8 @@ Makefiles, because Visual Studio and Xcode do not run compiler launchers. A
 **Generated files** are cached in the same way with `genrule(CACHEABLE)`.
 
 **Reproducible builds.** With [`REPRODUCIBLE`](docs/API.md#reproducible-builds), the same sources give the
-same programs, byte for byte, in whatever folder you build them.
+same programs, byte for byte, in whatever folder you build them with the same compiler. Debug builds of
+MSVC are not covered.
 
 ## Coding agents
 

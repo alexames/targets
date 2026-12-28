@@ -9,7 +9,7 @@
 #
 # Unlike the published registry port (which downloads a pinned release via
 # vcpkg_from_github), this in-repo port builds from the local checkout, which is what you
-# want when consuming it as a development overlay port (see docs/MIGRATION.md).
+# want when consuming it as a development overlay port.
 
 # Scripts-only port: it ships CMake modules under share/targets and installs no headers.
 # Declare the missing include/ directory as intentional so vcpkg's post-build validation

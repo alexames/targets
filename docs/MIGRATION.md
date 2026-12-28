@@ -21,7 +21,8 @@
 | embeds another project that uses Targets | call `targets_configure()` in that project if it needs settings. It does not get yours. |
 | calls `targets_deploy_claude_skills()` | call [`targets_deploy_skills()`](API.md#targets_deploy_skills), which knows more agents. |
 
-Nothing else has to change. These calls and variables became simpler:
+This is all that most projects need. The sections below have the details for generated files and
+packages. These calls and variables became simpler:
 
 | Before | Now |
 | --- | --- |
@@ -105,7 +106,7 @@ Since 0.14.0, every build [checks the declared inputs](API.md#declared-build-inp
 | `TARGETS_SOURCE_DIR` | It still sets where imports start. `targets_configure(SOURCE_ROOT src)` also sets labels and IDE folders, so check the names that other projects use. |
 | `HEADERS`, and `SOURCES` of a library without a keyword | They still work. Use `SOURCES PUBLIC` and `SOURCES PRIVATE`. |
 
-Some words are arguments now: `OBJECT`, `INTERFACE`, `COMPILE_FEATURES`, `NO_DEFAULT_FLAGS`, `NO_WERROR`,
+Some words are arguments now: `OBJECT`, `COMPILE_FEATURES`, `NO_DEFAULT_FLAGS`, `NO_WERROR`,
 `NO_LTO`, `NO_PIC`, `NO_MAIN` and `FRAMEWORK`. If a project has one of them as a value, for example as a
 definition, turn the new arguments off for a directory:
 
@@ -205,8 +206,9 @@ this off.
 | `deps`, `implementation_deps` | `DEPENDENCIES PUBLIC`, `DEPENDENCIES PRIVATE` |
 | `includes`, `strip_include_prefix` | `HEADER_DIR`, or `INCLUDES PUBLIC` for another directory |
 | `defines`, `local_defines` | `DEFINITIONS PUBLIC`, `DEFINITIONS PRIVATE` |
-| `copts`, `linkopts` | `COPTS`, `LINKOPTS` |
-| `data` | `DATA` |
+| `copts` | `COPTS` |
+| `linkopts` | `LINKOPTS`. For a library, `LINKOPTS PUBLIC` reaches the programs that link it. |
+| `data` | `DATA` of the program or test. That of a library does not reach them. |
 | `size`, `timeout`, `tags`, `args` of tests | `SIZE`, `TIMEOUT` in seconds, `LABELS`, `ARGS` |
 | `select()` | [Platform keywords](API.md#platform-conditional-entries) |
 | `genrule` | [`genrule()`](GENERATED_FILES.md#coming-from-bazel-or-from-add_custom_command) |
@@ -221,3 +223,5 @@ this off.
 - `visibility` has no counterpart. Every target can depend on every other.
 - A target can include the headers of its direct dependencies only, as with `layering_check`.
 - Tools run in a private folder, not in a sandbox. Tests run in a folder with their `DATA`.
+- Two directories cannot depend on each other, even if their targets form no circle. Move one of the
+  targets.
