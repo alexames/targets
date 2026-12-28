@@ -57,4 +57,7 @@ if(NOT EXISTS "${root}/shared/tidied")
   message(FATAL_ERROR "CODEGEN_CACHE of targets_configure() was ignored")
 endif()
 probe(off original data include "" -Dfolder=OFF)
+probe(no original data include "" -Dfolder=no)
+probe(false original data include "" "-DTARGETS_CODEGEN_CACHE_DIR=${root}/shared"
+  -DTARGETS_CODEGEN_CACHE=false)
 probe(on original data include "cache hit" -Dfolder=OFF "-DTARGETS_CODEGEN_CACHE=${root}/shared")

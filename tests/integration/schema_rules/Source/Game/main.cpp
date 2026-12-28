@@ -3,10 +3,10 @@
 #include "Game/Player_generated.h"
 #include "Game/player.pb.h"
 #include "Game/v2/Player_generated.h"
+#include "MOTD.h"
 #include "all_bin.h"
 #include "empty_txt.h"
 #include "levels/Level_generated.h"
-#include "motd_txt.h"
 #if SERVICE
 #include "Game/service.grpc.pb.h"
 #endif
@@ -34,6 +34,6 @@ int main() {
   std::printf("%s %d %d %d %d; %d %u; %d; %.*s", service, from_flatbuffers, from_protobuf,
               static_cast<int>(v2::Class::Mage), static_cast<int>(Level::Two),
               static_cast<int>(all_bin_size), sum,
-              static_cast<int>(empty_txt_size), static_cast<int>(motd_txt_size),
-              reinterpret_cast<const char*>(motd_txt_data));
+              static_cast<int>(empty_txt_size), static_cast<int>(MOTD_size),
+              reinterpret_cast<const char*>(MOTD_data));
 }

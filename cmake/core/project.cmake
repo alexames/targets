@@ -34,6 +34,15 @@ function(_targets_is_top_level out)
   endif()
 endfunction()
 
+# Report whether the value of a setting that can also be a path or a mode turns it off.
+function(_targets_is_off out value)
+  string(TOUPPER "${value}" value)
+  set(${out} FALSE PARENT_SCOPE)
+  if(value MATCHES "^(OFF|FALSE|NO|0)$")
+    set(${out} TRUE PARENT_SCOPE)
+  endif()
+endfunction()
+
 # Report what the enclosing project uses for a setting of targets_configure(). A variable named
 # TARGETS_<key>, normally from the command line, wins over the call. ARGN is the default.
 #
@@ -98,6 +107,12 @@ function(targets_configure)
   foreach(key IN LISTS values)
     if("${cfg_${key}}" STREQUAL "")
       unset(cfg_${key})
+    endif()
+  endforeach()
+  foreach(key COMPILER_CACHE CODEGEN_CACHE)
+    _targets_is_off(disabled "${cfg_${key}}")
+    if(disabled)
+      set(cfg_${key} OFF)
     endif()
   endforeach()
   _targets_check(targets_configure cfg ${lists})

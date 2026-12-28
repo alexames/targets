@@ -17,13 +17,13 @@ if(grpc OR NOT protoc)
 endif()
 
 genrule(TARGET AllBytes TOOL all_bytes.py OUTPUTS all.bin ARGUMENTS <OUTPUT>)
-embed_binary(TARGET Assets FILES empty.txt motd.txt AllBytes NAMESPACE game::assets)
+include(data/assets.cmake)
 
 cpp_binary(TARGET Game SOURCES main.cpp
   DEFINITIONS "FLATC=$<BOOL:${flatc}>" "PROTOC=$<BOOL:${protoc}>"
     "SERVICE=$<BOOL:${service}>"
   DEPENDENCIES GameSchemas SchemaRules::Game::LevelSchemas SchemaRules::Game::GameProtos
-    SchemaRules::Game::Assets ${service})
+    Assets ${service})
 file(GENERATE OUTPUT "${PROJECT_BINARY_DIR}/game-$<CONFIG>" CONTENT "$<TARGET_FILE:Game>")
 file(GENERATE OUTPUT "${PROJECT_BINARY_DIR}/binaries.txt"
   CONTENT "$<TARGET_PROPERTY:GameSchemas,FLATBUFFERS_BINARY_SCHEMAS>")
