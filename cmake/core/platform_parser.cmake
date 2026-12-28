@@ -1,6 +1,6 @@
-# Helpers for filtering argument lists by build platform. Used by cpp_target to support
-# platform-conditional SOURCES, HEADERS, INCLUDES, DEFINITIONS, DEPENDENCIES, COPTS, LINKOPTS
-# and DATA.
+# Helpers for filtering argument lists by build platform. The rules apply them to every list of
+# files, folders, options, definitions, packages and targets. Lists that can hold any words, such
+# as LABELS or the arguments of a program, stay as they are.
 
 include_guard(GLOBAL)
 
@@ -100,6 +100,17 @@ function(_targets_parse_platforms_for OUT_VAR PLATFORM)
   set(${OUT_VAR} "${_result}" PARENT_SCOPE)
   set(${OUT_VAR}_OTHER "${_other}" PARENT_SCOPE)
 endfunction()
+
+# Filter the lists <PREFIX>_<KEYWORD> of the calling function for each KEYWORD in ARGN. A list
+# without any of the platform words is left alone.
+macro(_targets_pick_platforms PREFIX)
+  foreach(_targets_key ${ARGN})
+    if("${${PREFIX}_${_targets_key}}" MATCHES
+       "(^|;)(WINDOWS|LINUX|MACOS|ANDROID|EMSCRIPTEN|DEFAULT|LITERAL)(;|$)")
+      _targets_parse_platforms(${PREFIX}_${_targets_key} ${${PREFIX}_${_targets_key}})
+    endif()
+  endforeach()
+endmacro()
 
 # Filter a token list by the current build platform. Convenience wrapper
 # around _targets_parse_platforms_for.

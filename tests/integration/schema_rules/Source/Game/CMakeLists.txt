@@ -4,7 +4,7 @@ flatbuffer_cpp_library(TARGET GameSchemas SCHEMAS Player.fbs v2/Player.fbs
   DEPENDENCIES SchemaRules::Common::CommonSchemas)
 flatbuffer_cpp_library(TARGET LevelSchemas SCHEMAS schemas/Level.fbs SCHEMA_ROOT_DIR schemas
   INCLUDE_PREFIX levels)
-protobuf_cpp_library(TARGET GameProtos PROTOS player.proto
+protobuf_cpp_library(TARGET GameProtos PROTOS player.proto ANDROID missing.proto
   PROTO_ROOT_DIR "${PROJECT_SOURCE_DIR}/Source"
   DEPENDENCIES SchemaRules::Common::CommonProtos)
 

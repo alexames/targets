@@ -73,6 +73,7 @@ function(_targets_protobuf_cpp_library RULE)
     "${args_UNPARSED_ARGUMENTS}"
     "${args_KEYWORDS_MISSING_VALUES}"
     ${options} ${one_value_args} ${multi_value_args})
+  _targets_pick_platforms(args ${multi_value_args})
   if(NOT args_TARGET)
     message(FATAL_ERROR "${RULE}: TARGET must be provided")
   endif()
@@ -119,7 +120,6 @@ function(_targets_protobuf_cpp_library RULE)
     set(args_PROTO_ROOT_DIR "${CMAKE_CURRENT_LIST_DIR}")
   endif()
   get_filename_component(root "${args_PROTO_ROOT_DIR}" ABSOLUTE BASE_DIR "${CMAKE_CURRENT_LIST_DIR}")
-  _targets_parse_platforms(args_DEPENDENCIES ${args_DEPENDENCIES})
   import_dependencies("${args_TARGET}" "${args_DEPENDENCIES}")
   _targets_declared_files(protos rules "${context}" PROTOS "${args_TARGET}" "[.]proto$"
     ${args_PROTOS})

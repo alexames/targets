@@ -44,6 +44,7 @@ function(embed_binary)
     "${args_UNPARSED_ARGUMENTS}"
     "${args_KEYWORDS_MISSING_VALUES}"
     ${options} ${one_value_args} ${multi_value_args})
+  _targets_pick_platforms(args FILES)
   if(NOT args_TARGET)
     message(FATAL_ERROR "embed_binary: TARGET argument is required")
   endif()

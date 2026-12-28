@@ -25,6 +25,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the names of rules that make their files (#155).
 - `flatbuffer_cpp_library(BINARY_SCHEMA_FLAGS)`, and the property `FLATBUFFERS_BINARY_SCHEMAS` with
   the paths of the binary schemas (#155).
+- Platform keywords such as `WINDOWS` work in every list of files, options, definitions, packages and
+  targets. `PRECOMPILE_HEADERS`, `SANITIZERS`, `SCHEMAS`, `PROTOS`, `FLAGS`, `targets_resources` and
+  `embed_binary` did not know them.
 - `targets_package` describes a whole package: `FILES`, `DIRECTORIES` and the files of rules,
   `INTO <folder>` for where they go, `EXCLUDE` for what to leave out, and `ARCHIVES` for `cpack`.
   `BINARIES` also takes plugins and programs of other packages (#166).

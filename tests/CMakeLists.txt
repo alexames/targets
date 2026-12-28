@@ -1517,6 +1517,10 @@ add_error_test(packaging_errors absolute_library "other.lib among its libraries"
 
 add_test(NAME target_creation COMMAND "${CMAKE_COMMAND}"
   -P "${CMAKE_CURRENT_LIST_DIR}/unit/test_target_creation.cmake")
+add_test(NAME platform_lists COMMAND "${CMAKE_COMMAND}" "-Drepo=${PROJECT_SOURCE_DIR}"
+  "-Dwork=${CMAKE_CURRENT_BINARY_DIR}/platform_lists"
+  -P "${CMAKE_CURRENT_LIST_DIR}/integration/platform_lists/run.cmake")
+
 add_test(NAME schema_rules COMMAND "${CMAKE_COMMAND}" "-Drepo=${PROJECT_SOURCE_DIR}"
   "-Dwork=${CMAKE_CURRENT_BINARY_DIR}/schema_rules"
   -P "${CMAKE_CURRENT_LIST_DIR}/integration/schema_rules/run.cmake")

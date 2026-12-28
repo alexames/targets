@@ -67,7 +67,8 @@ two generated `.cpp` files, and everything that links `Names` can include `color
 | `DEPFILE` | The tool writes down what it read. Needs `LOCAL`. |
 | `ALL` | Make the files in every build, even if no target uses them. |
 
-`TARGET`, `TOOL`, and one of `OUTPUTS` and `OUTPUT_DIRECTORIES` are required.
+`TARGET`, `TOOL`, and one of `OUTPUTS` and `OUTPUT_DIRECTORIES` are required. In all lists but
+`ARGUMENTS`, [platform keywords](API.md#platform-conditional-entries) begin the entries for one platform.
 
 ### The tool
 

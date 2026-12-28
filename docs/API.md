@@ -687,7 +687,8 @@ joins a build unnoticed.
 
 ### Platform-conditional entries
 
-All lists accept entries for some platforms only:
+Every list of files, folders, options, definitions, packages or targets accepts entries for some
+platforms only:
 
 ```cmake
 cpp_library(
@@ -717,6 +718,9 @@ cpp_library(
 - A keyword counts up to the next one, or up to the next `PUBLIC` or `PRIVATE`.
 - To use one of these words as a value, write `LITERAL` ahead of it: `DEFINITIONS PUBLIC LITERAL
   WINDOWS` defines a macro of that name.
+- `PROPERTIES`, `LABELS` and the arguments of a program (`ARGS`, `ARGUMENTS`, `COMMAND`) can contain any
+  words, so they are taken as they are. [`targets_filter_platforms()`](#rules-of-your-own) picks entries
+  for them.
 
 ### Declared build inputs
 

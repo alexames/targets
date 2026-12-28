@@ -67,6 +67,7 @@ function(flatbuffer_cpp_library)
     "${args_UNPARSED_ARGUMENTS}"
     "${args_KEYWORDS_MISSING_VALUES}"
     ${options} ${one_value_args} ${multi_value_args})
+  _targets_pick_platforms(args ${multi_value_args})
   if(NOT args_TARGET)
     message(FATAL_ERROR "flatbuffer_cpp_library: TARGET must be provided")
   endif()
@@ -85,7 +86,9 @@ function(flatbuffer_cpp_library)
     set(flatc flatc)
   else()
     message(FATAL_ERROR
-      "flatbuffer_cpp_library: flatc compiler not found. Please install FlatBuffers.")
+      "flatbuffer_cpp_library: flatc compiler not found. Please install FlatBuffers and call "
+      "find_package(flatbuffers CONFIG), which some Linux distributions call FlatBuffers. Or set "
+      "FLATBUFFERS_FLATC_EXECUTABLE to the path of flatc.")
   endif()
 
   if(NOT args_SCHEMA_ROOT_DIR)
@@ -118,7 +121,6 @@ function(flatbuffer_cpp_library)
     cmake_path(APPEND header_root "${args_INCLUDE_PREFIX}")
   endif()
 
-  _targets_parse_platforms(args_DEPENDENCIES ${args_DEPENDENCIES})
   import_dependencies("${args_TARGET}" "${args_DEPENDENCIES}")
   _targets_declared_files(schemas rules "${context}" SCHEMAS "${args_TARGET}" "[.]fbs$"
     ${args_SCHEMAS})

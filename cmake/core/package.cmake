@@ -46,17 +46,20 @@ endfunction()
 
 # Resolve what the caller lists in <prefix>_FILES, <prefix>_PROGRAMS and <prefix>_DIRECTORIES.
 # This sets kinds, places and sources to lists of the same length, which describe one install
-# rule each, and rules to the targets that make some of the files.
+# rule each, and rules to the targets that make some of the files. ARGN is the keyword that
+# messages name, if it is another one.
 function(_targets_resolve_files prefix files_folder programs_folder)
   foreach(name kinds places sources rules)
     set(${name} "")
   endforeach()
   foreach(kind FILES PROGRAMS DIRECTORIES)
+    set(keyword ${kind} ${ARGN})
+    list(GET keyword -1 keyword)
     set(folder "${files_folder}")
     if(kind STREQUAL "PROGRAMS")
       set(folder "${programs_folder}")
     endif()
-    _targets_split_folders(${kind} "${folder}" ${${prefix}_${kind}})
+    _targets_split_folders(${keyword} "${folder}" ${${prefix}_${kind}})
     foreach(entry folder IN ZIP_LISTS entries folders)
       _targets_find_generator(rule "${package}" "${entry}" "${CMAKE_CURRENT_SOURCE_DIR}")
       if(rule)
@@ -86,19 +89,19 @@ function(_targets_resolve_files prefix files_folder programs_folder)
       endif()
       if(TARGET "${entry}")
         message(FATAL_ERROR
-          "${context} lists the target ${entry} under ${kind}. Programs belong under BINARIES, and "
+          "${context} lists the target ${entry} under ${keyword}. Programs belong under BINARIES, and "
           "libraries under LIBRARIES.")
       endif()
       if(NOT entry MATCHES "[$]<")
         get_filename_component(path "${entry}" ABSOLUTE)
         if(IS_DIRECTORY "${path}" AND NOT kind STREQUAL "DIRECTORIES")
           message(FATAL_ERROR
-            "${context} lists the folder ${entry} under ${kind}. It belongs under DIRECTORIES.")
+            "${context} lists the folder ${entry} under ${keyword}. It belongs under DIRECTORIES.")
         elseif(EXISTS "${path}" AND NOT IS_DIRECTORY "${path}" AND kind STREQUAL "DIRECTORIES")
           message(FATAL_ERROR
             "${context} lists the file ${entry} under DIRECTORIES. It belongs under FILES.")
         elseif(NOT IS_DIRECTORY "${path}")
-          _targets_input_path(path "${context}" ${kind} "${entry}")
+          _targets_input_path(path "${context}" ${keyword} "${entry}")
         endif()
         # As in install(DIRECTORY), a slash at the end leaves the folder itself out.
         if(kind STREQUAL "DIRECTORIES" AND entry MATCHES "[/\\\\]$")
@@ -172,6 +175,7 @@ function(targets_package_files)
   if(NOT f_PACKAGE OR NOT (f_FILES OR f_DIRECTORIES OR f_PROGRAMS))
     message(FATAL_ERROR "targets_package_files requires PACKAGE, and FILES, DIRECTORIES or PROGRAMS")
   endif()
+  _targets_pick_platforms(f EXCLUDE)
   include(GNUInstallDirs)
   set(package "${f_PACKAGE}")
   set(context "targets_package_files: ${package}")
@@ -223,6 +227,9 @@ function(targets_package)
     message(FATAL_ERROR
       "targets_package requires NAME, and LIBRARIES, BINARIES, FILES, PROGRAMS or DIRECTORIES")
   endif()
+  # The rest is filtered along with its folders.
+  _targets_pick_platforms(p LIBRARIES EXCLUDE DEPENDENCIES ARCHIVES RUNTIME_SEARCH_DIRS
+    RUNTIME_EXCLUDE_REGEXES)
   _targets_install_defaults()
   set(package "${p_NAME}")
   set(context "targets_package: ${package}")
@@ -264,7 +271,6 @@ function(targets_package)
   _targets_helper("_targets_package_${package}")
 
   # Find the targets. BINARIES can send a target to several folders.
-  _targets_parse_platforms(p_LIBRARIES ${p_LIBRARIES})
   _targets_split_folders(BINARIES "${CMAKE_INSTALL_BINDIR}" ${p_BINARIES})
   set(labels ${p_LIBRARIES} ${entries})
   list(FILTER labels INCLUDE REGEX "::")
@@ -375,9 +381,11 @@ function(targets_package)
   set(share "${CMAKE_INSTALL_DATADIR}/${package}")
   _targets_resolve_files(p "${share}" "${CMAKE_INSTALL_BINDIR}")
   _targets_install_files("${run}" ${p_EXCLUDE})
-  set(about_FILES ${p_LICENSE} ${p_README})
-  _targets_resolve_files(about "${share}" "")
-  _targets_install_files("${run}")
+  foreach(key LICENSE README)
+    set(about_FILES ${p_${key}})
+    _targets_resolve_files(about "${share}" "" ${key})
+    _targets_install_files("${run}")
+  endforeach()
   # What targets_package_files() left here before this call.
   get_property(count GLOBAL PROPERTY "_targets_waiting_${package}")
   if(count)
@@ -396,7 +404,6 @@ function(targets_package)
     set(p_VERSION "${PROJECT_VERSION}")
   endif()
   if(libraries)
-    _targets_parse_platforms(p_DEPENDENCIES ${p_DEPENDENCIES})
     _targets_find_packages(dependencies
       "Name that package, as in DEPENDENCIES \"<package> CONFIG\"."
       "${p_DEPENDENCIES}" ${libraries})
@@ -453,6 +460,7 @@ function(targets_distribution)
     "NAME;VERSION;VENDOR;DESCRIPTION;LICENSE;README" "COMPONENTS;PACKAGES;GENERATORS")
   _targets_accept_file_names(d "${ARGV}")
   _targets_check(targets_distribution d)
+  _targets_pick_platforms(d COMPONENTS PACKAGES GENERATORS)
   if(NOT d_NAME)
     message(FATAL_ERROR "targets_distribution requires NAME")
   endif()

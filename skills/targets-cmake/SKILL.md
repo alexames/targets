@@ -101,8 +101,9 @@ order. Within one file, declare a target before you use it. Two directories cann
 
 ## Platforms
 
-`WINDOWS`, `LINUX`, `MACOS`, `ANDROID`, `EMSCRIPTEN` and `DEFAULT` (all that the list does not name) work in
-every list, inside of `PUBLIC` or `PRIVATE`:
+`WINDOWS`, `LINUX`, `MACOS`, `ANDROID`, `EMSCRIPTEN` and `DEFAULT` (all that the list does not name) begin the
+entries for one platform, inside of `PUBLIC` or `PRIVATE`. They work in every list of files, options,
+definitions, packages and targets, but not in `PROPERTIES`, `LABELS` and the arguments of programs:
 
 - Write what is for all platforms first.
 - A keyword counts until the next one, or until the next `PUBLIC` or `PRIVATE`.

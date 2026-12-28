@@ -364,6 +364,10 @@ function(_targets_fill OUT_VAR KEYWORD TEXT)
         "${context} has the unknown placeholder <${name}> under ${KEYWORD}. The known ones are "
         "<INPUT>, <INPUTS>, <OUTPUT>, <OUTPUTS>, <OUTPUT_DIRECTORY>, <NAME>, <STEM>, <DIRECTORY> "
         "and <DEPFILE>. To pass the word to the tool, write \$<ANGLE-R> for the closing sign.")
+    elseif(KEYWORD MATCHES "OUTPUT|BYPRODUCTS" AND NOT name MATCHES "^(NAME|STEM|DIRECTORY)$")
+      message(FATAL_ERROR
+        "${context} has <${name}> under ${KEYWORD}. Only <NAME>, <STEM> and <DIRECTORY> can be part "
+        "of the name of a file, as in <STEM>.h.")
     elseif(NOT DEFINED fill_${name})
       message(FATAL_ERROR "${context} has <${name}> under ${KEYWORD}, which needs ${needs_${name}}.")
     endif()
@@ -721,6 +725,7 @@ endfunction()
 function(genrule)
   cmake_parse_arguments(PARSE_ARGV 0 g "LOCAL;DEPFILE;CACHEABLE;ALL" "TARGET;WORKING_DIRECTORY"
     "TOOL;INPUTS;FOR_EACH;OUTPUTS;OUTPUT_DIRECTORIES;BYPRODUCTS;ARGUMENTS;ENVIRONMENT")
+  _targets_pick_platforms(g TOOL INPUTS FOR_EACH OUTPUTS OUTPUT_DIRECTORIES BYPRODUCTS ENVIRONMENT)
   _targets_add_genrule(genrule)
 endfunction()
 

@@ -42,6 +42,7 @@ function(targets_test)
     "NAME;WORKING_DIRECTORY;TIMEOUT;SKIP_RETURN_CODE"
     "COMMAND;LABELS;ENVIRONMENT;RESOURCE_LOCK;FIXTURES_SETUP;FIXTURES_REQUIRED;FIXTURES_CLEANUP;DEPENDENCIES")
   _targets_check(targets_test t)
+  _targets_pick_platforms(t ENVIRONMENT DEPENDENCIES)
   if(NOT t_NAME OR NOT t_COMMAND)
     message(FATAL_ERROR "targets_test requires NAME and COMMAND")
   endif()

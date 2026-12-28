@@ -586,6 +586,7 @@ endmacro()
 # which is what the project calls.
 function(_targets_add_cpp_target rule)
   set(context "${rule}: '${args_TARGET}'")
+  _targets_pick_platforms(args PRECOMPILE_HEADERS SANITIZERS)
 
   _targets_check_args("${rule}"
     "${args_UNPARSED_ARGUMENTS}"
