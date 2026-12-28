@@ -138,18 +138,18 @@ function(_targets_input_path OUT_VAR CONTEXT KEYWORD ENTRY)
   set(${OUT_VAR} "${path}" PARENT_SCOPE)
 endfunction()
 
-# Remember a program that a cached rule runs. Its shared libraries are known when the project is
+# Remember a program that a rule runs. Its shared libraries are known when the project is
 # complete, and are part of what decides whether an earlier result is still right.
 function(_targets_watch_libraries PROGRAM)
-  get_property(planned GLOBAL PROPERTY _targets_cached_programs)
+  get_property(planned GLOBAL PROPERTY _targets_tools)
   if(NOT planned)
     cmake_language(DEFER DIRECTORY "${CMAKE_SOURCE_DIR}" CALL _targets_find_libraries)
   endif()
-  set_property(GLOBAL APPEND PROPERTY _targets_cached_programs "${PROGRAM}")
+  set_property(GLOBAL APPEND PROPERTY _targets_tools "${PROGRAM}")
 endfunction()
 
 function(_targets_find_libraries)
-  get_property(programs GLOBAL PROPERTY _targets_cached_programs)
+  get_property(programs GLOBAL PROPERTY _targets_tools)
   list(REMOVE_DUPLICATES programs)
   foreach(program IN LISTS programs)
     if(NOT TARGET "${program}")
@@ -286,12 +286,10 @@ endfunction()
 # Depend on a program that the project builds or imports. It runs where it is, because it may
 # need the files around it.
 macro(_targets_add_program ITEM)
-  list(APPEND depends "${ITEM}")
-  if(cache)
-    _targets_watch_libraries("${ITEM}")
-    list(APPEND libraries
-      "$<TARGET_GENEX_EVAL:${ITEM},$<TARGET_PROPERTY:${ITEM},TARGETS_RUNTIME_LIBRARIES>>")
-  endif()
+  _targets_watch_libraries("${ITEM}")
+  set(loaded "$<TARGET_GENEX_EVAL:${ITEM},$<TARGET_PROPERTY:${ITEM},TARGETS_RUNTIME_LIBRARIES>>")
+  list(APPEND libraries "${loaded}")
+  list(APPEND depends "${ITEM}" "${loaded}")
 endmacro()
 
 # Resolve the files that KEYWORD lists. This adds to inputs, trees for whole folders, programs

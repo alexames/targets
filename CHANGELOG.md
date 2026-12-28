@@ -62,6 +62,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- With Ninja on Windows, a program keeps up with its DLLs. After an edit that left the exports of
+  a DLL alone, the program ran the old code, and so did rules whose tool it was (#178).
 - `COMPILER_CACHE OFF` removes the launcher of an earlier configure, and `AUTO` and `REQUIRED`
   update it when ccache moves or a setting changes (#160).
 - With MSVC and ccache 4.12.2 up to 4.14, which can mix up the headers of two checkouts, a build

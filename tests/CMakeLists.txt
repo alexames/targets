@@ -1495,6 +1495,10 @@ add_error_test(genrule_errors unknown_data "Headers under DATA, but there is no 
 add_error_test(genrule_errors library_source "Library under SOURCES, which makes no files")
 add_error_test(genrule_errors folder_source "Folder under SOURCES, which has OUTPUT_DIRECTORIES")
 
+add_test(NAME shared_libraries COMMAND "${CMAKE_COMMAND}" "-Drepo=${PROJECT_SOURCE_DIR}"
+  "-Dwork=${CMAKE_CURRENT_BINARY_DIR}/shared_libraries"
+  -P "${CMAKE_CURRENT_LIST_DIR}/integration/shared_libraries/run.cmake")
+
 add_test(NAME data_staging COMMAND "${CMAKE_COMMAND}" "-Drepo=${PROJECT_SOURCE_DIR}"
   "-Dwork=${CMAKE_CURRENT_BINARY_DIR}/staging"
   -P "${CMAKE_CURRENT_LIST_DIR}/integration/staging/run.cmake")

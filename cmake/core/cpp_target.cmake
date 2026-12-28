@@ -1103,9 +1103,12 @@ function(cpp_target)
 
   # Stage runtime DLLs next to the executable so it launches from the build tree. On Windows the
   # DLL of a SHARED dependency must sit beside the .exe (or be on PATH), or the process cannot
-  # start. $<TARGET_RUNTIME_DLLS> resolves the transitive set of dependency DLLs for us; the
-  # copy runs after every build so newly rebuilt DLLs are refreshed. It requires CMake >= 3.21
-  # (this project's floor is 3.20), so it is version guarded and simply omitted on older CMake.
+  # start. $<TARGET_RUNTIME_DLLS> resolves the transitive set of dependency DLLs for us. It
+  # requires CMake >= 3.21 (this project's floor is 3.20), so it is version guarded and simply
+  # omitted on older CMake.
+  # The copy runs after linking. If only the code of a DLL changes, its import library stays as it
+  # is, and Ninja would see no reason to link the program again. LINK_DEPENDS names the DLLs, so
+  # that it does, as on systems without import libraries.
   # The command name is chosen at generate time: with no runtime DLLs (e.g. only STATIC deps, or
   # a non-DLL platform where the list is always empty) it degrades to `cmake -E true`, avoiding
   # a `copy_if_different` invoked with no source files -- which is an error, not a no-op.
@@ -1121,6 +1124,8 @@ function(cpp_target)
         "$<TARGET_FILE_DIR:${args_TARGET}>"
       COMMAND_EXPAND_LISTS
       VERBATIM)
+    set_property(TARGET ${args_TARGET} APPEND PROPERTY LINK_DEPENDS
+      "$<TARGET_RUNTIME_DLLS:${args_TARGET}>")
   endif()
 
   # Refresh platform-filtered DATA even when the executable does not relink.
