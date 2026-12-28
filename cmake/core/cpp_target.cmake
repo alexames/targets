@@ -22,6 +22,7 @@ get_filename_component(_TARGETS_MODULE_DIR "${CMAKE_CURRENT_LIST_FILE}" PATH)
 get_filename_component(_TARGETS_ROOT_DIR "${_TARGETS_MODULE_DIR}" PATH)
 include("${_TARGETS_ROOT_DIR}/dependencies/import_dependencies.cmake")
 include("${_TARGETS_MODULE_DIR}/platform_parser.cmake")
+include("${_TARGETS_MODULE_DIR}/expressions.cmake")
 include("${_TARGETS_MODULE_DIR}/project.cmake")
 include("${_TARGETS_MODULE_DIR}/inputs.cmake")
 include("${_TARGETS_MODULE_DIR}/resources.cmake")
@@ -181,9 +182,10 @@ endfunction()
 # Resolve the relative entries of a file list against ROOT, and return the list in OUT_VAR.
 #
 # With a condition, as in $<$<CONFIG:Debug>:debug.cpp>, ROOT goes in front of the file. The whole
-# is empty where the condition does not hold.
+# is empty where the condition does not hold. What a target builds has a full path already.
 function(_targets_absolute_files OUT_VAR ROOT)
-  set(entries "${ARGN}")
+  set(full "^[$]<TARGET_|[$]<TARGET_([A-Z_]+_)?(FILE|DIRS?|OBJECTS|DLLS):|[$]<.*[:,]([A-Za-z]:)?/")
+  _targets_known_compiler(entries ${ARGN})
   # Several files under one condition are pieces of the list. Give each of them the condition.
   set(before "")
   while(entries MATCHES "[$]<" AND NOT "${entries}" STREQUAL "${before}")
@@ -197,8 +199,7 @@ function(_targets_absolute_files OUT_VAR ROOT)
       if(NOT IS_ABSOLUTE "${CMAKE_MATCH_2}")
         set(entry "${CMAKE_MATCH_1}${ROOT}/${CMAKE_MATCH_2}${CMAKE_MATCH_3}")
       endif()
-    elseif(NOT entry MATCHES "^[$]<TARGET_|[$]<TARGET_OBJECTS:|[$]<.*[:,]([A-Za-z]:)?/"
-        AND NOT IS_ABSOLUTE "${entry}")
+    elseif(NOT entry MATCHES "${full}" AND NOT IS_ABSOLUTE "${entry}")
       set(entry "${ROOT}/${entry}")
     endif()
     list(APPEND files "${entry}")
@@ -298,12 +299,38 @@ function(_targets_stage_data CONTEXT TARGET SOURCE_DIR)
   endforeach()
 
   # Apart, because a plain file costs an unchanged build less than a directory does.
-  if(files)
-    targets_resources(TARGET "${TARGET}" FILES ${files})
-  endif()
-  if(dirs)
-    targets_resources(TARGET "${TARGET}" DIRECTORIES ${dirs})
-  endif()
+  set(context "${CONTEXT}")
+  set(item "${TARGET}")
+  _targets_copy_resources("." "${files}" "")
+  _targets_copy_resources("." "" "${dirs}")
+endfunction()
+
+# Take /Zi out of the Debug flags of the calling directory if each target there has an option for the
+# format. For every file, cl would warn that /ZI takes its place (D9025).
+function(_targets_leave_debug_format_to_targets)
+  set(users "")
+  _targets_property(items DIRECTORY PROPERTY BUILDSYSTEM_TARGETS)
+  foreach(item IN LISTS items)
+    get_target_property(type ${item} TYPE)
+    if(NOT type MATCHES "^(UTILITY|INTERFACE_LIBRARY)$")
+      _targets_property(chooses TARGET ${item} PROPERTY _targets_chooses_debug_format)
+      # To hand a precompiled header on, CMake looks for /Zi in the flags.
+      _targets_property(source TARGET ${item} PROPERTY PRECOMPILE_HEADERS_REUSE_FROM)
+      if(NOT chooses OR source)
+        return()
+      endif()
+      list(APPEND users ${item})
+    endif()
+  endforeach()
+  foreach(language C CXX)
+    string(REGEX REPLACE "(^| )[/-]Zi( |$)" " " ${language} "${CMAKE_${language}_FLAGS_DEBUG}")
+    if(CMAKE_${language}_COMPILER_LOADED AND ${language} STREQUAL "${CMAKE_${language}_FLAGS_DEBUG}")
+      return()
+    endif()
+  endforeach()
+  set(CMAKE_C_FLAGS_DEBUG "${C}" PARENT_SCOPE)
+  set(CMAKE_CXX_FLAGS_DEBUG "${CXX}" PARENT_SCOPE)
+  set_target_properties(${users} PROPERTIES _targets_debug_format "/Zi")
 endfunction()
 
 # Replace /Zi and /ZI in the flags of the calling directory, except in the variables that match
@@ -430,8 +457,13 @@ function(_targets_apply_common_target_defaults TARGET)
   # property from CMAKE_CXX_SCAN_FOR_MODULES at target creation, so a consumer who sets that
   # variable keeps their choice.
   _targets_setting(scan SCAN_FOR_MODULES OFF)
-  if(NOT scan AND NOT DEFINED CMAKE_CXX_SCAN_FOR_MODULES)
-    set_target_properties(${TARGET} PROPERTIES CXX_SCAN_FOR_MODULES OFF)
+  if(NOT DEFINED CMAKE_CXX_SCAN_FOR_MODULES)
+    if(NOT scan)
+      set_target_properties(${TARGET} PROPERTIES CXX_SCAN_FOR_MODULES OFF)
+    elseif(CMAKE_CXX_SCANDEP_SOURCE AND CMAKE_GENERATOR MATCHES "Ninja|Visual Studio")
+      # Without a value, a policy of the project decides.
+      set_target_properties(${TARGET} PROPERTIES CXX_SCAN_FOR_MODULES ON)
+    endif()
   endif()
 
   _targets_setting(reproducible REPRODUCIBLE OFF)
@@ -445,7 +477,7 @@ function(_targets_apply_common_target_defaults TARGET)
   if(CMAKE_CXX_COMPILER_ID MATCHES "MSVC")
     # UTF-8 source and execution character sets: safe in every configuration and
     # on every architecture.
-    target_compile_options(${TARGET} PRIVATE /utf-8)
+    target_compile_options(${TARGET} PRIVATE "$<$<COMPILE_LANGUAGE:C,CXX>:/utf-8>")
 
     # Edit-and-continue debug info (/ZI) is a Debug-only developer convenience. It
     # de-optimizes Release builds and is only valid on x86/x64, so it is gated to
@@ -480,8 +512,17 @@ function(_targets_apply_common_target_defaults TARGET)
         "$<BOOL:$<TARGET_PROPERTY:INTERPROCEDURAL_OPTIMIZATION>>,"
         "$<BOOL:${per_config}>>")
       if(NOT CMAKE_MSVC_DEBUG_INFORMATION_FORMAT_DEFAULT)
+        string(CONCAT format
+          "$<IF:$<OR:${whole_program},$<BOOL:$<TARGET_PROPERTY:TARGETS_SHARES_PCH>>>,"
+          "$<TARGET_PROPERTY:_targets_debug_format>,/ZI>")
         target_compile_options(${TARGET} PRIVATE
-          "$<$<AND:$<CONFIG:Debug>,$<NOT:${whole_program}>,$<NOT:$<BOOL:$<TARGET_PROPERTY:TARGETS_SHARES_PCH>>>>:/ZI>")
+          "$<$<AND:$<CONFIG:Debug>,$<COMPILE_LANGUAGE:C,CXX>>:${format}>")
+        set_target_properties(${TARGET} PROPERTIES _targets_chooses_debug_format ON)
+        _targets_property(planned DIRECTORY PROPERTY _targets_leaves_debug_format)
+        if(NOT planned)
+          set_property(DIRECTORY PROPERTY _targets_leaves_debug_format TRUE)
+          cmake_language(DEFER CALL _targets_leave_debug_format_to_targets)
+        endif()
       elseif(NOT DEFINED CMAKE_MSVC_DEBUG_INFORMATION_FORMAT)
         get_target_property(format ${TARGET} MSVC_DEBUG_INFORMATION_FORMAT)
         if(NOT format)
@@ -589,8 +630,8 @@ macro(_targets_parse_cpp_rule START TYPE OWN_OPTIONS OWN_VALUES OWN_LISTS)
     endif()
     list(APPEND multi_value_args COMPILE_FEATURES)
   endif()
-  set(keywords ${options} ${OWN_OPTIONS} ${one_value_args} ${OWN_VALUES} ${multi_value_args}
-    ${OWN_LISTS})
+  set(lists ${multi_value_args} ${OWN_LISTS})
+  set(keywords ${options} ${OWN_OPTIONS} ${one_value_args} ${OWN_VALUES} ${lists})
   cmake_parse_arguments(PARSE_ARGV ${START} args
     "${options};${OWN_OPTIONS}"
     "${one_value_args};${OWN_VALUES}"
@@ -630,10 +671,20 @@ function(_targets_add_cpp_target rule)
       "${context} has '${value}' after INTERFACE, which stands alone and makes a library that "
       "compiles nothing. Write PUBLIC for what those who link the library get.")
   endif()
+  if("${args_TYPE}" STREQUAL "EXECUTABLE")
+    # The parser knows these, so that each has a message of its own.
+    list(REMOVE_ITEM keywords STATIC SHARED EXPORT_HEADER WINDOWS_EXPORT_ALL_SYMBOLS HEADERS
+      HEADER_DIR SOVERSION)
+  endif()
+  if(NOT rule STREQUAL "cpp_target")
+    list(REMOVE_ITEM keywords TYPE)
+  endif()
   _targets_check_args("${rule}"
     "${args_UNPARSED_ARGUMENTS}"
     "${args_KEYWORDS_MISSING_VALUES}"
     ${keywords})
+  _targets_check_spelling("${context}" args "${keywords}" ${lists})
+  _targets_check_new_target("${args_TARGET}")
 
   # In legacy mode the parser has no variables for these options. Mask
   # values from a surrounding cpp_target call that triggered an auto-import.
@@ -728,6 +779,8 @@ function(_targets_add_cpp_target rule)
       set(args_NAMESPACE_ROOT "${PROJECT_SOURCE_DIR}/Source")
     endif()
   endif()
+  get_filename_component(args_NAMESPACE_ROOT "${args_NAMESPACE_ROOT}" ABSOLUTE
+    BASE_DIR "${CMAKE_CURRENT_LIST_DIR}")
 
   # Whether HEADERS was given any values. _targets_parse_platforms below defines the
   # variable whether or not the caller passed the keyword, so this has to be read first.
@@ -886,7 +939,9 @@ function(_targets_add_cpp_target rule)
         "one (a library defaults to STATIC when neither is given).")
     endif()
     if((args_INTERFACE OR args_OBJECT) AND (args_SHARED OR args_STATIC OR args_EXPORT_HEADER OR args_WINDOWS_EXPORT_ALL_SYMBOLS OR (args_INTERFACE AND args_OBJECT)))
-      message(FATAL_ERROR "cpp_library: incompatible library kinds or symbol export flags")
+      message(FATAL_ERROR
+        "${context} can only be one of INTERFACE, OBJECT, SHARED and STATIC. EXPORT_HEADER and "
+        "WINDOWS_EXPORT_ALL_SYMBOLS are for the last two.")
     endif()
     if(args_INTERFACE)
       set(library_type INTERFACE)
@@ -905,8 +960,19 @@ function(_targets_add_cpp_target rule)
     # A private header supplies no translation unit, so it does not stand in for one. The
     # placeholder does no harm beside a file that may compile.
     _targets_compiles(compiles ${private_files})
-    if(args_INTERFACE AND (private_files OR args_PRECOMPILE_HEADERS OR args_UNITY_BUILD OR args_DATA OR args_LTO OR args_SANITIZERS))
-      message(FATAL_ERROR "cpp_library: INTERFACE cannot compile private files or use build-only options")
+    if(args_INTERFACE)
+      _targets_compiles(lost ${public_files})
+      if(private_files OR lost STREQUAL "YES")
+        message(FATAL_ERROR
+          "${context} is an INTERFACE library, which compiles nothing. Its SOURCES can only be "
+          "PUBLIC headers.")
+      endif()
+      foreach(key PRECOMPILE_HEADERS UNITY_BUILD DATA LTO SANITIZERS)
+        if(args_${key})
+          message(FATAL_ERROR
+            "${context} is an INTERFACE library, which compiles nothing, so it cannot have ${key}.")
+        endif()
+      endforeach()
     endif()
     if(NOT compiles STREQUAL "YES" AND NOT args_INTERFACE)
       _targets_dummy_source(dummy_file)
@@ -916,7 +982,7 @@ function(_targets_add_cpp_target rule)
     add_library(${args_TARGET} ${library_type} ${private_files} ${public_files})
   elseif(args_TYPE STREQUAL "EXECUTABLE")
     if(args_STATIC OR args_SHARED OR args_OBJECT OR args_INTERFACE)
-      message(FATAL_ERROR "${rule}: Executables cannot be marked STATIC or SHARED")
+      message(FATAL_ERROR "${context} is an executable, which cannot be marked STATIC or SHARED.")
     endif()
     # Symbol-export controls describe a library's ABI; an executable exports nothing, so reject
     # them rather than silently ignoring a misplaced flag.
@@ -962,6 +1028,11 @@ function(_targets_add_cpp_target rule)
 
   string(REPLACE "/" "::" namespace "${default_folder}")
   set(alias "${namespace}::${args_TARGET}")
+  if(relative_path_from_root MATCHES "[^A-Za-z0-9_.+/-]")
+    message(FATAL_ERROR
+      "${context} gets its label from the folders below ${args_NAMESPACE_ROOT}, but CMake allows no "
+      "target that is called ${alias}. Rename the folder, or set NAMESPACE_ROOT to it.")
+  endif()
 
   if(args_TYPE STREQUAL "EXECUTABLE")
     add_executable(${alias} ALIAS ${args_TARGET})
@@ -991,7 +1062,7 @@ function(_targets_add_cpp_target rule)
     set_target_properties(${args_TARGET} PROPERTIES
       CXX_VISIBILITY_PRESET hidden
       VISIBILITY_INLINES_HIDDEN ON)
-    list(APPEND PUBLIC_INCLUDES "${_export_header_dir}")
+    list(APPEND PUBLIC_INCLUDES "$<BUILD_INTERFACE:${_export_header_dir}>")
   endif()
 
   # Auto-export every symbol of a SHARED library on Windows as an alternative to annotating the
@@ -1019,9 +1090,14 @@ function(_targets_add_cpp_target rule)
   foreach(dir IN LISTS PUBLIC_INCLUDES)
     if(NOT dir MATCHES "[$]<")
       get_filename_component(dir "${dir}" ABSOLUTE)
+      if(dir STREQUAL args_HEADER_DIR)
+        # A project that installs the library by itself finds the headers elsewhere.
+        set(dir "$<BUILD_INTERFACE:${dir}>")
+      endif()
     endif()
     list(APPEND _public_include_entries "${dir}")
   endforeach()
+  list(REMOVE_DUPLICATES _public_include_entries)
   target_include_directories(${args_TARGET} ${scope} ${_public_include_entries})
   if(NOT args_INTERFACE)
     _targets_serves_headers(serves_private "${args_SOURCE_DIR}" ${private_files})
@@ -1132,7 +1208,9 @@ function(_targets_add_cpp_target rule)
   if(args_INTERFACE)
     foreach(key INCLUDES DEFINITIONS COMPILE_FEATURES COPTS LINKOPTS DEPENDENCIES)
       if(PRIVATE_${key})
-        message(FATAL_ERROR "cpp_library: INTERFACE cannot use PRIVATE ${key}")
+        message(FATAL_ERROR
+          "${context} is an INTERFACE library, which compiles nothing, so its ${key} can only be "
+          "PUBLIC.")
       endif()
     endforeach()
     target_link_libraries(${args_TARGET} INTERFACE ${PUBLIC_DEPENDENCIES})
@@ -1252,6 +1330,9 @@ function(_targets_add_cpp_target rule)
   foreach(word IN LISTS args_PROPERTIES)
     if(NOT name STREQUAL "")
       set_property(TARGET ${args_TARGET} PROPERTY "${name}" "${word}")
+      if(name STREQUAL "INSTALL_RPATH")
+        set_property(TARGET ${args_TARGET} PROPERTY TARGETS_OWN_RPATH TRUE)
+      endif()
       set(name "")
     elseif(word MATCHES ";")
       set_target_properties(${args_TARGET} PROPERTIES ${word})

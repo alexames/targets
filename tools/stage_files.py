@@ -5,10 +5,11 @@ usage: stage_files.py <name>.txt <stamp> <depfile>
        stage_files.py --into <folder> <file>...
 
 The first line of <name>.txt is the folder of the target. Each of the others is "file" or
-"directory", a source and a destination, separated by tabs. The lists of all targets are in
-<build directory>/_targets/<some folder>. <name>.record beside the list remembers the size and
-time of both files for every copy, so a run without a change reads no contents. <depfile> names
-every source, directory and copy for the build system.
+"directory", a source and a destination, separated by tabs. "any" stands for the files and
+directories that a generator expression names, if there are any, and for the folder to put them in.
+The lists of all targets are in <build directory>/_targets/<some folder>. <name>.record beside the
+list remembers the size and time of both files for every copy, so a run without a change reads no
+contents. <depfile> names every source, directory and copy for the build system.
 
 The second form is for lists that the project no longer has. The third one only copies files into
 a folder. Programs in one folder can do that with the same DLL at the same time.
@@ -51,7 +52,15 @@ def write_text(path, text):
 def read_list(path):
     """Return the folder of the target and its entries."""
     lines = read_lines(path)
-    return lines[0][0], lines[1:]
+    entries = []
+    for kind, source, dest in lines[1:]:
+        if kind != "any":
+            entries.append((kind, source, dest))
+            continue
+        for name in map(os.path.normpath, filter(None, source.split(";"))):
+            kind = "directory" if os.path.isdir(name) else "file"
+            entries.append((kind, unix(name), unix(os.path.join(dest, os.path.basename(name)))))
+    return lines[0][0], entries
 
 
 def read_record(path):
@@ -118,10 +127,11 @@ def patiently(action, *arguments, tries=40):
             time.sleep(0.05)
 
 
-def replace(source, dest):
-    """Copy a file over another in one step, for programs that read it at the same time."""
+def replace(source, dest, folder):
+    """Copy a file over another in one step, for programs that read it at the same time. FOLDER is
+    where an interrupted build may leave something behind."""
     os.makedirs(os.path.dirname(dest), exist_ok=True)
-    temporary = f"{dest}.{os.getpid()}.tmp"
+    temporary = f"{folder or os.path.dirname(dest)}/{os.path.basename(dest)}.{os.getpid()}.tmp"
     try:
         shutil.copyfile(source, temporary)
         # The copy is an input as well. Ninja would run the script again for one that is newer
@@ -130,16 +140,21 @@ def replace(source, dest):
         os.chmod(temporary, stat.S_IMODE(os.stat(source).st_mode) | stat.S_IWUSR)
         if os.path.isfile(dest):
             os.chmod(dest, stat.S_IWRITE | stat.S_IREAD)
-        os.replace(temporary, dest)
+        try:
+            os.replace(temporary, dest)
+        except OSError as error:
+            if error.errno != errno.EXDEV:
+                raise
+            shutil.copy2(temporary, dest)  # Its folder is a link to another drive.
     finally:
         if os.path.exists(temporary):
             os.remove(temporary)
 
 
-def copy(source, dest):
+def copy(source, dest, folder=None):
     """Make dest equal to source."""
     if not os.path.isfile(dest) or not filecmp.cmp(source, dest, shallow=False):
-        replace(source, dest)
+        replace(source, dest, folder)
 
 
 def delete(path):
@@ -219,28 +234,37 @@ class Stage:
     def update(self):
         """Bring the copies up to date, and return the paths that they depend on."""
         wanted, inputs = self.find()
+        private = os.path.dirname(self.path)
         states = {path: look(path) for path in wanted.values()}
         for path, state in states.items():
             if state is None:
                 raise FileNotFoundError(errno.ENOENT, os.strerror(errno.ENOENT), path)
         self.clean(wanted, {number(state) for state in states.values()} - {None})
         result = {}
-        for target, path in wanted.items():
-            source, copied = states[path], look(target)
-            if number(copied) and number(copied) == number(source):
-                continue  # It is where it should be, and no copy.
-            both = identity(source), identity(copied)
-            if copied is None or self.record.get(target) != both:
-                if copied is None:
-                    patiently(copy, path, target)
-                elif not patiently(filecmp.cmp, path, target, False):
-                    self.check(path, target, copied)
-                    patiently(copy, path, target)
-                both = identity(look(path)), identity(look(target))
-            result[target] = both
-        write_text(self.record_path, "".join(
-            f"{source}\t{copied}\t{target}\n" for target, (source, copied) in result.items()))
+        try:
+            for target, path in wanted.items():
+                source, copied = states[path], look(target)
+                if number(copied) and number(copied) == number(source):
+                    continue  # It is where it should be, and no copy.
+                both = identity(source), identity(copied)
+                if copied is None or self.record.get(target) != both:
+                    if copied is None:
+                        patiently(copy, path, target, private)
+                    elif not patiently(filecmp.cmp, path, target, False):
+                        self.check(path, target, copied)
+                        patiently(copy, path, target, private)
+                    both = identity(look(path)), identity(look(target))
+                result[target] = both
+        except BaseException:
+            # The next run may have to remove what this one has copied.
+            self.remember({**self.record, **result})
+            raise
+        self.remember(result)
         return list(dict.fromkeys(inputs + list(wanted)))
+
+    def remember(self, copies):
+        write_text(self.record_path, "".join(
+            f"{source}\t{copied}\t{target}\n" for target, (source, copied) in copies.items()))
 
     def check(self, path, target, copied):
         """Stop if the place of a copy is not for this one."""
@@ -284,6 +308,7 @@ def main(*arguments):
         else:
             path, stamp, depfile = arguments
             inputs = Stage(path).update()
+            os.makedirs(os.path.dirname(depfile), exist_ok=True)
             write_depfile(depfile, stamp, inputs)
             # Last, because the build system compares its time with the copies.
             with open(stamp, "w", encoding="utf-8"):

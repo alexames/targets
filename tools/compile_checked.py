@@ -15,8 +15,11 @@ import sys
 
 # Package managers put files here that no rule declares, whatever include path reaches them.
 PACKAGES = tuple(os.path.normcase(name) for name in ("_deps", "vcpkg_installed"))
-# CMake writes precompiled headers and unity sources here, on behalf of the target compiled.
-CMAKE_FILES = os.path.normcase("CMakeFiles")
+# CMake writes precompiled headers and unity sources here, on behalf of the target compiled. The
+# second name comes with CMAKE_INTERMEDIATE_DIR_STRATEGY=SHORT.
+CMAKE_FILES = (os.path.normcase("CMakeFiles"), ".o")
+# The folders of a rule, whose files it has to declare. INCLUDES can name those of others.
+HOMES = ("HEADER_ROOT", "SOURCE_ROOT")
 
 
 def norm(path):
@@ -111,25 +114,29 @@ class Policy:
         if self.provided(target, path):
             return None
         length = self.closest(path, self.plain.values())
-        if length and length >= self.closest(path, self.records.values()):
+        if length and length >= self.closest(path, self.records.values(), HOMES):
             return None
         return f"undeclared file {self.show(path)}"
 
+    def folders(self, target, path):
+        """The names of the folders between the project of a target and a file."""
+        inner = next((path[len(root):] for root in self.project(target) if path.startswith(root)), "")
+        return inner.split(os.sep)[:-1]
+
     def generated(self, target, path):
         """Whether CMake wrote a file on behalf of a target, whose own includes are in it."""
-        folders = path.split(os.sep)
-        return CMAKE_FILES in folders or os.path.normcase(f"{target}_autogen") in folders
+        folder = self.records[target].get("AUTOGEN_DIR")
+        if folder and path.startswith(self.clean(folder) + os.sep):
+            return True
+        names = (*CMAKE_FILES, os.path.normcase(f"{target}_autogen"))
+        return any(name in names for name in self.folders(target, path))
 
     def provided(self, target, path):
         """Whether CMake or a package manager put a file below the project."""
-        for root in self.project(target):
-            if path.startswith(root):
-                inner = path[len(root):]
-                return self.generated(target, inner) or any(name in inner.split(os.sep)[:-1]
-                                                            for name in PACKAGES)
-        return False
+        return self.generated(target, path) or any(
+            name in PACKAGES for name in self.folders(target, path))
 
-    def closest(self, path, records, keys=("HEADER_ROOT", "SOURCE_ROOT", "PUBLIC_ROOTS", "PRIVATE_ROOTS")):
+    def closest(self, path, records, keys=(*HOMES, "PUBLIC_ROOTS", "PRIVATE_ROOTS")):
         """The length of the longest include directory of any record that holds a file."""
         longest = 0
         for record in records:
@@ -267,14 +274,20 @@ def trace(policy, target, mode, output):
     return b"".join(lines), list(edges)
 
 
+def split(text):
+    """The arguments in a response file. A backslash separates folders, unless a quote follows."""
+    import re
+    return [re.sub(r'\\?"', lambda quote: quote[0][1:], word)
+            for word in re.findall(r'(?:\\"|"(?:\\"|[^"])*(?:"|$)|[^\s"])+', text)]
+
+
 def expand(command):
     """The arguments of a compile command, with those in response files."""
     arguments = []
     for argument in command:
         if argument.startswith("@") and os.path.isfile(argument[1:]):
-            import shlex
             with open(argument[1:], encoding="utf-8-sig", errors="replace") as file:
-                arguments += shlex.split(file.read().replace("\\", "/"))
+                arguments += split(file.read())
         else:
             arguments.append(argument)
     return arguments

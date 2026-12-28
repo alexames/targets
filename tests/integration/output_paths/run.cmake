@@ -49,7 +49,7 @@ endif()
 foreach(mode inventory output byproduct import resource link)
   execute_process(COMMAND "${CMAKE_COMMAND}" -S "${src}" -B "${root}/bad-${mode}"
     "-Drepo=${repo}" "-Dmode=${mode}" RESULT_VARIABLE result OUTPUT_QUIET ERROR_VARIABLE error)
-  if(NOT result OR NOT error MATCHES "CMAKE_BINARY_DIR|relative installation destination")
+  if(NOT result OR NOT error MATCHES "CMAKE_BINARY_DIR|to[ \n]+be[ \n]+a[ \n]+relative[ \n]+path")
     message(FATAL_ERROR "Expected an output path error for ${mode}: ${error}")
   endif()
 endforeach()

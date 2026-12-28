@@ -67,12 +67,34 @@ function(_targets_acquire_gtest)
 endfunction()
 
 # Call gtest_discover_tests() with the script that _targets_acquire_gtest() found for it.
-function(_targets_discover_gtest)
+function(_targets_discover_gtest target)
   _targets_property(_GOOGLETEST_DISCOVER_TESTS_SCRIPT GLOBAL PROPERTY _targets_gtest_script)
   if(CMAKE_VERSION VERSION_EQUAL 3.31.0)
     set(CMAKE_ROOT "${CMAKE_BINARY_DIR}/_targets/cmake")
   endif()
-  gtest_discover_tests(${ARGN})
+  gtest_discover_tests("${target}" ${ARGN})
+
+  # Up to CMake 4.4, every build writes the same list of tests, whatever its configuration is, so
+  # that ctest -C Debug runs the program that was built last. Give each configuration its list.
+  _targets_property(several GLOBAL PROPERTY GENERATOR_IS_MULTI_CONFIG)
+  _targets_property(files DIRECTORY PROPERTY TEST_INCLUDE_FILES)
+  list(POP_BACK files file)
+  if(NOT several OR NOT EXISTS "${file}")
+    return()
+  endif()
+  file(READ "${file}" text)
+  if(text MATCHES "^if[(]EXISTS \"([^\"$]+_tests)[.]cmake\"[)]")
+    set(tests "${CMAKE_MATCH_1}")
+    add_custom_command(TARGET "${target}" POST_BUILD
+      COMMAND "${CMAKE_COMMAND}" -E copy "${tests}.cmake" "${tests}-$<CONFIG>.cmake"
+      BYPRODUCTS "${tests}-$<CONFIG>.cmake" VERBATIM)
+    string(REPLACE "\"${tests}.cmake\"" "\"\${tests}\"" text "${text}")
+    file(WRITE "${file}"
+      "set(tests \"${tests}-\${CTEST_CONFIGURATION_TYPE}.cmake\")\n"
+      "if(\"\${CTEST_CONFIGURATION_TYPE}\" STREQUAL \"\")\n"
+      "  set(tests \"${tests}.cmake\")\n"
+      "endif()\n${text}")
+  endif()
 endfunction()
 
 # Map a Bazel-style test SIZE to a default CTest TIMEOUT (in seconds), returned in OUT_VAR.
@@ -201,7 +223,7 @@ function(cpp_test)
   # Explicit working directories are treated as declared inputs.
   set(workdir "$<TARGET_FILE_DIR:${args_TARGET}>")
   if(DEFINED args_WORKING_DIRECTORY)
-    set(workdir "${args_WORKING_DIRECTORY}")
+    _targets_test_folder(workdir "${args_WORKING_DIRECTORY}")
   endif()
   set_property(TARGET "${args_TARGET}" PROPERTY TARGETS_TEST_WORKING_DIRECTORY "${workdir}")
   if(NOT DEFINED args_FRAMEWORK)
@@ -239,130 +261,91 @@ function(cpp_test)
         target_sources(${args_TARGET} PRIVATE "${main}")
       endif()
     elseif(NOT args_FRAMEWORK STREQUAL "none")
-      message(FATAL_ERROR "cpp_test: unknown FRAMEWORK ${args_FRAMEWORK}")
+      message(FATAL_ERROR
+        "cpp_test: '${args_TARGET}' has the FRAMEWORK ${args_FRAMEWORK}. Use one of: gtest, catch2, "
+        "doctest, none.")
     endif()
-    set(extra "")
+    set(t_NAME "${args_TARGET}")
+    set(t_COMMAND "${args_TARGET}")
+    if(NOT "${args_ARGS}" STREQUAL "")
+      string(APPEND t_COMMAND ";${args_ARGS}")
+    endif()
+    set(t_WORKING_DIRECTORY "${workdir}")
     if(args_LABELS)
-      list(APPEND extra LABELS ${args_LABELS})
+      set(t_LABELS "${args_LABELS}")
     endif()
     if(NOT "${_effective_timeout}" STREQUAL "")
-      list(APPEND extra TIMEOUT "${_effective_timeout}")
+      set(t_TIMEOUT "${_effective_timeout}")
     endif()
-    targets_test(NAME "${args_TARGET}" COMMAND "${args_TARGET}" ${args_ARGS}
-      WORKING_DIRECTORY "${workdir}" ${extra})
+    _targets_add_test()
     return()
   endif()
 
-  # Register the tests with CTest. WORKING_DIRECTORY and EXTRA_ARGS pass safely through
-  # gtest_discover_tests:
-  #   - WORKING_DIRECTORY: an explicit value wins; otherwise, when DATA was staged next to the
-  #     binary, default to the binary's directory ($<TARGET_FILE_DIR:...>) so the test finds
-  #     its data via a relative path. With neither, gtest_discover_tests uses its own default.
-  #   - EXTRA_ARGS (from ARGS): passed to the test executable when CTest RUNS it. This is
-  #     distinct from cpp_target's COMMAND_ARGUMENTS, which only sets the Visual Studio
-  #     debugger's F5 arguments (VS_DEBUGGER_COMMAND_ARGUMENTS) and does not affect ctest.
-  # TEST_LIST captures the names of the discovered tests so the remaining per-test properties
-  # can be applied below.
-  set(_discover_args ${args_TARGET} TEST_LIST ${args_TARGET}_TESTS)
-  list(APPEND _discover_args WORKING_DIRECTORY "${workdir}")
+  # EXTRA_ARGS are the arguments when CTest runs the program. COMMAND_ARGUMENTS is something else:
+  # what the debugger of Visual Studio passes on F5.
+  set(_discover_args TEST_LIST "${args_TARGET}_TESTS" WORKING_DIRECTORY "${workdir}")
   if(args_ARGS)
     list(APPEND _discover_args EXTRA_ARGS ${args_ARGS})
   endif()
-  _targets_discover_gtest(${_discover_args})
+  _targets_discover_gtest("${args_TARGET}" ${_discover_args})
 
-  # Apply the TIMEOUT (from TIMEOUT/SIZE) and LABELS attributes to every discovered test, and --
-  # unless ALLOW_NO_TESTS was given -- guard against a test binary that registered ZERO GoogleTest
-  # cases. gtest_discover_tests discovers tests at BUILD time, so the individual CTest
-  # tests do not exist at configure time and can be neither given properties nor counted directly
-  # here. Both concerns are handled from ONE generated CTest include file that CTest processes at
-  # test time, AFTER gtest's own discovery output has populated ${args_TARGET}_TESTS (this append
-  # follows gtest_discover_tests' own TEST_INCLUDE_FILES append). In that file:
-  #   - a non-empty ${args_TARGET}_TESTS gets the SIZE/TIMEOUT/LABELS properties.
-  #     gtest_discover_tests' own PROPERTIES option is unusable for LABELS: it forwards each token
-  #     verbatim to set_tests_properties, so a multi-valued LABELS list ('unit;fast') loses every
-  #     label but the first, and the ';' is mangled into a broken command line on the Visual
-  #     Studio generator. A plain quoted string in a script file has no such escaping to mangle.
-  #   - an EMPTY ${args_TARGET}_TESTS registers an always-failing CTest test, so `ctest` goes red
-  #     instead of silently reporting success for a suite that tested nothing. Zero cases is a
-  #     clean (empty) discovery -- no TEST()/TEST_F(), a --gtest_filter that matched nothing, or a
-  #     mislink that dropped the registration TU -- which CTest would otherwise pass over in
-  #     silence. The failure runs a generated probe script whose message(FATAL_ERROR ...) names
-  #     the target and points at the ALLOW_NO_TESTS opt-out.
-  set(_prop_pairs "")
+  # The rest is up to a file that CTest reads after the list of the tests, because the build makes
+  # this list. gtest_discover_tests(PROPERTIES) would keep only the first of several LABELS.
+  set(properties "")
   if(NOT "${_effective_timeout}" STREQUAL "")
-    string(APPEND _prop_pairs " TIMEOUT ${_effective_timeout}")
+    string(APPEND properties " TIMEOUT ${_effective_timeout}")
   endif()
   if(args_LABELS)
-    string(APPEND _prop_pairs " LABELS \"${args_LABELS}\"")
+    string(APPEND properties " LABELS \"${args_LABELS}\"")
   endif()
-
-  # The empty-suite guard is on by default; ALLOW_NO_TESTS opts a deliberately test-free binary
-  # out of it.
-  set(_guard_empty TRUE)
-  if(args_ALLOW_NO_TESTS)
-    set(_guard_empty FALSE)
+  # What two programs have to agree on if they have a test of the same name.
+  set(shared "${properties}")
+  if(args_DATA OR DEFINED args_WORKING_DIRECTORY)
+    string(APPEND shared " in ${workdir}")
   endif()
-
-  # Emit the include file when there are per-test properties to apply OR the empty-suite guard is
-  # active; if neither applies (ALLOW_NO_TESTS with no SIZE/TIMEOUT/LABELS) there is nothing to do.
-  if(NOT "${_prop_pairs}" STREQUAL "" OR _guard_empty)
-    set(_prop_include "${CMAKE_CURRENT_BINARY_DIR}/${args_TARGET}_cpp_test_props.cmake")
-
-    if(_guard_empty)
-      # A standalone probe script the failing CTest test runs; message(FATAL_ERROR ...) in
-      # `cmake -P` mode prints the message and exits non-zero, so the test fails loudly.
-      set(_probe "${CMAKE_CURRENT_BINARY_DIR}/${args_TARGET}_no_tests_probe.cmake")
-      file(WRITE "${_probe}"
-        "# Generated by cpp_test(): run as an always-failing CTest test when the\n"
-        "# '${args_TARGET}' test binary registered zero GoogleTest cases.\n"
-        "message(FATAL_ERROR\n"
-        "  \"cpp_test: test target '${args_TARGET}' registered zero GoogleTest cases. Its binary \"\n"
-        "  \"defines no TEST()/TEST_F() (or a --gtest_filter matched nothing, or a mislink \"\n"
-        "  \"dropped the test-registration translation unit), so CTest would otherwise report \"\n"
-        "  \"success while testing nothing. Add the missing tests, or pass ALLOW_NO_TESTS to \"\n"
-        "  \"cpp_test() if this target is intentionally empty.\")\n")
-    endif()
-
-    # Assemble the include file body. ${args_TARGET} expands now (to the target name); the escaped
-    # \${...} and the baked-in ${CMAKE_COMMAND} are left as literals to be resolved at test time
-    # (CMAKE_COMMAND is NOT defined in CTest's script scope, so its path is embedded here). Both
-    # paths are quoted to tolerate spaces.
-    set(_content "")
-    string(APPEND _content
-      "# Generated by cpp_test(): apply per-test properties to the discovered\n")
-    string(APPEND _content
-      "# tests, and fail loudly when the binary registered zero GoogleTest cases (unless\n")
-    string(APPEND _content
-      "# ALLOW_NO_TESTS). CTest processes this at test time, after gtest populated the test list.\n")
-    string(APPEND _content
-      "if(${args_TARGET}_TESTS)\n")
-    if(NOT "${_prop_pairs}" STREQUAL "")
-      string(APPEND _content
-        "  set_tests_properties(\${${args_TARGET}_TESTS} PROPERTIES${_prop_pairs})\n")
-    endif()
-    if(_guard_empty)
-      string(APPEND _content
-        "else()\n")
-      # CTest processes this include file in its script scope, where add_test only accepts the
-      # classic positional signature add_test(<name> <command> [args...]) -- the NAME/COMMAND
-      # keyword form is a CMakeLists-only spelling and is silently misparsed here (the very form
-      # gtest_discover_tests itself emits into its generated include). Name first, then the
-      # command and its args.
-      string(APPEND _content
-        "  add_test(${args_TARGET}_no_tests_registered\n")
-      string(APPEND _content
-        "    \"${CMAKE_COMMAND}\" -P \"${_probe}\")\n")
-      if(NOT "${_prop_pairs}" STREQUAL "")
-        # Carry LABELS onto the guard test too, so a label-filtered `ctest -L <label>` still
-        # surfaces the empty suite instead of silently running nothing.
-        string(APPEND _content
-          "  set_tests_properties(${args_TARGET}_no_tests_registered PROPERTIES${_prop_pairs})\n")
-      endif()
-    endif()
-    string(APPEND _content
-      "endif()\n")
-
-    file(WRITE "${_prop_include}" "${_content}")
-    set_property(DIRECTORY APPEND PROPERTY TEST_INCLUDE_FILES "${_prop_include}")
+  string(REGEX REPLACE "[$<>\";]" "_" shared "${shared}")
+  set(content "# Generated by cpp_test()\nif(${args_TARGET}_TESTS)\n")
+  if(properties)
+    string(APPEND content
+      "  set_tests_properties(\${${args_TARGET}_TESTS} PROPERTIES${properties})\n")
   endif()
+  string(CONFIGURE [[
+  foreach(test IN LISTS @args_TARGET@_TESTS)
+    set(program "${_targets_program_${test}}")
+    if(program AND NOT "${_targets_shared_${test}}" STREQUAL "@shared@"
+       AND NOT _targets_told_${program}_@args_TARGET@)
+      set(_targets_told_${program}_@args_TARGET@ TRUE)
+      message(WARNING
+        "The programs ${program} and @args_TARGET@ both have a test called ${test}. CTest gives both "
+        "of these tests the working directory, labels and timeout of the second one. Rename one.")
+    endif()
+    set("_targets_program_${test}" "@args_TARGET@")
+    set("_targets_shared_${test}" "@shared@")
+  endforeach()
+]] names @ONLY)
+  string(APPEND content "${names}")
+  if(NOT args_ALLOW_NO_TESTS)
+    # A program without a case would pass although it tests nothing. This test fails for it. It has
+    # the LABELS, so that ctest -L does not miss it.
+    set(probe "${CMAKE_CURRENT_BINARY_DIR}/${args_TARGET}_no_tests_probe.cmake")
+    file(WRITE "${probe}"
+      "message(FATAL_ERROR\n"
+      "  \"cpp_test: test target '${args_TARGET}' registered zero GoogleTest cases. Its binary \"\n"
+      "  \"defines no TEST()/TEST_F() (or a --gtest_filter matched nothing, or a mislink \"\n"
+      "  \"dropped the test-registration translation unit), so CTest would otherwise report \"\n"
+      "  \"success while testing nothing. Add the missing tests, or pass ALLOW_NO_TESTS to \"\n"
+      "  \"cpp_test() if this target is intentionally empty.\")\n")
+    # CTest does not know add_test(NAME ... COMMAND ...), nor CMAKE_COMMAND.
+    string(APPEND content
+      "else()\n"
+      "  add_test(${args_TARGET}_no_tests_registered\n"
+      "    \"${CMAKE_COMMAND}\" -P \"${probe}\")\n")
+    if(properties)
+      string(APPEND content
+        "  set_tests_properties(${args_TARGET}_no_tests_registered PROPERTIES${properties})\n")
+    endif()
+  endif()
+  set(file "${CMAKE_CURRENT_BINARY_DIR}/${args_TARGET}_cpp_test_props.cmake")
+  file(WRITE "${file}" "${content}endif()\n")
+  set_property(DIRECTORY APPEND PROPERTY TEST_INCLUDE_FILES "${file}")
 endfunction()

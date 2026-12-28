@@ -6,10 +6,14 @@ include("${CMAKE_CURRENT_LIST_DIR}/output_paths.cmake")
 # With this, CMake translates the paths in a dependency file for the generator.
 cmake_policy(SET CMP0116 NEW)
 
+# Stop if a folder is not below the one that a package or a target has for its files. The calling
+# rule has set context.
 function(_targets_relative_destination path)
   string(REPLACE "\\" "/" path "${path}")
   if(IS_ABSOLUTE "${path}" OR path MATCHES "(^|/)[.][.](/|$)" OR path MATCHES "[$]<")
-    message(FATAL_ERROR "Expected relative installation destination, got '${path}'")
+    message(FATAL_ERROR
+      "${context} has the destination '${path}'. It has to be a relative path, without '..' and "
+      "without generator expressions.")
   endif()
 endfunction()
 
@@ -26,23 +30,29 @@ function(_targets_claim key path source)
   set_property(GLOBAL PROPERTY "_targets_path_${slot}" "${source}")
 endfunction()
 
-# Remember that the calling targets_resources() copies src, one of the FILES or DIRECTORIES
-# that kind names, to dest below the directory of item.
+# Remember that the calling function copies src to dest below the directory of item. kind is FILES or
+# DIRECTORIES. For a generator expression, a star ends dest, because the value names the copies.
 macro(_targets_add_resource kind src dest)
-  set(path "${r_DESTINATION}/${dest}")
+  set(path "${destination}/${dest}")
   cmake_path(NORMAL_PATH path)
-  _targets_claim("data/${item}" "${path}" "${src}")
   math(EXPR count "${count}+1")
   set_target_properties("${item}" PROPERTIES TARGETS_RESOURCE_COUNT "${count}"
     TARGETS_RESOURCE_${count} "${src}" TARGETS_DEST_${count} "${path}" TARGETS_KIND_${count} ${kind})
   set_property(TARGET "${item}" APPEND PROPERTY TARGETS_RUNTIME_RESOURCES "${src}")
   if("${kind}" STREQUAL "FILES")
+    set(word file)
     list(APPEND files "${src}")
-    string(APPEND list "file\t${src}\t$<TARGET_FILE_DIR:${item}>/${path}\n")
   else()
+    set(word directory)
     list(APPEND folders "${src}")
-    string(APPEND list "directory\t${src}\t$<TARGET_FILE_DIR:${item}>/${path}\n")
   endif()
+  if("${dest}" STREQUAL "*")
+    set(word any)
+    string(REGEX REPLACE "/?[*]$" "" path "${path}")
+  else()
+    _targets_claim("data/${item}" "${path}" "${src}")
+  endif()
+  string(APPEND list "${word}\t${src}\t$<TARGET_FILE_DIR:${item}>/${path}\n")
 endmacro()
 
 # Remove the copies of targets, or of targets_resources() calls, that the project had when CMake
@@ -68,12 +78,6 @@ endfunction()
 # Copy files and directories beside the program or library that TARGET builds, now and whenever
 # they change. A directory keeps its name and its structure, and what a genrule() makes keeps
 # the path that the rule gives it. A copy that is no longer listed is removed.
-#
-# One command copies everything that a call lists. Its dependency file names each source, each
-# directory and each copy, so with Ninja it runs when a file is edited, added or removed on
-# either side. Elsewhere it runs in every build and compares sizes and times: Visual Studio
-# always does that, and so do directories with Make, which never forgets a file that is gone, and
-# on Windows, which does not keep the time of a directory up to date where Ninja reads it.
 function(targets_resources)
   cmake_parse_arguments(PARSE_ARGV 0 r "" "TARGET;DESTINATION" "FILES;DIRECTORIES")
   _targets_check(targets_resources r FILES DIRECTORIES)
@@ -88,15 +92,33 @@ function(targets_resources)
     message(FATAL_ERROR "targets_resources: there is no target ${r_TARGET} so far. Declare it first.")
   endif()
   _targets_pick_platforms(r FILES DIRECTORIES)
-  if("${r_FILES}${r_DIRECTORIES}" STREQUAL "")
-    return()
-  endif()
   if(NOT r_DESTINATION)
     set(r_DESTINATION ".")
   endif()
-  _targets_relative_destination("${r_DESTINATION}")
   get_target_property(item "${r_TARGET}" NAME)
-  set(context "targets_resources: ${item}")
+  set(context "targets_resources: '${item}'")
+  _targets_relative_destination("${r_DESTINATION}")
+  _targets_copy_resources("${r_DESTINATION}" "${r_FILES}" "${r_DIRECTORIES}")
+endfunction()
+
+# Copy the entries of the lists given_FILES and given_DIRECTORIES to a folder below the directory
+# of the target item. The caller sets item, and context, which opens every message.
+#
+# One command copies everything that a call lists. Its dependency file names each source, each
+# directory and each copy, so with Ninja it runs when a file is edited, added or removed on
+# either side. Elsewhere it runs in every build and compares sizes and times: Visual Studio
+# always does that, and so do directories with Make, which never forgets a file that is gone, and
+# on Windows, which does not keep the time of a directory up to date where Ninja reads it.
+function(_targets_copy_resources destination given_FILES given_DIRECTORIES)
+  if("${given_FILES}${given_DIRECTORIES}" STREQUAL "")
+    return()
+  endif()
+  get_target_property(type "${item}" TYPE)
+  if(NOT type MATCHES "^(EXECUTABLE|(STATIC|SHARED|MODULE)_LIBRARY)$")
+    message(FATAL_ERROR
+      "${context} cannot have data. Its type is ${type}, so the build makes no program or library "
+      "that the data could be beside. Give it to the program that reads it.")
+  endif()
   _targets_property(count TARGET "${item}" PROPERTY TARGETS_RESOURCE_COUNT)
   if(NOT count)
     set(count 0)
@@ -106,34 +128,75 @@ function(targets_resources)
     set(${name} "")
   endforeach()
   foreach(kind FILES DIRECTORIES)
-    foreach(entry IN LISTS r_${kind})
+    set(entries "")
+    foreach(entry IN LISTS given_${kind})
       _targets_find_generator(generator "${item}" "${entry}" "${CMAKE_CURRENT_SOURCE_DIR}")
-      if(generator)
-        list(APPEND generators "${generator}")
-        _targets_property(base TARGET "${generator}" PROPERTY BINARY_DIR)
-        _targets_property(stamp TARGET "${generator}" PROPERTY TARGETS_GENERATED_STAMPS)
-        list(APPEND stamps ${stamp})
-        foreach(made FILES DIRECTORIES)
-          _targets_property(paths TARGET "${generator}" PROPERTY TARGETS_GENERATED_${made})
-          foreach(src IN LISTS paths)
-            file(RELATIVE_PATH name "${base}" "${src}")
-            if(name MATCHES "^[.][.]")
-              get_filename_component(name "${src}" NAME)
-            endif()
-            _targets_add_resource(${made} "${src}" "${name}")
-          endforeach()
-        endforeach()
+      if(NOT generator)
+        list(APPEND entries "${entry}")
         continue()
       endif()
-      get_filename_component(src "${entry}" ABSOLUTE)
+      list(APPEND generators "${generator}")
+      _targets_property(base TARGET "${generator}" PROPERTY BINARY_DIR)
+      _targets_property(stamp TARGET "${generator}" PROPERTY TARGETS_GENERATED_STAMPS)
+      list(APPEND stamps ${stamp})
+      foreach(made FILES DIRECTORIES)
+        _targets_property(paths TARGET "${generator}" PROPERTY TARGETS_GENERATED_${made})
+        foreach(src IN LISTS paths)
+          file(RELATIVE_PATH name "${base}" "${src}")
+          if(name MATCHES "^[.][.]")
+            get_filename_component(name "${src}" NAME)
+          endif()
+          _targets_add_resource(${made} "${src}" "${name}")
+        endforeach()
+      endforeach()
+    endforeach()
+    _targets_absolute_files(entries "${CMAKE_CURRENT_SOURCE_DIR}" ${entries})
+    foreach(src IN LISTS entries)
+      if(src MATCHES "[$]<")
+        # The build has the value, which can be empty or a list. It has to make its targets first.
+        string(REGEX MATCHALL "[$]<TARGET_[A-Z_]+:[^<>,]+" named "${src}")
+        list(TRANSFORM named REPLACE "^[$]<[A-Z_]+:" "")
+        foreach(name IN LISTS named)
+          if(name MATCHES "::")
+            import_dependencies("${item}" "${name}")
+          endif()
+          if(TARGET "${name}")
+            get_target_property(name "${name}" NAME)
+          endif()
+          list(APPEND generators "${name}")
+        endforeach()
+        _targets_expression_paths(paths "${src}")
+        set(folder FALSE)
+        foreach(path IN LISTS paths)
+          if(IS_DIRECTORY "${path}")
+            set(folder TRUE)
+          endif()
+        endforeach()
+        if(folder)
+          _targets_add_resource(DIRECTORIES "${src}" "*")
+        else()
+          _targets_add_resource(FILES "${src}" "*")
+        endif()
+        continue()
+      endif()
+      get_filename_component(src "${src}" ABSOLUTE)
       get_filename_component(name "${src}" NAME)
       if(kind STREQUAL "DIRECTORIES" AND NOT IS_DIRECTORY "${src}")
-        message(FATAL_ERROR "targets_resources: directory missing: ${src}")
+        message(FATAL_ERROR "${context} lists the folder ${src}, which does not exist.")
       elseif(kind STREQUAL "FILES" AND IS_DIRECTORY "${src}")
         message(FATAL_ERROR
           "${context} lists the folder ${src} under FILES. It belongs under DIRECTORIES.")
       endif()
       _targets_find_makers(makers "${src}")
+      if(NOT makers AND NOT EXISTS "${src}")
+        cmake_path(IS_PREFIX CMAKE_BINARY_DIR "${src}" NORMALIZE generated)
+        get_source_file_property(made "${src}" GENERATED)
+        if(NOT generated AND NOT made)
+          message(FATAL_ERROR
+            "${context} lists the file ${src} as data, which does not exist, and no rule before this "
+            "one makes it.")
+        endif()
+      endif()
       list(APPEND generators ${makers})
       _targets_add_resource(${kind} "${src}" "${name}")
     endforeach()
@@ -144,6 +207,10 @@ function(targets_resources)
   _targets_property(call TARGET "${item}" PROPERTY TARGETS_RESOURCE_CALLS)
   if(NOT call)
     set(call 0)
+  else()
+    # One command can make files of both. Two targets that are built at the same time would run it
+    # twice, so they have to follow each other. For the include checks, _targets_input_map() does it.
+    list(APPEND generators "_targets_resources_${item}_${call}")
   endif()
   math(EXPR call "${call}+1")
   set_property(TARGET "${item}" PROPERTY TARGETS_RESOURCE_CALLS "${call}")
@@ -155,8 +222,9 @@ function(targets_resources)
   file(GENERATE OUTPUT "${base}.txt" CONTENT "$<TARGET_FILE_DIR:${item}>\n${list}")
   _targets_python(python)
   set(script "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/../../tools/stage_files.py")
+  _targets_depfile(depfile "${base}.d")
   set(command COMMAND "${python}" -I -S -B "${script}"
-    "${base}.txt" "${base}.staged" "${base}.d")
+    "${base}.txt" "${base}.staged" "${depfile}")
   set(stamped "Ninja|Makefiles")
   if(folders AND CMAKE_HOST_WIN32)
     set(stamped "^$")
@@ -164,7 +232,6 @@ function(targets_resources)
     set(stamped "Ninja")
   endif()
   if(CMAKE_GENERATOR MATCHES "${stamped}")
-    _targets_depfile(depfile "${base}.d")
     add_custom_command(OUTPUT "${base}.staged" ${command}
       DEPENDS "${script}" "${base}.txt" ${files} ${stamps}
       DEPFILE "${depfile}"

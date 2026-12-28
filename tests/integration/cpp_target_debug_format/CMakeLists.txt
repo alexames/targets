@@ -137,8 +137,9 @@ string(CONCAT whole_program
   "$<IF:$<STREQUAL:${per_config},>,"
   "$<BOOL:$<TARGET_PROPERTY:INTERPROCEDURAL_OPTIMIZATION>>,"
   "$<BOOL:${per_config}>>")
-string(CONCAT guarded_edit_and_continue "$<$<AND:$<CONFIG:Debug>,$<NOT:${whole_program}>,"
-  "$<NOT:$<BOOL:$<TARGET_PROPERTY:TARGETS_SHARES_PCH>>>>:/ZI>")
+string(CONCAT guarded_edit_and_continue "$<$<AND:$<CONFIG:Debug>,$<COMPILE_LANGUAGE:C,CXX>>:"
+  "$<IF:$<OR:${whole_program},$<BOOL:$<TARGET_PROPERTY:TARGETS_SHARES_PCH>>>,"
+  "$<TARGET_PROPERTY:_targets_debug_format>,/ZI>>")
 
 # Assert that every edit-and-continue entry a target carries is EXPECTED, the guarded form.
 # CONTEXT names the scenario and TARGET_NAME the inspected target for the diagnostic;

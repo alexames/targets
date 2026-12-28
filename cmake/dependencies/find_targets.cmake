@@ -2,6 +2,7 @@
 
 include_guard(GLOBAL)
 include("${CMAKE_CURRENT_LIST_DIR}/../core/output_paths.cmake")
+include("${CMAKE_CURRENT_LIST_DIR}/../core/project.cmake")
 
 # add_subdirectory() each directory under DIRECTORY that contains a file named NAME.
 #
@@ -28,6 +29,7 @@ function(find_targets)
     "${options}"
     "${one_value_args}"
     "${multi_value_args}")
+  _targets_check(find_targets ARGS DIRECTORY NAME)
 
   if(NOT ARGS_DIRECTORY)
     set(ARGS_DIRECTORY "${CMAKE_CURRENT_LIST_DIR}")
@@ -37,6 +39,10 @@ function(find_targets)
     set(ARGS_NAME "CMakeLists.txt")
   endif()
 
+  get_filename_component(ARGS_DIRECTORY "${ARGS_DIRECTORY}" ABSOLUTE)
+  if(NOT IS_DIRECTORY "${ARGS_DIRECTORY}")
+    message(FATAL_ERROR "find_targets: there is no folder ${ARGS_DIRECTORY}.")
+  endif()
   _targets_glob_path(pattern "${ARGS_DIRECTORY}")
   file(GLOB_RECURSE files LIST_DIRECTORIES false "${pattern}/**/${ARGS_NAME}")
 

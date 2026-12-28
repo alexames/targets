@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.20)
 file(REMOVE_RECURSE "${work}")
 execute_process(COMMAND "${CMAKE_COMMAND}" -S "${CMAKE_CURRENT_LIST_DIR}" -B "${work}"
-  COMMAND_ERROR_IS_FATAL ANY)
+  -DCMAKE_BUILD_TYPE=Release COMMAND_ERROR_IS_FATAL ANY)
 file(STRINGS "${work}/CMakeCache.txt" generator REGEX "^CMAKE_GENERATOR:")
 # Report every violation of one build, rather than stop at the first.
 set(keep_going "")
@@ -41,6 +41,20 @@ if(result OR NOT before STREQUAL after)
   message(FATAL_ERROR "A header edit ran CMake again or failed: ${before} ${after} ${log}")
 endif()
 
+# An edited source is checked again.
+file(READ "${work}/tree/ok.cpp" source)
+file(APPEND "${work}/tree/ok.cpp" "#include \"rogue.h\"\n")
+build(Good)
+if(NOT result)
+  message(FATAL_ERROR "A new include line went unnoticed: ${log}")
+endif()
+expect("ok[.]cpp[(:]2[)]?: error ?: Good includes rogue[.]h: undeclared file")
+file(WRITE "${work}/tree/ok.cpp" "${source}")
+build(Good)
+if(result)
+  message(FATAL_ERROR "The error stays: ${log}")
+endif()
+
 build(Failing ${keep_going})
 if(NOT result)
   message(FATAL_ERROR "The violations built: ${log}")
@@ -54,8 +68,8 @@ expect("Transitive includes leaf[.]h: [^ ]+ requires a direct PRIVATE dependency
   "Neighbor includes undeclared[.]h: undeclared file"
   "PlainMissing includes third_party/zip/zip[.]h: [^ ]+ requires a direct dependency on zip"
   "PlainScope includes ../third_party/zip/zip[.]h: [^ ]+ requires a direct PUBLIC dependency on zip"
-  "shadow[.]cpp:2: Shadow includes config[.]h: undeclared file [^ ]+hoarder/config[.]h[.] Declare it in SOURCES of Policy::Hoarder[.] It takes the place of [^ ]+settings/config[.]h of Policy::Settings[.]"
-  "standard[.]cpp:2: Standard includes version: [^ ]+hoarder/version takes the place of the standard header <version>"
+  "shadow[.]cpp[(:]2[)]?: error ?: Shadow includes config[.]h: undeclared file [^ ]+hoarder/config[.]h[.] Declare it in SOURCES of Policy::Hoarder[.] It takes the place of [^ ]+settings/config[.]h of Policy::Settings[.]"
+  "standard[.]cpp[(:]2[)]?: error ?: Standard includes version: [^ ]+hoarder/version takes the place of the standard header <version>"
   "Ambiguous includes backend[.]h: ambiguous include, of [^ ]+here/backend[.]h of Policy::BackendHere or [^ ]+elsewhere/backend[.]h of Policy::BackendElsewhere"
   "OldMissing includes old[.]h: undeclared file [^ ]+ Declare it in SOURCES[^,]*, or depend on old[.]"
   "ByInclude includes one[.]h: [^ ]+one[.]h requires a direct PRIVATE dependency on several"
@@ -68,9 +82,10 @@ if(generator MATCHES "Ninja|Makefiles")
   if(NOT result)
     message(FATAL_ERROR "The violations that only a compile shows built: ${log}")
   endif()
-  expect("command[.]cpp: Command includes rogue[.]h: undeclared file"
-    "compile[.]cpp: PlatformCompiled includes elsewhere[.]h: [^ ]+ is declared for another platform"
-    "pch_rogue[.]h:2: PrecompiledRogue includes rogue[.]h: undeclared file")
+  expect("command[.]cpp: error ?: Command includes rogue[.]h: undeclared file"
+    "command[.]c: error ?: CommandOfC includes rogue[.]h: undeclared file"
+    "compile[.]cpp: error ?: PlatformCompiled includes elsewhere[.]h: [^ ]+ is declared for another platform"
+    "pch_rogue[.]h[(:]2[)]?: error ?: PrecompiledRogue includes rogue[.]h: undeclared file")
 endif()
 file(READ "${work}/compiler" compiler)
 if(compiler STREQUAL "GNU")

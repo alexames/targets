@@ -15,7 +15,7 @@ import re
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from compile_checked import Policy, expand, norm, values, violations  # noqa: E402
+from compile_checked import HOMES, Policy, expand, norm, values, violations  # noqa: E402
 
 # Headers of C, C++ and the systems that a toolchain brings. A file of a project with such a name
 # gets in the way wherever its folder is on the include path.
@@ -52,6 +52,13 @@ def shown(path):
     return path.replace(os.sep, "/")
 
 
+def place(path, line=None):
+    """Begin a message as compilers do, so that an editor can jump to the line."""
+    if line is None:
+        return f"{path}: error"
+    return f"{path}({line}): error" if os.name == "nt" else f"{path}:{line}: error"
+
+
 def displaces(path, name):
     return (f"{shown(path)} takes the place of the standard header <{name}>, because its folder is on "
             "the include path. Rename it, or keep the headers in a folder without it.")
@@ -70,21 +77,34 @@ class Inputs(Policy):
         # Where a project turned the checks off, others take its folders as they are.
         self.unchecked = {name: {"PUBLIC_ROOTS": f"{record['HEADER_ROOT']};{record['PUBLIC_ROOTS']}"}
                           for name, record in self.records.items() if record.get("CHECKED") == "FALSE"}
-        self.spellings = {}
-        if os.name != "nt":
-            for path in self.owners:
-                self.spellings.setdefault(path.casefold(), []).append(path)
 
     show = staticmethod(shown)
     project = functools.lru_cache(maxsize=None)(Policy.project)
 
+    @functools.cached_property
+    def namesakes(self):
+        """The declared files by their names without the folders."""
+        found = {}
+        for path in self.owners:
+            found.setdefault(os.path.basename(path).casefold(), []).append(path)
+        return found
+
+    @functools.lru_cache(maxsize=None)
     def canonical(self, path):
-        # macOS has volumes that ignore case, and so do the Windows drives in WSL. norm() does not
-        # know which one a path is on.
-        if self.spellings and path not in self.owners:
-            for candidate in self.spellings.get(path.casefold(), ()):
-                if os.path.isfile(candidate) and os.path.isfile(path) and os.path.samefile(path, candidate):
+        """The path that a rule declares for a file, if another one leads there, too.
+
+        A symbolic link gives a file a second path, and a compiler cache hands the shorter one to
+        the compiler. macOS has volumes that ignore case, and so do the Windows drives in WSL.
+        norm() does not know which one a path is on.
+        """
+        if path in self.owners or not os.path.isfile(path):
+            return path
+        for candidate in self.namesakes.get(os.path.basename(path).casefold(), ()):
+            if candidate.casefold() != path.casefold():
+                if real(candidate) == real(path):
                     return candidate
+            elif os.path.isfile(candidate) and os.path.samefile(path, candidate):
+                return candidate
         return path
 
     @functools.lru_cache(maxsize=None)
@@ -112,14 +132,13 @@ class Inputs(Policy):
         lengths = {name: self.closest(path, (record,)) for name, record in plain.items() if name != target}
         longest = max(lengths.values(), default=0)
         libraries = []
-        if longest and longest >= self.closest(path, self.records.values()):
+        if longest and longest >= self.closest(path, self.records.values(), HOMES):
             libraries = [name for name, length in lengths.items() if length == longest]
         if any(name in self.reach(target, public) for name in libraries):
             return None
         library = " or ".join(map(self.label, libraries)) if len(libraries) < 4 else (
             f"the library that provides {self.show(path[:longest])}")
-        # A rule has to declare what lies in its own folders. INCLUDES can name those of others.
-        homes = {name: self.closest(path, (record,), ("HEADER_ROOT", "SOURCE_ROOT"))
+        homes = {name: self.closest(path, (record,), HOMES)
                  for name, record in self.records.items() if name == target or name not in self.unchecked}
         home = max(homes.values())
         if libraries and (longest > home or any(name in self.reach(target, False) for name in libraries)):
@@ -137,6 +156,7 @@ class Scan(Inputs):
 
     def __init__(self, filename):
         super().__init__(filename)
+        self.unresolved = set()  # Names that lead to no file on the include path
         self.names = {}  # Name that consumers write -> public headers
         folders = {name: [norm(root) + os.sep for key in ("HEADER_ROOT", "PUBLIC_ROOTS")
                           for root in values(record, key)] for name, record in self.records.items()}
@@ -209,6 +229,7 @@ class Scan(Inputs):
         beside = quoted and next(self.look_up([norm(os.path.dirname(source))], name), None)
         path = beside or self.search(target, name)
         if not path:
+            self.unresolved.add(name)
             return self.advice(target, public, quoted, name)
         undeclared = path not in self.owners and path not in self.other
         if undeclared and not path.startswith(self.project(target)) and not (
@@ -228,11 +249,15 @@ class Scan(Inputs):
             uncertain = values(self.records[target], "UNCERTAIN_DEPS")
             direct = {dep for dep in self.links(target, False) if dep not in uncertain}
             rivals = {hit: self.label(min(owners)) for hit in self.look_up(self.include_path(target), name)
-                      for owners in [direct.intersection(self.owners.get(hit, {}))] if owners}
+                      for owners in [direct.intersection(self.offers(hit))] if owners}
             if len(rivals) > 1:
                 return "ambiguous include, of " + " or ".join(
                     f"{shown(hit)} of {owner}" for hit, owner in rivals.items())
         return problem
+
+    def offers(self, path):
+        """The targets that have a file among their public headers."""
+        return [owner for owner, scope in self.owners.get(path, {}).items() if scope == "PUBLIC"]
 
     def advice(self, target, public, quoted, name):
         """Explain why the compiler will not find a name, if the project has such a file."""
@@ -266,10 +291,12 @@ class Scan(Inputs):
         for key in ("PUBLIC_HEADERS", "PRIVATE_FILES"):
             public = key == "PUBLIC_HEADERS" and record.get("TYPE") != "EXECUTABLE"
             for source in values(record, key):
+                if os.path.splitext(source)[1].lower() not in CODE:
+                    continue  # A text, an icon or a shader can be listed as well.
                 for number, quoted, name in includes_of(source):
                     problem = self.issue(target, public, source, quoted, name)
                     if problem:
-                        errors.append(f"{source}:{number}: {target} includes {name}: {problem}")
+                        errors.append(f"{place(source, number)}: {target} includes {name}: {problem}")
         return errors
 
     def write_policy(self, filename, target):
@@ -288,7 +315,7 @@ class Scan(Inputs):
                     "PROJECT_SOURCE_DIR", "PROJECT_BINARY_DIR"]
             if name == target:
                 lines.append(f"PRIVATE_DEPS={record['PRIVATE_DEPS']}")
-                keys += ["PRIVATE_FILES", "PRIVATE_ROOTS"]
+                keys += ["PRIVATE_FILES", "PRIVATE_ROOTS", "AUTOGEN_DIR"]
             lines += [field(record, key) for key in keys]
             if name == target:
                 # With a cache, the compiler prints paths without the symbolic links in them.
@@ -303,16 +330,23 @@ class Scan(Inputs):
         shared = tuple(norm(root) + os.sep for record in self.plain.values()
                        for root in values(record, "PUBLIC_ROOTS"))
         nested = {norm(root) for name, record in self.records.items() if name not in reachable
-                  for key in ("HEADER_ROOT", "SOURCE_ROOT") for root in values(record, key)
+                  for key in HOMES for root in values(record, key)
                   if (norm(root) + os.sep).startswith(shared)} if shared else ()
-        lines += ["target=", f"PUBLIC_ROOTS={';'.join(sorted(nested))}"]
+        lines += ["target=", f"HEADER_ROOT={';'.join(sorted(nested))}"]
         write(filename, "\n".join(lines) + "\n")
         # What the reachable targets declare decides, too.
         folder = os.path.dirname(os.path.abspath(self.map))
-        records = [os.path.join(folder, "records", f"{name}.txt") for name in reachable]
-        write_depfile(f"{filename}.d", filename, filter(os.path.isfile, (
-            *records, os.path.join(folder, "plain.txt"), *values(own, "PUBLIC_HEADERS"),
-            *values(own, "PRIVATE_FILES"))))
+        inputs = [os.path.join(folder, "records", f"{name}.txt") for name in reachable]
+        inputs += [os.path.join(folder, "plain.txt"), *values(own, "PUBLIC_HEADERS"),
+                   *values(own, "PRIVATE_FILES")]
+        if not all(map(self.standard, self.unresolved)):
+            inputs.append(self.map)  # Any target may offer such a header one day.
+        write_depfile(f"{filename}.d", filename, filter(os.path.isfile, inputs))
+
+
+@functools.lru_cache(maxsize=None)
+def real(path):
+    return norm(os.path.realpath(path))
 
 
 def write(filename, text):
@@ -328,10 +362,15 @@ def write_depfile(filename, output, inputs):
     write(filename, "".join([f"{escape(output)}:", *(f" \\\n  {escape(name)}" for name in inputs), "\n"]))
 
 
+# The files that can have include lines. A header may do without an extension.
+CODE = frozenset(["", *(f".{name}" for name in """
+    c cc cp cpp cxx c++ cu cuh hip m mm rc s sx c++m ccm cppm cxxm ixx mpp mxx
+    h hh hm hp hpp hxx h++ def icc inc inl ipp tcc tpp txx""".split())])
+
 DIRECTIVE = re.compile(r'^\s*#\s*(?:include|import|include_next)\s*([<"])([^">]+)[">]')
 DEFINE = re.compile(r'^\s*#\s*define\s+(\w+)\s+([<"])([^">]+)[">]')
 MACRO = re.compile(r'^\s*#\s*include\s+(\w+)\s*$')
-CONTINUED = re.compile(r'(?:[^\n]*\\\n)+[^\n]*')
+CONTINUED = re.compile(r'^(?:[^\n]*\\\n)+[^\n]*', re.M)
 TOKENS = re.compile(
     r'//[^\n]*|/\*.*?\*/'
     r'|R"([^()\\\s]{0,16})\(.*?\)\1"'
@@ -384,13 +423,14 @@ def explain(filename, target, edges, command):
         where = shown(includer or source) if includer or source else target
         if includer is None:
             if name in STANDARD:
-                problems.append(f"{where}: {displaces(path, name)}")
+                problems.append(f"{place(where)}: {displaces(path, name)}")
             continue
+        line = None
         for number, _, spelled in includes_of(includer or source):
             if (os.sep + path).endswith(os.sep + norm(spelled).replace(os.pardir + os.sep, "")):
-                where, name = f"{where}:{number}", spelled
+                line, name = number, spelled
                 break
-        problems.append(f"{where}: {owner} includes {name}: {problem}")
+        problems.append(f"{place(where, line)}: {owner} includes {name}: {problem}")
     return problems
 
 

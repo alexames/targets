@@ -47,12 +47,40 @@ function(targets_test)
   if(NOT t_NAME OR NOT t_COMMAND)
     message(FATAL_ERROR "targets_test requires NAME and COMMAND")
   endif()
-  if(NOT t_WORKING_DIRECTORY)
+  if(t_WORKING_DIRECTORY)
+    _targets_test_folder(t_WORKING_DIRECTORY "${t_WORKING_DIRECTORY}")
+  else()
     string(SHA256 id "${t_NAME}")
     set(t_WORKING_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/_tests/${id}")
     file(MAKE_DIRECTORY "${t_WORKING_DIRECTORY}")
   endif()
-  add_test(NAME "${t_NAME}" COMMAND ${t_COMMAND})
+  _targets_add_test()
+endfunction()
+
+# Report where a test runs. A relative path is that of a folder of the project, or else of one in
+# the build directory, which "." always means.
+function(_targets_test_folder out folder)
+  if(NOT folder MATCHES "^[$]<")
+    if(NOT folder STREQUAL "." AND IS_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/${folder}")
+      get_filename_component(folder "${folder}" ABSOLUTE)
+    else()
+      get_filename_component(folder "${folder}" ABSOLUTE BASE_DIR "${CMAKE_CURRENT_BINARY_DIR}")
+    endif()
+  endif()
+  set(${out} "${folder}" PARENT_SCOPE)
+endfunction()
+
+# Register the test that the variables t_NAME, t_COMMAND and so on of the caller describe.
+function(_targets_add_test)
+  # In this way, an argument can be empty, or a keyword of add_test().
+  set(command "")
+  foreach(word IN LISTS t_COMMAND)
+    if("${word}" MATCHES "^(NAME|COMMAND|COMMAND_EXPAND_LISTS|CONFIGURATIONS|WORKING_DIRECTORY)$")
+      set(word "$<1:${word}>")
+    endif()
+    string(APPEND command " [==[${word}]==]")
+  endforeach()
+  cmake_language(EVAL CODE "add_test(NAME [==[${t_NAME}]==] COMMAND${command})")
   foreach(key WORKING_DIRECTORY TIMEOUT SKIP_RETURN_CODE LABELS ENVIRONMENT RESOURCE_LOCK
       FIXTURES_SETUP FIXTURES_REQUIRED FIXTURES_CLEANUP RUN_SERIAL)
     if(DEFINED t_${key})
@@ -79,22 +107,36 @@ endfunction()
 
 # Stop if an exported target refers to a path of this computer, which a consumer does not have.
 function(_targets_validate_install_paths)
+  set(root "((^|[;? ])-[A-Za-z]+|^|[;,=\"? ])(/[A-Za-z0-9_.][^;,\"]*)")
+  set(drive "((^|[^A-Za-z]))([A-Za-z]:[/\\\\][^;,\"]*)")
   targets_get_targets(OUTPUT items)
   foreach(item IN LISTS items)
-    _targets_property(entries TARGET "${item}" PROPERTY INTERFACE_INCLUDE_DIRECTORIES)
-    foreach(entry IN LISTS entries)
-      if(entry MATCHES "^[$]<INSTALL_INTERFACE:([A-Za-z]:)?/")
-        message(FATAL_ERROR "targets_validate: ${item} has absolute install path ${entry}")
+    _targets_property(exported TARGET "${item}" PROPERTY TARGETS_EXPORTED)
+    foreach(key INCLUDE_DIRECTORIES SYSTEM_INCLUDE_DIRECTORIES COMPILE_DEFINITIONS COMPILE_OPTIONS
+        LINK_LIBRARIES LINK_DIRECTORIES LINK_OPTIONS LINK_DEPENDS PRECOMPILE_HEADERS SOURCES)
+      _targets_property(entries TARGET "${item}" PROPERTY "INTERFACE_${key}")
+      if(NOT exported)
+        # Only what the project has written for a package counts.
+        string(REGEX MATCHALL "[$]<INSTALL_INTERFACE:[^<>]*>" entries "${entries}")
+      endif()
+      _targets_reduce_expressions(entries "${entries}")
+      set(path "")
+      # On Windows, an option can start with a slash.
+      if(NOT CMAKE_HOST_WIN32 OR key MATCHES "DIRECTORIES|DEPENDS|HEADERS|SOURCES")
+        string(REGEX MATCH "${root}" found "${entries}")
+        set(path "${CMAKE_MATCH_3}")
+      endif()
+      if(CMAKE_HOST_WIN32 AND "${path}" STREQUAL "")
+        string(REGEX MATCH "${drive}" found "${entries}")
+        set(path "${CMAKE_MATCH_3}")
+      endif()
+      if(NOT "${path}" STREQUAL "")
+        message(FATAL_ERROR
+          "targets_validate: ${item} has absolute install path ${path} in INTERFACE_${key}. "
+          "Link an imported target from a package, or write $<BUILD_INTERFACE:...> around what only "
+          "this build needs.")
       endif()
     endforeach()
-    _targets_property(exported TARGET "${item}" PROPERTY TARGETS_EXPORTED)
-    _targets_property(entries TARGET "${item}" PROPERTY INTERFACE_LINK_LIBRARIES)
-    string(REGEX REPLACE "[$]<BUILD(_LOCAL)?_INTERFACE:[^<>]*>" "" entries "${entries}")
-    if(exported AND entries MATCHES "(^|[;:,])(([A-Za-z]:)?/[^;<>]*)")
-      message(FATAL_ERROR
-        "targets_validate: ${item} has absolute install path ${CMAKE_MATCH_2} among its libraries. "
-        "Link an imported target from a package instead.")
-    endif()
   endforeach()
 endfunction()
 

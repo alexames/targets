@@ -45,6 +45,9 @@ endfunction()
 # Report the paths in an entry of a list. A generator expression has no value until the build
 # files are written, so it counts for every full path in it.
 function(_targets_expression_paths out entry)
+  if(entry MATCHES "^[$]<BUILD_INTERFACE:([^<>]*)>$")
+    set(entry "${CMAKE_MATCH_1}")  # The path can have a comma or a dollar sign.
+  endif()
   if(NOT entry MATCHES "[<>]")
     set(${out} "${entry}" PARENT_SCOPE)
     return()
@@ -74,6 +77,19 @@ function(_targets_include_roots out item key)
   endforeach()
   list(REMOVE_DUPLICATES roots)
   set(${out} "${roots}" PARENT_SCOPE)
+endfunction()
+
+# Report the include directories in a target property for the map, which CMake writes once for each
+# configuration. An expression that only a compile can evaluate counts for every path in it.
+function(_targets_mapped_roots out item key)
+  _targets_property(entries TARGET "${item}" PROPERTY "${key}")
+  string(REGEX MATCHALL "[$]<[A-Z_]+" words "${entries}")
+  list(REMOVE_ITEM words "$<BUILD_INTERFACE" "$<INSTALL_INTERFACE" "$<CONFIG" "$<PLATFORM_ID"
+    "$<BOOL" "$<NOT" "$<AND" "$<OR" "$<IF" "$<STREQUAL")
+  if(words)
+    _targets_include_roots(entries "${item}" "${key}")
+  endif()
+  set(${out} "${entries}" PARENT_SCOPE)
 endfunction()
 
 # Report the include directories that the compile options in a target property name.
@@ -179,18 +195,23 @@ function(_targets_input_fields out item)
     _targets_property(value TARGET "${item}" PROPERTY "${key}")
     string(APPEND record "${key}=${value}\n")
   endforeach()
+  _targets_property(value TARGET "${item}" PROPERTY AUTOGEN_BUILD_DIR)
+  if(value)
+    string(APPEND record "AUTOGEN_DIR=${value}\n")
+  endif()
   _targets_native_files(native_PUBLIC_HEADERS native_PRIVATE_FILES "${item}")
   foreach(key ALIAS CHECKED HEADER_ROOT SOURCE_ROOT PUBLIC_HEADERS PRIVATE_FILES EXPORT_HEADER
       OTHER_PUBLIC OTHER_PRIVATE)
     _targets_property(value TARGET "${item}" PROPERTY "TARGETS_${key}")
     if(key MATCHES "^(PUBLIC_HEADERS|PRIVATE_FILES)$")
-      list(APPEND value ${native_${key}})
+      _targets_known_compiler(native ${native_${key}})
+      list(APPEND value ${native})
       list(FILTER value EXCLUDE REGEX "[$]<TARGET_OBJECTS:|[.](o|obj)$")
     endif()
     string(APPEND record "${key}=${value}\n")
   endforeach()
-  _targets_include_roots(public "${item}" INTERFACE_INCLUDE_DIRECTORIES)
-  _targets_include_roots(private "${item}" INCLUDE_DIRECTORIES)
+  _targets_mapped_roots(public "${item}" INTERFACE_INCLUDE_DIRECTORIES)
+  _targets_mapped_roots(private "${item}" INCLUDE_DIRECTORIES)
   _targets_option_roots(public_options "${item}" INTERFACE_COMPILE_OPTIONS)
   _targets_option_roots(private_options "${item}" COMPILE_OPTIONS)
   string(APPEND record "PUBLIC_ROOTS=${public};${public_options}\n"
@@ -239,7 +260,7 @@ function(_targets_plain_library out item)
   if(kind STREQUAL "SHARED_LIBRARY" AND NOT imported)
     _targets_relink_users("${item}")
   endif()
-  _targets_include_roots(roots "${item}" INTERFACE_INCLUDE_DIRECTORIES)
+  _targets_mapped_roots(roots "${item}" INTERFACE_INCLUDE_DIRECTORIES)
   _targets_property(links TARGET "${item}" PROPERTY INTERFACE_LINK_LIBRARIES)
   _targets_linked_targets(links uncertain ${links})
   if(roots OR links)
@@ -330,12 +351,13 @@ endfunction()
 # been resolved. Every build configuration gets its own map, and every target a record of its
 # own, so that a change to one target checks that target and its dependents again, not all.
 function(_targets_input_map)
-  # A call that the project deferred can use the rules, too, so let those go first.
+  # A call that the project deferred can use the rules, too, and defer others that do. Let those
+  # go first, but do not wait for a call that defers itself again and again.
   _targets_property(items GLOBAL PROPERTY _targets_checked_items)
-  _targets_property(before GLOBAL PROPERTY _targets_mapped_items)
-  set_property(GLOBAL PROPERTY _targets_mapped_items "${items}")
+  _targets_property(rounds GLOBAL PROPERTY _targets_map_rounds)
   cmake_language(DEFER GET_CALL_IDS pending)
-  if(pending AND NOT "${items}" STREQUAL "${before}")
+  if(pending AND NOT "${rounds}" STREQUAL "..........")
+    set_property(GLOBAL APPEND_STRING PROPERTY _targets_map_rounds ".")
     cmake_language(DEFER CALL _targets_input_map)
     return()
   endif()
@@ -348,11 +370,12 @@ function(_targets_input_map)
     _targets_write_if_different("${path}" "${record}")
     string(APPEND content "target=${item}\n${record}")
 
-    # The check reads what the dependencies of its target make.
+    # The check reads what the dependencies of its target make. This includes the target that
+    # copies the data, see there.
     if(TARGET "_check_inputs_${item}")
       set(checked TRUE)
       _targets_property(manual TARGET "${item}" PROPERTY MANUALLY_ADDED_DEPENDENCIES)
-      list(FILTER manual EXCLUDE REGEX "^_(check_inputs|targets)_")
+      list(FILTER manual EXCLUDE REGEX "^_check_inputs_")
       if(manual)
         add_dependencies("_check_inputs_${item}" ${manual})
       endif()
@@ -463,26 +486,30 @@ function(_targets_check_inputs item)
     add_dependencies("_check_inputs_${item}" ${ARGN})
   endif()
 
-  # Wrap (rather than replace) ccache and other compiler launchers. Ninja
-  # already requests /showIncludes on MSVC and consumes the original output.
   get_target_property(kind "${item}" TYPE)
-  if(NOT kind STREQUAL "INTERFACE_LIBRARY" AND CMAKE_GENERATOR MATCHES "Ninja|Makefiles")
-    if(CMAKE_CXX_COMPILER_ID STREQUAL "MSVC" AND CMAKE_GENERATOR MATCHES "Ninja")
-      set(trace "msvc:${CMAKE_CXX_CL_SHOWINCLUDES_PREFIX}")
-    elseif(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang" AND NOT MSVC)
-      set(trace "gcc")
-    else()
+  if(kind STREQUAL "INTERFACE_LIBRARY" OR NOT CMAKE_GENERATOR MATCHES "Ninja|Makefiles")
+    return()
+  endif()
+  # Older CMake passes launcher generator expressions through literally.
+  if(CMAKE_VERSION VERSION_LESS 3.25)
+    if(CMAKE_CONFIGURATION_TYPES)
       return()
     endif()
-    # Older CMake passes launcher generator expressions through literally.
-    if(CMAKE_VERSION VERSION_LESS 3.25)
-      if(CMAKE_CONFIGURATION_TYPES)
-        return()
-      endif()
-      string(REPLACE "$<CONFIG>" "${CMAKE_BUILD_TYPE}" policy "${policy}")
-    endif()
-    _targets_property(previous TARGET "${item}" PROPERTY CXX_COMPILER_LAUNCHER)
-    set_property(TARGET "${item}" PROPERTY CXX_COMPILER_LAUNCHER
-      ${launcher} "${policy}" "${item}" "${trace}" ${previous})
+    string(REPLACE "$<CONFIG>" "${CMAKE_BUILD_TYPE}" policy "${policy}")
   endif()
+  # Wrap (rather than replace) ccache and other compiler launchers. Ninja
+  # already requests /showIncludes on MSVC and consumes the original output.
+  foreach(language C CXX OBJC OBJCXX)
+    set(id "${CMAKE_${language}_COMPILER_ID}")
+    if(id STREQUAL "MSVC" AND CMAKE_GENERATOR MATCHES "Ninja")
+      set(trace "msvc:${CMAKE_${language}_CL_SHOWINCLUDES_PREFIX}")
+    elseif(id MATCHES "GNU|Clang" AND NOT MSVC)
+      set(trace "gcc")
+    else()
+      continue()
+    endif()
+    _targets_property(previous TARGET "${item}" PROPERTY ${language}_COMPILER_LAUNCHER)
+    set_property(TARGET "${item}" PROPERTY ${language}_COMPILER_LAUNCHER
+      ${launcher} "${policy}" "${item}" "${trace}" ${previous})
+  endforeach()
 endfunction()

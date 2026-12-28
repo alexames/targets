@@ -1494,6 +1494,24 @@ add_error_test(genrule_errors embed_rule "Folder under FILES, which has OUTPUT_D
 add_error_test(genrule_errors embed_missing "nowhere.bin does not exist")
 add_error_test(genrule_errors embed_twice "which both become CMakeLists_txt")
 
+add_error_test(rule_errors before_project "'Early' comes before project[(][)]. Call that first")
+add_error_test(rule_errors near_keyword "COPT, which is probably meant as the keyword COPTS")
+add_error_test(rule_errors near_keyword_of_executable "which is probably meant as the keyword LINKOPTS")
+add_error_test(rule_errors interface "Its SOURCES can only be PUBLIC headers")
+add_error_test(rule_errors missing_data "which does not exist, and no rule before this one makes it")
+add_error_test(rule_errors data_of_objects "cannot have data. Its type is OBJECT_LIBRARY")
+add_error_test(rule_errors resources_of_interface "cannot have data. Its type is INTERFACE_LIBRARY")
+add_error_test(rule_errors literal "LITERAL is the last word of the list DEFINITIONS")
+add_error_test(rule_errors static_program "which cannot be marked STATIC or SHARED")
+add_error_test(rule_errors import_elsewhere "Choose the folder with targets_configure[(]SOURCE_ROOT")
+add_error_test(rule_errors no_source_root "targets_import_all: there is no directory")
+add_error_test(rule_errors find_nowhere "find_targets: there is no folder")
+add_error_test(rule_errors find_what "find_targets: unexpected arguments: folder")
+add_error_test(rule_errors same_name "'Part': there is a target of that name already, in")
+add_test(NAME rule_details COMMAND "${CMAKE_COMMAND}" "-Drepo=${PROJECT_SOURCE_DIR}"
+  "-DCMAKE_CTEST_COMMAND=${CMAKE_CTEST_COMMAND}" "-Dwork=${CMAKE_CURRENT_BINARY_DIR}/rule_details"
+  -P "${CMAKE_CURRENT_LIST_DIR}/integration/rule_details/run.cmake")
+
 add_test(NAME gtest_discovery COMMAND "${CMAKE_COMMAND}" "-Drepo=${PROJECT_SOURCE_DIR}"
   "-DCMAKE_CTEST_COMMAND=${CMAKE_CTEST_COMMAND}" "-Dwork=${CMAKE_CURRENT_BINARY_DIR}/gtest_discovery"
   -P "${CMAKE_CURRENT_LIST_DIR}/integration/gtest_discovery/run.cmake")
@@ -1547,7 +1565,7 @@ add_error_test(packaging_errors two_archives "targets_distribution[(]PACKAGES En
 add_error_test(packaging_errors own_cpack "calls include[(]CPack[)] itself")
 add_error_test(packaging_errors two_distributions "is the second distribution of this build")
 add_error_test(packaging_errors unknown_distribution "The packages so far: Engine")
-add_error_test(packaging_errors absolute_library "other.lib among its libraries")
+add_error_test(packaging_errors absolute_library "other.lib in INTERFACE_LINK_LIBRARIES")
 
 add_test(NAME target_creation COMMAND "${CMAKE_COMMAND}"
   -P "${CMAKE_CURRENT_LIST_DIR}/unit/test_target_creation.cmake")
@@ -1579,6 +1597,8 @@ add_test(NAME data_staging COMMAND "${CMAKE_COMMAND}" "-Drepo=${PROJECT_SOURCE_D
   "-Dwork=${CMAKE_CURRENT_BINARY_DIR}/staging"
   -P "${CMAKE_CURRENT_LIST_DIR}/integration/staging/run.cmake")
 
+add_test(NAME expressions COMMAND "${CMAKE_COMMAND}"
+  -P "${CMAKE_CURRENT_LIST_DIR}/unit/test_expressions.cmake")
 add_test(NAME path_names COMMAND "${CMAKE_COMMAND}"
   "-Dwork=${CMAKE_CURRENT_BINARY_DIR}/path_names"
   -P "${CMAKE_CURRENT_LIST_DIR}/unit/test_path_names.cmake")
@@ -1606,3 +1626,16 @@ add_test(NAME strict_input_policy COMMAND "${CMAKE_COMMAND}"
 add_test(NAME binary_tree_outputs COMMAND "${CMAKE_COMMAND}"
   "-Dwork=${CMAKE_CURRENT_BINARY_DIR}/output_paths"
   -P "${CMAKE_CURRENT_LIST_DIR}/integration/output_paths/run.cmake")
+
+# CTest does not look at the exit code of a test with PASS_REGULAR_EXPRESSION. Those that expect a
+# word such as VALID_OK print it as a status message, or as their only error, which ends them before
+# CMake generates anything.
+get_property(names DIRECTORY PROPERTY TESTS)
+foreach(name IN LISTS names)
+  get_property(expected TEST ${name} PROPERTY PASS_REGULAR_EXPRESSION)
+  if(expected MATCHES "^[A-Z_]+_OK$")
+    set_property(TEST ${name} APPEND PROPERTY FAIL_REGULAR_EXPRESSION
+      "CMake Error.*CMake Error" "CMake Error.*-- ${expected}"
+      "-- ${expected}.*(CMake Error|Generate step failed)")
+  endif()
+endforeach()

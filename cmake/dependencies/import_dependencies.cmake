@@ -176,29 +176,54 @@ function(import_dependencies target dependencies)
   endforeach()
 endfunction()
 
-# Import every subdirectory of dir that holds a CMakeLists.txt, recursively. dir is absolute;
-# each directory found is imported relative to the enclosing project's source root, so it
-# must lie under it.
-#
-# The build directory is skipped. Directories are visited in glob order, so a project whose
-# targets depend on each other relies on import_dependencies() rather than on this ordering.
-function(import_all dir)
-  _targets_glob_path(pattern "${dir}")
-  file(GLOB children RELATIVE "${dir}" "${pattern}/*")
-
+# Remember the directories below dir that the build has so far, whoever added them.
+function(_targets_note_directories dir)
+  _targets_property(children DIRECTORY "${dir}" PROPERTY SUBDIRECTORIES)
   foreach(child IN LISTS children)
-    set(child_path "${dir}/${child}")
+    _targets_property(noted GLOBAL PROPERTY "_targets_added_${child}")
+    if(NOT noted)
+      set_property(GLOBAL PROPERTY "_targets_added_${child}" TRUE)
+      _targets_note_directories("${child}")
+    endif()
+  endforeach()
+endfunction()
 
-    if(IS_DIRECTORY "${child_path}")
-      if(NOT "${child_path}" STREQUAL "${CMAKE_BINARY_DIR}")
-        if(EXISTS "${child_path}/CMakeLists.txt")
-          _targets_source_root(source_root)
-          file(RELATIVE_PATH relative_child_path "${source_root}" "${child_path}")
-          import_subdirectory("${relative_child_path}")
-        endif()
+# Import every subdirectory of dir that holds a CMakeLists.txt, recursively. dir is relative to
+# the enclosing project's source root, or an absolute path below it.
+#
+# Build directories are skipped, and so are this library, if the project has a copy of it, and what
+# a directory adds with add_subdirectory(). Directories are visited in glob order, so a project
+# whose targets depend on each other relies on import_dependencies() rather than on this ordering.
+function(import_all dir)
+  _targets_source_root(source_root)
+  get_filename_component(dir "${dir}" ABSOLUTE BASE_DIR "${source_root}")
+  if(NOT IS_DIRECTORY "${dir}")
+    message(FATAL_ERROR
+      "Targets: there is no folder ${dir} to import. Labels and imports start at ${source_root}, "
+      "which targets_configure(SOURCE_ROOT <folder>) changes.")
+  endif()
+  _targets_note_directories("${CMAKE_SOURCE_DIR}")
+  _targets_import_below("${dir}")
+endfunction()
 
-        import_all("${child_path}")
+# This reads source_root of import_all().
+function(_targets_import_below dir)
+  get_filename_component(library "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/../.." ABSOLUTE)
+  _targets_glob_path(pattern "${dir}")
+  file(GLOB children "${pattern}/*")
+  foreach(child IN LISTS children)
+    if(NOT IS_DIRECTORY "${child}" OR EXISTS "${child}/CMakeCache.txt"
+       OR child STREQUAL CMAKE_BINARY_DIR OR child STREQUAL library)
+      continue()
+    endif()
+    if(EXISTS "${child}/CMakeLists.txt")
+      _targets_property(added GLOBAL PROPERTY "_targets_added_${child}")
+      if(NOT added)
+        file(RELATIVE_PATH relative_path "${source_root}" "${child}")
+        import_subdirectory("${relative_path}")
+        _targets_note_directories("${child}")
       endif()
     endif()
+    _targets_import_below("${child}")
   endforeach()
 endfunction()

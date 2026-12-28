@@ -62,8 +62,8 @@ message(STATUS "FlagApp LINK_OPTIONS: ${_applopts}")
 message(STATUS "Architecture id: ${CMAKE_CXX_COMPILER_ARCHITECTURE_ID}")
 
 if(CMAKE_CXX_COMPILER_ID MATCHES "MSVC")
-  # /utf-8 is always injected.
-  if(NOT "/utf-8" IN_LIST _copts)
+  # /utf-8 is always injected, but not for ml64, which compiles the assembler files of a target.
+  if(NOT "$<$<COMPILE_LANGUAGE:C,CXX>:/utf-8>" IN_LIST _copts)
     message(FATAL_ERROR "expected /utf-8 in COMPILE_OPTIONS: ${_copts}")
   endif()
 

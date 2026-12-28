@@ -1,0 +1,137 @@
+# Details of the C++ rules. run.cmake builds, tests and installs this.
+cmake_minimum_required(VERSION 3.20)
+project(Details LANGUAGES C CXX)
+include("${repo}/cmake/Targets.cmake")
+targets_configure(SOURCE_ROOT . HEADER_DIR . TESTING TEST_FRAMEWORK none)
+
+# DATA can depend on the configuration, and name what other targets build.
+cpp_library(TARGET Plugin SHARED SOURCES PRIVATE plugin.cpp)
+cpp_binary(TARGET Helper SOURCES empty_main.cpp)
+cpp_binary(TARGET Host INSTALL SOURCES empty_main.cpp
+  DATA $<$<CONFIG:Debug>:data/debug.txt> $<$<NOT:$<CONFIG:Debug>>:data/release.txt>
+    $<TARGET_FILE:Details::Plugin> $<TARGET_FILE:Helper> $<$<CONFIG:Debug>:$<TARGET_FILE:Plugin>>
+  PROPERTIES RUNTIME_OUTPUT_DIRECTORY "$<1:${PROJECT_BINARY_DIR}/host>")
+targets_resources(TARGET Host DESTINATION more FILES $<IF:$<CONFIG:Debug>,data/debug.txt,data/more.txt>
+  DIRECTORIES $<$<NOT:$<CONFIG:Debug>>:data/folder>)
+# Two helper targets of a program must not run the same command at the same time.
+function(check_order)
+  if(NOT TARGET targets_audit AND ARGC LESS 5)
+    cmake_language(DEFER CALL check_order ${ARGN} again)
+    return()
+  endif()
+  get_property(waits_for TARGET _check_inputs_Host PROPERTY MANUALLY_ADDED_DEPENDENCIES)
+  if(NOT "_targets_resources_Host_1" IN_LIST waits_for)
+    message(SEND_ERROR "The checks of Host wait only for ${waits_for}")
+  endif()
+endfunction()
+cmake_language(DEFER CALL check_order)
+
+# A condition can ask for the compiler, also around a full path.
+cpp_library(TARGET Compiler SOURCES PUBLIC compiler.h PRIVATE
+  $<$<CXX_COMPILER_ID:MSVC>:${CMAKE_CURRENT_SOURCE_DIR}/compiler_msvc.cpp>
+  $<$<NOT:$<CXX_COMPILER_ID:MSVC>>:compiler_other.cpp>
+  $<$<CXX_COMPILER_ID:Nobody>:${CMAKE_CURRENT_SOURCE_DIR}/missing.cpp>)
+cpp_test(TARGET CompilerTest SOURCES compiler_test.cpp DEPENDENCIES Compiler
+  DEFINITIONS "EXPECTED=$<CXX_COMPILER_ID:MSVC>")
+
+# A program gets its arguments as they are, and works in a folder of the project.
+cpp_test(TARGET Arguments SOURCES arguments.cpp WORKING_DIRECTORY data
+  ARGS COMMAND "" "a;b" NAME LITERAL WINDOWS LABELS details)
+
+# A project can write its own install rules for a library with the folder of its headers.
+cpp_library(TARGET Exported HEADER_DIR include SOURCES PUBLIC exported/exported.h
+  INCLUDES PUBLIC include/ $<INSTALL_INTERFACE:include>)
+install(TARGETS Exported EXPORT OwnTargets)
+install(EXPORT OwnTargets DESTINATION lib/cmake/Own)
+
+# ml64 knows few of the options that cl gets.
+if(CMAKE_CXX_COMPILER_ID STREQUAL "MSVC" AND CMAKE_CXX_COMPILER_ARCHITECTURE_ID STREQUAL "x64")
+  enable_language(ASM_MASM)
+  cpp_library(TARGET Assembler WARNINGS strict WERROR SOURCES PRIVATE assembler.asm)
+endif()
+
+# The settings of one target win over those of the project. A program takes them without keywords.
+function(expect target property expected)
+  get_property(actual TARGET ${target} PROPERTY ${property})
+  if(NOT "${actual}" STREQUAL "${expected}")
+    message(SEND_ERROR "${target}: ${property} is '${actual}', not '${expected}'")
+  endif()
+endfunction()
+cpp_binary(TARGET Settings SOURCES empty_main.cpp part.cpp COMMAND_ARGUMENTS "--first second"
+  COPTS $<0:-no-such-option> LINKOPTS $<0:-no-such-option> COMPILE_FEATURES cxx_std_20 WERROR LTO
+  UNITY_BUILD UNITY_BUILD_BATCH_SIZE 4 NAMESPACE_ROOT ..)
+expect(Settings VS_DEBUGGER_COMMAND_ARGUMENTS "--first second")
+expect(Settings COMPILE_FEATURES cxx_std_20)
+expect(Settings LINK_OPTIONS $<0:-no-such-option>)
+expect(Settings UNITY_BUILD ON)
+expect(Settings UNITY_BUILD_BATCH_SIZE 4)
+get_filename_component(folder "${CMAKE_CURRENT_SOURCE_DIR}" NAME)
+get_property(options TARGET Settings PROPERTY COMPILE_OPTIONS)
+if(NOT options MATCHES "/WX" OR NOT TARGET Details::${folder}::Settings)
+  message(SEND_ERROR "Settings has the options ${options}, or another label")
+endif()
+set(TARGETS_DEFAULT_WERROR ON)
+set(TARGETS_DEFAULT_LTO ON)
+set(TARGETS_DEFAULT_POSITION_INDEPENDENT_CODE ON)
+set(TARGETS_DEFAULT_WARNINGS strict)
+cpp_binary(TARGET Opposite SOURCES empty_main.cpp NO_WERROR NO_LTO NO_PIC)
+expect(Opposite POSITION_INDEPENDENT_CODE OFF)
+expect(Opposite INTERPROCEDURAL_OPTIMIZATION OFF)
+get_property(options TARGET Opposite PROPERTY COMPILE_OPTIONS)
+if(options MATCHES "/WX" OR NOT options MATCHES "/W4")
+  message(SEND_ERROR "Opposite has the options ${options}")
+endif()
+add_subdirectory(plain)  # Such a target has the debug format of CMake for its directory.
+expect(Plain COMPILE_OPTIONS "")
+foreach(key WERROR LTO POSITION_INDEPENDENT_CODE WARNINGS)
+  unset(TARGETS_DEFAULT_${key})
+endforeach()
+
+# What a target uses, and does not hand on
+cpp_library(TARGET User SOURCES PRIVATE part.cpp DEPENDENCIES PUBLIC Exported PRIVATE Compiler
+  UNITY_BUILD UNITY_BUILD_BATCH_SIZE 4 NAMESPACE_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/..")
+expect(User UNITY_BUILD_BATCH_SIZE 4)
+if(NOT TARGET Details::${folder}::User)
+  message(SEND_ERROR "NAMESPACE_ROOT of a library is ignored")
+endif()
+foreach(pair "PUBLIC;Exported" "PRIVATE;Compiler" ";Exported;Compiler")
+  list(POP_FRONT pair visibility)
+  targets_get_dependencies(TARGET User VISIBILITY "${visibility}" OUTPUT found)
+  if(NOT found STREQUAL pair)
+    message(SEND_ERROR "The ${visibility} dependencies of User are ${found}")
+  endif()
+endforeach()
+
+# Third-party targets in a folder of an IDE
+add_library(Foreign INTERFACE)
+add_library(Foreign::Foreign ALIAS Foreign)
+set_folder_for_targets(FOLDER "Third party/Libraries" TARGETS Foreign::Foreign)
+expect(Foreign FOLDER "Third party/Libraries")
+
+# Tests that are no program of a cpp_test()
+genrule(TARGET Written TOOL cmake OUTPUTS written.txt ARGUMENTS -E touch <OUTPUT>)
+targets_test(NAME set_up COMMAND "${CMAKE_COMMAND}" -E touch "in data.txt" WORKING_DIRECTORY .
+  FIXTURES_SETUP Data LABELS details TIMEOUT 60)
+targets_test(NAME use COMMAND "${CMAKE_COMMAND}" -E compare_files "in data.txt" written.txt
+  WORKING_DIRECTORY . FIXTURES_REQUIRED Data DEPENDENCIES Written RESOURCE_LOCK data)
+targets_test(NAME clean_up COMMAND "${CMAKE_COMMAND}" -E rm "in data.txt" WORKING_DIRECTORY .
+  FIXTURES_CLEANUP Data)
+targets_test(NAME fails COMMAND "${CMAKE_COMMAND}" -E false EXPECTED_FAILURE RUN_SERIAL)
+targets_test(NAME skipped COMMAND "${CMAKE_COMMAND}" -P "${CMAKE_CURRENT_SOURCE_DIR}/missing.cmake"
+  SKIP_RETURN_CODE 1)
+targets_test(NAME environment COMMAND "${CMAKE_COMMAND}" -P "${CMAKE_CURRENT_SOURCE_DIR}/check.cmake"
+  CONFIGURATIONS "" COMMAND_EXPAND_LISTS
+  ENVIRONMENT "FROM=the rule" WINDOWS "SYSTEM=Windows" LINUX "SYSTEM=Linux" MACOS "SYSTEM=Darwin")
+
+# Only the directories with a file of that name
+find_targets(DIRECTORY marked NAME module.txt)
+if(NOT TARGET Marked OR TARGET Unmarked)
+  message(SEND_ERROR "find_targets(NAME) added other directories")
+endif()
+
+# Everything below is a build tree, plain CMake, or a rule. targets_import_all() has to know them.
+targets_import_all()
+targets_get_targets(OUTPUT items)
+if(NOT "Imported" IN_LIST items OR NOT TARGET NativeInner)
+  message(SEND_ERROR "targets_import_all() found only ${items}")
+endif()

@@ -5,8 +5,11 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
-SCRIPT = pathlib.Path(__file__).with_name("stage_files.py")
+import stage_files
+
+SCRIPT = pathlib.Path(stage_files.__file__)
 
 
 class StageFiles(unittest.TestCase):
@@ -175,6 +178,38 @@ class StageFiles(unittest.TestCase):
         self.write("bin/data/a.txt/of_a_test.txt", "")
         self.write("source/data/a.txt", "a")
         self.assertIn("data/a.txt goes to bin/data/a.txt, where a folder with other files is", self.stage(1))
+
+    def test_what_an_expression_names(self):
+        def stage(*names):
+            source = ";".join(names and [(self.root / "source" / name).as_posix() for name in names])
+            self.write("lists/main.txt", f"{(self.root / 'bin').as_posix()}\nany\t{source}\t{(self.root / 'bin/x').as_posix()}\n")
+            self.run_script([sys.executable, "-I", "-S", "-B", SCRIPT,
+                             *(self.root / f"lists/main.{suffix}" for suffix in ("txt", "staged", "d"))])
+            return self.copies() if (self.root / "bin").exists() else {}
+        self.assertEqual(stage(), {})
+        self.assertEqual(stage("data", "one.txt"), {"x/data/a.txt": "a", "x/data/deep/b.txt": "b", "x/one.txt": "1"})
+        self.assertEqual(stage("data/deep/b.txt"), {"x/b.txt": "b"})
+        self.assertEqual(stage(), {})
+
+    def test_removes_the_copies_of_a_run_that_failed(self):
+        self.stage()
+        self.write("source/new.txt", "n")
+        self.write("bin/blocked/theirs.txt", "t")
+        entries = self.entries
+        self.entries = [("file", "source/new.txt", "bin/new.txt"), ("file", "source/one.txt", "bin/blocked")]
+        self.assertIn("goes to bin/blocked, where a folder with other files is", self.stage(1))
+        self.entries = entries
+        self.stage()
+        self.assertEqual(self.copies(), {
+            "data/a.txt": "a", "data/deep/b.txt": "b", "one.txt": "1", "blocked/theirs.txt": "t"})
+
+    def test_an_interrupted_copy_leaves_nothing_beside_the_program(self):
+        self.write("lists/main.txt", "")
+        with mock.patch.object(stage_files.os, "replace", side_effect=KeyboardInterrupt), \
+                mock.patch.object(stage_files.os, "remove"):
+            self.assertRaises(KeyboardInterrupt, stage_files.replace, self.root / "source/one.txt",
+                              self.root / "bin/one.txt", str(self.root / "lists"))
+        self.assertEqual(self.copies(), {})
 
     def test_a_name_that_changes_its_case(self):
         self.stage()

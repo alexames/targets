@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.20)
-project(Policy LANGUAGES CXX)
+project(Policy LANGUAGES C CXX)
 include("${CMAKE_CURRENT_LIST_DIR}/../../../cmake/Targets.cmake")
 set(root "${CMAKE_CURRENT_BINARY_DIR}/tree")
 # The driver counts configures, because an edited header must not cause one.
@@ -37,6 +37,8 @@ cpp_library(TARGET WrongScope ${dirs} SOURCES PUBLIC middle.h DEPENDENCIES PRIVA
 cpp_library(TARGET Neighbor ${dirs} SOURCES PRIVATE neighbor.cpp DEPENDENCIES PRIVATE Leaf)
 # Only the compiler sees a name that arrives on its command line.
 cpp_library(TARGET Command ${dirs} SOURCES PRIVATE command.cpp DEFINITIONS PRIVATE "HEADER=\"rogue.h\"")
+put(command.c "#include HEADER")
+cpp_library(TARGET CommandOfC ${dirs} SOURCES PRIVATE command.c DEFINITIONS PRIVATE "HEADER=\"rogue.h\"")
 # A native link is a declaration as well, and a target may be named before it exists.
 cpp_library(TARGET Native ${dirs} SOURCES PRIVATE bad.cpp DEPENDENCIES PRIVATE Later)
 target_link_libraries(Native PRIVATE Leaf)
@@ -113,6 +115,13 @@ cpp_library(TARGET ByExpression ${dirs} SOURCES PRIVATE backend.cpp
   DEPENDENCIES PRIVATE "$<IF:$<PLATFORM_ID:${CMAKE_SYSTEM_NAME}>,BackendHere,BackendElsewhere>")
 cpp_library(TARGET Ambiguous ${dirs} SOURCES PRIVATE backend.cpp
   DEPENDENCIES PRIVATE BackendHere BackendElsewhere)
+# The same with folders of one library, in which a condition chooses.
+put(chosen/yes/chosen.h "#pragma once")
+put(chosen/no/chosen.h "#error the wrong one")
+put(chosen.cpp "#include <chosen.h>")
+cpp_library(TARGET Chosen HEADER_DIR "${root}/chosen" SOURCES PUBLIC yes/chosen.h no/chosen.h
+  INCLUDES PUBLIC "$<$<CONFIG:Debug>:${root}/chosen/no>" "$<$<NOT:$<CONFIG:Debug>>:${root}/chosen/yes>")
+cpp_library(TARGET ByFolder ${dirs} SOURCES PRIVATE chosen.cpp DEPENDENCIES PRIVATE Chosen)
 
 # A plain library shares its folder with a rule, or its header with one that has no part in this.
 put(shared/old.h "#pragma once")
@@ -197,22 +206,25 @@ put(guards/none.h "int unguarded();")
 put(guards/use.cpp "#include \"none.h\"|#warning visible")
 cpp_library(TARGET Guards SOURCE_DIR "${root}/guards" SOURCES PRIVATE none.h use.cpp)
 
-# A rule can come from a call that the project itself puts off.
+# A rule can come from a call that the project itself puts off, also in a call of that kind.
+function(put_off_again)
+  cmake_language(DEFER CALL add_late_rule)
+endfunction()
 function(add_late_rule)
   cpp_library(TARGET Late ${dirs} SOURCES PRIVATE bad.cpp DEPENDENCIES PRIVATE Leaf)
   add_dependencies(Passing Late)
 endfunction()
-cmake_language(DEFER CALL add_late_rule)
+cmake_language(DEFER CALL put_off_again)
 
 add_custom_target(Passing)
-add_dependencies(Passing Good Native Dual Precompiled Platform Plain ByKeyword ByExpression New Clock
+add_dependencies(Passing Good Native Dual Precompiled Platform Plain ByKeyword ByExpression ByFolder New Clock
   Several Program NativeSources Raw ${newer} UsesUnchecked Package Made MovedLabel MovedExpression
   MovedNative)
 add_custom_target(Failing)
 add_dependencies(Failing Transitive Rogue Macro Escape PublicLeak WrongScope Neighbor
   PlainMissing PlainScope Shadow Standard Ambiguous OldMissing ByInclude ByOption UncheckedMissing)
 add_custom_target(FailingCompile)
-add_dependencies(FailingCompile Command PlatformCompiled PrecompiledRogue)
+add_dependencies(FailingCompile Command CommandOfC PlatformCompiled PrecompiledRogue)
 
 # No target of the rules may land outside the folders of an IDE.
 enable_testing()

@@ -3,6 +3,7 @@ import os
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 
@@ -29,6 +30,15 @@ class Project(unittest.TestCase):
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(text, encoding="utf-8")
         return str(path)
+
+    def link(self, name, folder):
+        """Give a folder a second path."""
+        path = self.root / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        if os.name == "nt":
+            subprocess.run(["cmd", "/c", "mklink", "/J", str(path), str(folder)], check=True, capture_output=True)
+        else:
+            path.symlink_to(folder)
 
     def target(self, name, kind="target", **record):
         fields = dict.fromkeys(("SOURCE_DIR", "BINARY_DIR", "PROJECT_SOURCE_DIR", "PROJECT_BINARY_DIR"), str(self.root))
@@ -161,6 +171,15 @@ class LauncherTest(Project):
         # A directory above the rule's own does not excuse the file.
         self.assertEqual(self.compile("A", trace, arguments=[f"-I{self.root.parent}"]).returncode, 1)
 
+    def test_reads_response_files(self):
+        folder = str(self.root)
+        for text, expected in (
+                (f'-DNAME=\\"a b\\" "-I{folder}" -c', ['-DNAME="a', 'b"', f"-I{folder}", "-c"]),
+                (f'"-DNAME=\\"a b\\"" -I"{folder}"/x', ['-DNAME="a b"', f"-I{folder}/x"]),
+                (f'-DQUOTE=\\" /I{folder} -DIT=it\'s', ['-DQUOTE="', f"/I{folder}".replace(" ", "\n"), "-DIT=it's"]),
+                ('"never closed', ["never closed"])):
+            expected = [part for argument in expected for part in argument.split("\n")]
+            self.assertEqual(compile_checked.expand(["cc", "@" + self.file("flags.rsp", text)]), ["cc", *expected])
 
     def test_names_the_include_line(self):
         self.target("A", PRIVATE_FILES=self.file("a.cpp", '// First\n#include "sub/../lib/b.h"\n'),
@@ -168,9 +187,10 @@ class LauncherTest(Project):
         self.target("B", PUBLIC_HEADERS=self.file("b.h", '#pragma once\n#include <lib/c.h>\n'))
         b, c = str(self.root / "b.h"), self.file("lib/c.h")
         result = self.compile("A", f". {b}\n.. {c}\n".encode(), arguments=["-c", "a.cpp"])
-        self.assertIn("b.h:2: B includes lib/c.h: undeclared file", result.message)
+        line = "(2)" if os.name == "nt" else ":2"
+        self.assertIn(f"b.h{line}: error: B includes lib/c.h: undeclared file", result.message)
         result = self.compile("A", f". {self.file('lib/b.h')}\n".encode(), arguments=["-c", "a.cpp"])
-        self.assertIn("a.cpp:2: A includes sub/../lib/b.h: undeclared file", result.message)
+        self.assertIn(f"a.cpp{line}: error: A includes sub/../lib/b.h: undeclared file", result.message)
 
     def test_explains_a_displaced_standard_header(self):
         self.target("A", PRIVATE_FILES=self.file("a.cpp", "#include <cstring>\n"), PRIVATE_ROOTS=".")
@@ -197,6 +217,13 @@ class LauncherTest(Project):
         trace = f". {moc}\n.. {self.file('b.h')}\n".encode()
         self.assertIn(b"A includes b.h: undeclared file", self.compile("A", trace).stderr)
 
+    def test_accepts_the_other_folders_of_cmake(self):
+        self.target("A", PRIVATE_FILES=["a.cpp", "a.h"], AUTOGEN_DIR="build/moc")
+        for made in "build/moc/moc_a.cpp", "build/.o/0123abcd/cmake_pch.hxx":
+            trace = f". {self.file(made)}\n.. {self.file('a.h')}\n".encode()
+            self.assertEqual(self.compile("A", trace).returncode, 0, made)
+        self.assertEqual(self.compile("A", f". {self.file('build/other/x.h')}\n".encode()).returncode, 1)
+
     def test_skips_the_files_of_unchecked_rules(self):
         self.target("A", PRIVATE_FILES="a.cpp", PRIVATE_DEPS="B")
         self.target("B", PUBLIC_HEADERS="lib/b.h", HEADER_ROOT="lib", PUBLIC_ROOTS="lib", CHECKED="FALSE")
@@ -205,16 +232,21 @@ class LauncherTest(Project):
 
     def test_reads_paths_without_symbolic_links(self):
         real = Path(self.file("real/a.h")).parent
-        link = self.root / "link"
-        if os.name == "nt":
-            subprocess.run(["cmd", "/c", "mklink", "/J", str(link), str(real)], check=True, capture_output=True)
-        else:
-            link.symlink_to(real)
+        self.link("link", real)
         self.target("A", PRIVATE_FILES=["link/a.cpp", "link/a.h"], PROJECT_SOURCE_DIR="link",
                     PROJECT_BINARY_DIR="build")
         self.assertEqual(self.compile("A", f". {real / 'a.h'}\n".encode()).returncode, 0)
         result = self.compile("A", f". {self.file('real/b.h')}\n".encode())
         self.assertIn("link/b.h", result.message)
+
+    def test_knows_a_header_behind_a_link_in_the_project(self):
+        real = Path(self.file("net/include/net.h")).parent
+        self.link("modules/net", real)
+        self.target("Net", PUBLIC_HEADERS="modules/net/net.h", PUBLIC_ROOTS="modules/net")
+        self.target("A", PRIVATE_FILES="a.cpp", PRIVATE_DEPS="Net")
+        self.assertEqual(self.compile("A", f". {real / 'net.h'}\n".encode()).returncode, 0)
+        result = self.compile("A", f". {self.file('net/include/other.h')}\n".encode())
+        self.assertIn("undeclared file", result.message)
 
     @unittest.skipUnless(os.name == "nt", "Only Windows runs these files with a shell")
     def test_runs_a_batch_file(self):
@@ -303,7 +335,7 @@ class ScanTest(Project):
         self.target("B", PRIVATE_FILES="a.cpp")
         problems = self.audit("A")
         self.assertEqual(len(problems), 1)
-        self.assertRegex(problems[0], "a.cpp:2: A includes version: .*lib/version takes the place of the standard")
+        self.assertRegex(problems[0], "a.cpp.2.*: error: A includes version: .*lib/version takes the place of the standard")
         self.assertEqual(self.audit("B"), [])
 
     def test_asks_which_of_two_files_is_meant(self):
@@ -316,6 +348,10 @@ class ScanTest(Project):
         self.assertRegex("".join(self.audit("A")),
                          "ambiguous include, of .*Here/backend.h of Here or .*There/backend.h of There")
         self.assertEqual(self.audit("B"), [])
+        # Nobody means the private header of another library.
+        self.target("Hides", PUBLIC_HEADERS="hides/own.h", PRIVATE_FILES=self.file("hides/backend.h"), PUBLIC_ROOTS="hides")
+        self.target("C", PRIVATE_FILES="a.cpp", PRIVATE_DEPS=["Here", "Hides"])
+        self.assertEqual(self.audit("C"), [])
 
     def test_knows_the_code_of_other_platforms(self):
         self.file("a.cpp", "#ifdef _WIN32\n#include <windows_api.h>\n#endif\n")
@@ -337,6 +373,45 @@ class ScanTest(Project):
         self.target("Lib", PUBLIC_HEADERS="lib/lib.h", HEADER_ROOT="lib", PUBLIC_ROOTS="lib")
         self.target("A", PRIVATE_FILES="a.cpp", PRIVATE_DEPS="Lib")
         self.assertIn("Declare it in SOURCES of Lib, or depend on plain.", "".join(self.audit("A")))
+
+    def test_leaves_the_folders_of_a_plain_library_to_it(self):
+        header = self.file("ui/backends/gl.h")
+        self.file("a.cpp", "#include <backends/gl.h>\n")
+        self.target("ui", "plain", PUBLIC_ROOTS="ui")
+        self.target("A", PRIVATE_FILES="a.cpp", PRIVATE_DEPS="ui")
+        for keys in {"PRIVATE_ROOTS": "ui/backends"}, {"PUBLIC_ROOTS": "ui/backends"}:
+            self.target("Other", PRIVATE_FILES="other.cpp", **keys)
+            self.assertEqual(self.audit("A"), [])
+            self.assertEqual(self.compile("A", f". {header}\n".encode()).returncode, 0)
+        self.target("Owner", PUBLIC_HEADERS="ui/backends/vk.h", HEADER_ROOT="ui/backends")
+        self.assertIn("undeclared file", "".join(self.audit("A")))
+        self.assertEqual(self.compile("A", f". {header}\n".encode()).returncode, 1)
+
+    def test_reads_code_only(self):
+        for name in "README.md", "app.ico", "config.h.in", "a.hlsl":
+            self.target("A", PRIVATE_FILES=self.file(name, '#include "stray.h"\n'))
+            self.file("stray.h")
+            self.assertEqual(self.audit("A"), [], name)
+        for name in "a.C", "a.cppm", "Dense", "a.tpp", "a.rc":
+            self.target("A", PRIVATE_FILES=self.file(name, '#include "stray.h"\n'))
+            self.assertEqual(len(self.audit("A")), 1, name)
+
+    def test_reads_long_lines_in_no_time(self):
+        start = time.monotonic()
+        text = 'auto s = R"(' + "x" * 1_000_000 + ')";\n#include "a.h"\n'
+        self.assertEqual([name for _, _, name in check_inputs.includes(text)], ["a.h"])
+        self.assertLess(time.monotonic() - start, 5)
+
+    def test_waits_for_a_header_that_nobody_offers(self):
+        """Another target can offer it one day, and the check would pass or fail without a reason."""
+        self.target("A", PRIVATE_FILES=self.file("a.cpp", "#include <tracy.h>\n#include <vector>\n"))
+        self.target("B", PRIVATE_FILES=self.file("b.cpp", "#include <vector>\n"))
+        for target, waits in ("A", True), ("B", False):
+            scan = check_inputs.Scan(self.map())
+            self.assertEqual(scan.audit(target), [])
+            scan.write_policy(str(self.root / "policy.txt"), target)
+            depfile = (self.root / "policy.txt.d").read_text(encoding="utf-8")
+            self.assertEqual("map.txt" in depfile, waits, target)
 
 
 if __name__ == "__main__":
