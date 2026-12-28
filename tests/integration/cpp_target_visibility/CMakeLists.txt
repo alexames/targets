@@ -37,6 +37,7 @@ set(COMPILE_FEATURES_VALUE cxx_std_17)
 set(COPTS_VALUE -DFROM_COPTS)
 set(LINKOPTS_VALUE -L/nowhere)
 set(DEPENDENCIES_VALUE Dependency)
+set(PRECOMPILE_HEADERS_VALUE <string>)
 set(lists SOURCES INCLUDES DEFINITIONS COMPILE_FEATURES COPTS LINKOPTS DEPENDENCIES)
 set(properties SOURCES INCLUDE_DIRECTORIES COMPILE_DEFINITIONS COMPILE_FEATURES COMPILE_OPTIONS
   LINK_OPTIONS LINK_LIBRARIES)
@@ -115,6 +116,11 @@ elseif(SCENARIO STREQUAL "library")
   # A library with a value of LIST that has no keyword.
   cpp_library(TARGET Declared SOURCE_DIR "${source_dir}" SOURCES PRIVATE main.cpp
     ${LIST} ${${LIST}_VALUE})
+  message(FATAL_ERROR "ACCEPTED")
+
+elseif(SCENARIO STREQUAL "interface")
+  cpp_library(TARGET Declared HEADER_DIR "${header_dir}" SOURCES PUBLIC pub.hpp
+    DEPENDENCIES INTERFACE Dependency)
   message(FATAL_ERROR "ACCEPTED")
 
 else()

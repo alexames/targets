@@ -20,6 +20,7 @@
 | uses targets named `_headers_...`, or a folder of that name | use the headers themselves. They are no longer copied into the build directory. |
 | has a file next to its headers with the name of a standard header, such as `VERSION` | move one of them. The folder of the headers is on the include path now, and Windows and macOS ignore case. |
 | calls `target_include_directories()` for a rule, and builds with Visual Studio | declare the headers that it includes from there. Only builds with Ninja and Makefiles used to report them. |
+| builds with MSVC and ccache, and removes `/Zi` from the flags for Debug | add `/Z7` there if you want debug information. It is no longer added by itself, but replaces `/Zi`. |
 | embeds another project that uses Targets | call `targets_configure()` in that project if it needs settings. It does not get yours. |
 | calls `targets_deploy_claude_skills()` | call [`targets_deploy_skills()`](API.md#targets_deploy_skills), which knows more agents. |
 

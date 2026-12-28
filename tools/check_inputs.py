@@ -120,7 +120,7 @@ class Inputs(Policy):
             f"the library that provides {self.show(path[:longest])}")
         # A rule has to declare what lies in its own folders. INCLUDES can name those of others.
         homes = {name: self.closest(path, (record,), ("HEADER_ROOT", "SOURCE_ROOT"))
-                 for name, record in self.records.items()}
+                 for name, record in self.records.items() if name == target or name not in self.unchecked}
         home = max(homes.values())
         if libraries and (longest > home or any(name in self.reach(target, False) for name in libraries)):
             return self.missing(target, public, path, library)

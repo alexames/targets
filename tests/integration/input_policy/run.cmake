@@ -58,9 +58,9 @@ expect("Transitive includes leaf[.]h: [^ ]+ requires a direct PRIVATE dependency
   "standard[.]cpp:2: Standard includes version: [^ ]+hoarder/version takes the place of the standard header <version>"
   "Ambiguous includes backend[.]h: ambiguous include, of [^ ]+here/backend[.]h of Policy::BackendHere or [^ ]+elsewhere/backend[.]h of Policy::BackendElsewhere"
   "OldMissing includes old[.]h: undeclared file [^ ]+ Declare it in SOURCES[^,]*, or depend on old[.]"
-  "ByInclude includes one[.]h: undeclared file"
-  "ByOption includes one[.]h: undeclared file"
-  "UncheckedMissing includes unchecked/undeclared[.]h: undeclared file [^ ]+ Declare it in SOURCES, or depend on Unchecked::Unchecked")
+  "ByInclude includes one[.]h: [^ ]+one[.]h requires a direct PRIVATE dependency on several"
+  "ByOption includes one[.]h: [^ ]+one[.]h requires a direct PRIVATE dependency on several"
+  "UncheckedMissing includes unchecked/undeclared[.]h: [^ ]+ requires a direct PRIVATE dependency on Unchecked::Unchecked")
 
 # Visual Studio and Xcode run no compiler launcher, so only these generators follow a compile.
 if(generator MATCHES "Ninja|Makefiles")

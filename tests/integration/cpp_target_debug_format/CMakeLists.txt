@@ -34,7 +34,9 @@ set(known_scenarios
   launcher_lto
   launcher_lto_property
   lto
-  no_launcher)
+  no_launcher
+  property
+  user_format)
 if(NOT "${SCENARIO}" IN_LIST known_scenarios)
   message(FATAL_ERROR "test harness: unknown or unset SCENARIO '${SCENARIO}'")
 endif()
@@ -52,7 +54,7 @@ else()
   set(CMAKE_CXX_COMPILER_LAUNCHER "")
 endif()
 
-if(SCENARIO STREQUAL "launcher_user_format")
+if(SCENARIO MATCHES "user_format")
   set(CMAKE_MSVC_DEBUG_INFORMATION_FORMAT "ProgramDatabase")
 endif()
 
@@ -135,7 +137,8 @@ string(CONCAT whole_program
   "$<IF:$<STREQUAL:${per_config},>,"
   "$<BOOL:$<TARGET_PROPERTY:INTERPROCEDURAL_OPTIMIZATION>>,"
   "$<BOOL:${per_config}>>")
-set(guarded_edit_and_continue "$<$<AND:$<CONFIG:Debug>,$<NOT:${whole_program}>>:/ZI>")
+string(CONCAT guarded_edit_and_continue "$<$<AND:$<CONFIG:Debug>,$<NOT:${whole_program}>,"
+  "$<NOT:$<BOOL:$<TARGET_PROPERTY:TARGETS_SHARES_PCH>>>>:/ZI>")
 
 # Assert that every edit-and-continue entry a target carries is EXPECTED, the guarded form.
 # CONTEXT names the scenario and TARGET_NAME the inspected target for the diagnostic;
@@ -268,6 +271,26 @@ elseif(SCENARIO STREQUAL "no_launcher")
   elseif(options MATCHES "/ZI")
     message(FATAL_ERROR
       "no_launcher: /ZI present despite opt-out or non-x86/x64 arch: ${options}")
+  endif()
+
+elseif(SCENARIO STREQUAL "property")
+  # With CMP0141 NEW, the same choice is a property, and no flag has to override another.
+  set(expected "")
+  if(edit_and_continue
+     AND NOT CMAKE_CXX_COMPILER_ARCHITECTURE_ID MATCHES "^(ARM|ARM64|ARM64EC)$")
+    string(CONCAT expected "$<IF:$<AND:$<CONFIG:Debug>,$<NOT:${whole_program}>>,EditAndContinue,"
+      "$<$<CONFIG:Debug,RelWithDebInfo>:ProgramDatabase>>")
+  endif()
+  if(NOT format STREQUAL expected OR options MATCHES "/Z")
+    message(FATAL_ERROR
+      "property: expected '${expected}' and no option, but MSVC_DEBUG_INFORMATION_FORMAT is "
+      "'${format}' and the options are ${options}")
+  endif()
+
+elseif(SCENARIO STREQUAL "user_format")
+  if(NOT format STREQUAL "${CMAKE_MSVC_DEBUG_INFORMATION_FORMAT}" OR options MATCHES "/Z")
+    message(FATAL_ERROR
+      "user_format: the format of the project was replaced: ${format} ${options}")
   endif()
 
 elseif(SCENARIO STREQUAL "lto")

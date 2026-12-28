@@ -32,7 +32,7 @@ The build checks each `#include` of a project file, see `INCLUDE_CHECKS` in
 | `Directory does not exist` | The part of the label between project and target has to be a directory below `SOURCE_ROOT`. |
 | `Circular dependency detected` | Two directories depend on each other. Move what both need into a third one, or everything into one. |
 | `which makes files and no library` | A `genrule()` is under `DEPENDENCIES`. List it under `SOURCES` or `DATA`. |
-| `testing is not enabled here` | Add `TESTING` to `targets_configure()`. |
+| `testing is not enabled in` ... | Add `TESTING` to `targets_configure()`. |
 | `Targets never downloads test frameworks` | Provide Google Test as a package, for example in `vcpkg.json`, or choose another `FRAMEWORK`. |
 | `is declared already and does not get these settings` | Call `targets_configure()` before the first rule. |
 

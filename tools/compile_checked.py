@@ -307,7 +307,10 @@ def violations(policy, target, edges, command):
             continue
         includer = policy.canonical(includer)
         owners = policy.owners.get(includer, {})
-        if not includer or target in owners or policy.generated(target, includer):
+        generated = policy.generated(target, includer)
+        if generated and "PUBLIC" in policy.owners.get(path, {}).values():
+            continue  # A library can ask those who link it to precompile its headers.
+        if not includer or target in owners or generated:
             owners = {target: owners.get(target)}
         elif any(policy.records[owner].get("CHECKED") == "FALSE" for owner in owners):
             continue

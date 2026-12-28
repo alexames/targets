@@ -127,56 +127,31 @@ function(_targets_parse_access_specifier CONTEXT TYPE VAR_NAME)
   set(PRIVATE_${VAR_NAME} "${PRIVATE_${VAR_NAME}}" PARENT_SCOPE)
 endfunction()
 
-# Report in OUT_VAR whether any of the trailing entries is a translation unit -- a file the
-# compiler is asked to build -- rather than a header. This decides whether a target is given
-# the shipped placeholder TU, so an entry whose type cannot be read off its name counts as a
-# translation unit: a target left with nothing to compile fails configuration outright, while
-# a needless placeholder beside a real TU costs an empty object file.
-#
-# The header list must never gain a module interface unit (.ixx, .cppm): those compile, and
-# listing one as a header claims the opposite.
-function(_targets_any_translation_unit OUT_VAR)
-  set(header_extensions h hh hpp hxx h++ hp inl inc ipp tcc tpp)
-  foreach(entry IN LISTS ARGN)
-    get_filename_component(extension "${entry}" LAST_EXT)
-    string(TOLOWER "${extension}" extension)
-    string(REGEX REPLACE "^\\." "" extension "${extension}")
-    if(NOT extension IN_LIST header_extensions)
-      set(${OUT_VAR} TRUE PARENT_SCOPE)
-      return()
+# Report in OUT_VAR whether a compiler builds any of the trailing files: YES, NO, or MAYBE if the
+# names do not tell. That is so for a genrule(), an object file and a generator expression.
+function(_targets_compiles OUT_VAR)
+  # A file of a language that the project does not enable counts, too, because CMake reports it.
+  set(extensions c c++ cc cpp cxx cu m mm s asm)
+  get_property(languages GLOBAL PROPERTY ENABLED_LANGUAGES)
+  foreach(language IN LISTS languages)
+    if(NOT language MATCHES "^(RC|ISPC)$")
+      list(APPEND extensions ${CMAKE_${language}_SOURCE_FILE_EXTENSIONS})
     endif()
   endforeach()
-  set(${OUT_VAR} FALSE PARENT_SCOPE)
-endfunction()
-
-# Report in OUT_VAR whether any of the trailing entries names a file with a compilable
-# extension. Unlike the check above, this reads a RAW argument list -- one still holding the
-# grammar's own tokens, so visibility keywords, platform sentinels and the literal-escape
-# marker arrive mixed in with the file names. None of those carries an extension, so requiring
-# one is what keeps them out.
-#
-# A name without one can also be a genrule(), which may well make something to compile.
-#
-# OUT_VAR names the variable to set in the caller's scope, TRUE or FALSE.
-function(_targets_any_declared_translation_unit OUT_VAR)
-  set(header_extensions h hh hpp hxx h++ hp inl inc ipp tcc tpp)
+  list(TRANSFORM extensions TOLOWER)
+  set(result NO)
   foreach(entry IN LISTS ARGN)
-    get_filename_component(extension "${entry}" LAST_EXT)
-    if(extension STREQUAL "")
-      if(entry MATCHES "^(PUBLIC|PRIVATE|LITERAL|WINDOWS|LINUX|MACOS|ANDROID|EMSCRIPTEN|DEFAULT)?$")
-        continue()
+    if(entry MATCHES "[$]<|(^|/)[^./]*$|[.](o|obj)$")
+      set(result MAYBE)
+    elseif(entry MATCHES "[.]([^./]+)$")
+      string(TOLOWER "${CMAKE_MATCH_1}" extension)
+      if(extension IN_LIST extensions)
+        set(result YES)
+        break()
       endif()
-      set(${OUT_VAR} TRUE PARENT_SCOPE)
-      return()
-    endif()
-    string(TOLOWER "${extension}" extension)
-    string(REGEX REPLACE "^\\." "" extension "${extension}")
-    if(NOT extension IN_LIST header_extensions)
-      set(${OUT_VAR} TRUE PARENT_SCOPE)
-      return()
     endif()
   endforeach()
-  set(${OUT_VAR} FALSE PARENT_SCOPE)
+  set(${OUT_VAR} "${result}" PARENT_SCOPE)
 endfunction()
 
 # Report that a target spells its file lists the deprecated way. CONTEXT and TYPE are those of
@@ -210,14 +185,29 @@ function(_targets_warn_legacy_source_spelling CONTEXT TYPE SPELLING)
 endfunction()
 
 # Resolve the relative entries of a file list against ROOT, and return the list in OUT_VAR.
+#
+# With a condition, as in $<$<CONFIG:Debug>:debug.cpp>, ROOT goes in front of the file. The whole
+# is empty where the condition does not hold.
 function(_targets_absolute_files OUT_VAR ROOT)
+  set(entries "${ARGN}")
+  # Several files under one condition are pieces of the list. Give each of them the condition.
+  set(before "")
+  while(entries MATCHES "[$]<" AND NOT "${entries}" STREQUAL "${before}")
+    set(before "${entries}")
+    string(REGEX REPLACE "([$]<([01]|[^;]*>):)([^<>;]+);([^<>]*[^<>;])(>+)" "\\1\\3\\5;\\1\\4\\5"
+      entries "${entries}")
+  endwhile()
   set(files "")
-  foreach(entry IN LISTS ARGN)
-    if(IS_ABSOLUTE "${entry}")
-      list(APPEND files "${entry}")
-    else()
-      list(APPEND files "${ROOT}/${entry}")
+  foreach(entry IN LISTS entries)
+    if(entry MATCHES "^([$]<[01]:|[$]<.*>:)([^<>,:$]+)(>*)$")
+      if(NOT IS_ABSOLUTE "${CMAKE_MATCH_2}")
+        set(entry "${CMAKE_MATCH_1}${ROOT}/${CMAKE_MATCH_2}${CMAKE_MATCH_3}")
+      endif()
+    elseif(NOT entry MATCHES "^[$]<TARGET_|[$]<TARGET_OBJECTS:|[$]<.*[:,]([A-Za-z]:)?/"
+        AND NOT IS_ABSOLUTE "${entry}")
+      set(entry "${ROOT}/${entry}")
     endif()
+    list(APPEND files "${entry}")
   endforeach()
   set(${OUT_VAR} "${files}" PARENT_SCOPE)
 endfunction()
@@ -233,6 +223,13 @@ function(_targets_partition_files_by_root ROOT UNDER_VAR OUTSIDE_VAR)
   set(under "")
   set(outside "")
   foreach(file IN LISTS ARGN)
+    # An IDE lists the files in a generator expression by their paths.
+    if(file MATCHES "[$]<")
+      if(NOT file MATCHES "[:,](([A-Za-z]:)?/[^<>,]+)>*$")
+        continue()
+      endif()
+      set(file "${CMAKE_MATCH_1}")
+    endif()
     get_filename_component(file_abs "${file}" ABSOLUTE)
     file(RELATIVE_PATH rel "${root_abs}" "${file_abs}")
     # A file on a different drive keeps its absolute path; one above ROOT starts with
@@ -362,9 +359,42 @@ function(_targets_embed_debug_info TARGET DEBUG_TOO)
   if(DEBUG_TOO AND NOT announced)
     set_property(GLOBAL PROPERTY _TARGETS_MSVC_DEBUG_FORMAT_ANNOUNCED ON)
     message(STATUS
-      "cpp_target: a compiler launcher is configured, so debug information goes into the "
-      "object files (/Z7) for the cache to store, and edit-and-continue is off.")
+      "cpp_target: a compiler launcher is configured, so /Z7 replaces /Zi and /ZI. A cache cannot "
+      "store the debug information that those write.")
   endif()
+endfunction()
+
+# Give TARGET the trailing headers to precompile, and report those that are files in OUT_VAR.
+# Those who link a library choose their own, so the headers are private unless the call says
+# otherwise. Relative names mean the same files as under SOURCES, or else those beside the
+# CMakeLists.txt.
+function(_targets_precompile_headers OUT_VAR CONTEXT TYPE TARGET SOURCE_DIR HEADER_DIR)
+  _targets_split_access("${CONTEXT}" "${TYPE}" PRECOMPILE_HEADERS ${ARGN})
+  set(files "")
+  foreach(access BARE PUBLIC PRIVATE)
+    _targets_pick_platforms(${access} PRECOMPILE_HEADERS)
+    set(root "${SOURCE_DIR}")
+    if(access STREQUAL "PUBLIC")
+      set(root "${HEADER_DIR}")
+    endif()
+    foreach(header IN LISTS ${access}_PRECOMPILE_HEADERS)
+      if(NOT header MATCHES "^[<\"]|[$]<")
+        get_filename_component(path "${header}" ABSOLUTE BASE_DIR "${root}")
+        get_filename_component(header "${header}" ABSOLUTE)
+        if(EXISTS "${path}" OR NOT EXISTS "${header}")
+          set(header "${path}")
+        endif()
+        list(APPEND files "${header}")
+      endif()
+      target_precompile_headers(${TARGET} PRIVATE "${header}")
+      if(access STREQUAL "PUBLIC")
+        # CMake would write it into an installed package, with the path that it has here.
+        string(REGEX REPLACE "^(<.*)>$" "\\1$<ANGLE-R>" header "${header}")
+        target_precompile_headers(${TARGET} INTERFACE "$<BUILD_INTERFACE:${header}>")
+      endif()
+    endforeach()
+  endforeach()
+  set(${OUT_VAR} "${files}" PARENT_SCOPE)
 endfunction()
 
 # Apply the settings every compiled target this package creates carries, whatever rule created
@@ -438,6 +468,9 @@ function(_targets_apply_common_target_defaults TARGET)
     # property carrying /GL is set after this runs -- by cpp_target's LTO keyword, or by the
     # caller. It reads that property the way CMake does: INTERPROCEDURAL_OPTIMIZATION_DEBUG
     # decides Debug wherever it has a value, and the plain property answers when it does not.
+    #
+    # Where the format is a target property, CMake takes care of the rest. Otherwise it hands a
+    # precompiled header on to another target without the files that go with /ZI.
     _targets_setting(edit_and_continue EDIT_AND_CONTINUE ON)
     if(CMAKE_CXX_COMPILER_LAUNCHER)
       _targets_embed_debug_info(${TARGET} ON)
@@ -452,8 +485,17 @@ function(_targets_apply_common_target_defaults TARGET)
         "$<IF:$<STREQUAL:${per_config},>,"
         "$<BOOL:$<TARGET_PROPERTY:INTERPROCEDURAL_OPTIMIZATION>>,"
         "$<BOOL:${per_config}>>")
-      target_compile_options(${TARGET} PRIVATE
-        "$<$<AND:$<CONFIG:Debug>,$<NOT:${whole_program}>>:/ZI>")
+      if(NOT CMAKE_MSVC_DEBUG_INFORMATION_FORMAT_DEFAULT)
+        target_compile_options(${TARGET} PRIVATE
+          "$<$<AND:$<CONFIG:Debug>,$<NOT:${whole_program}>,$<NOT:$<BOOL:$<TARGET_PROPERTY:TARGETS_SHARES_PCH>>>>:/ZI>")
+      elseif(NOT DEFINED CMAKE_MSVC_DEBUG_INFORMATION_FORMAT)
+        get_target_property(format ${TARGET} MSVC_DEBUG_INFORMATION_FORMAT)
+        if(NOT format)
+          set(format "${CMAKE_MSVC_DEBUG_INFORMATION_FORMAT_DEFAULT}")
+        endif()
+        set_target_properties(${TARGET} PROPERTIES MSVC_DEBUG_INFORMATION_FORMAT
+          "$<IF:$<AND:$<CONFIG:Debug>,$<NOT:${whole_program}>>,EditAndContinue,${format}>")
+      endif()
     endif()
 
     # /SAFESEH:NO only affects the x86 (32-bit) linker: it is a silent no-op on x64,
@@ -586,8 +628,14 @@ endmacro()
 # which is what the project calls.
 function(_targets_add_cpp_target rule)
   set(context "${rule}: '${args_TARGET}'")
-  _targets_pick_platforms(args PRECOMPILE_HEADERS SANITIZERS)
+  _targets_pick_platforms(args SANITIZERS)
 
+  if(args_INTERFACE AND args_UNPARSED_ARGUMENTS)
+    list(GET args_UNPARSED_ARGUMENTS 0 value)
+    message(FATAL_ERROR
+      "${context} has '${value}' after INTERFACE, which stands alone and makes a library that "
+      "compiles nothing. Write PUBLIC for what those who link the library get.")
+  endif()
   _targets_check_args("${rule}"
     "${args_UNPARSED_ARGUMENTS}"
     "${args_KEYWORDS_MISSING_VALUES}"
@@ -803,7 +851,10 @@ function(_targets_add_cpp_target rule)
   # An interface exposed only by setting an INTERFACE_* property through PROPERTIES is
   # invisible to this, and the diagnostic says so.
   if(args_TYPE STREQUAL "LIBRARY")
-    _targets_any_declared_translation_unit(_has_own_translation_unit ${args_SOURCES})
+    set(declared ${args_SOURCES})
+    list(REMOVE_ITEM declared
+      PUBLIC PRIVATE LITERAL WINDOWS LINUX MACOS ANDROID EMSCRIPTEN DEFAULT)
+    _targets_compiles(compiles ${declared})
     set(_offers_consumers_something FALSE)
     # Every HEADERS entry is public; the keyword spelling carries its visibility instead.
     # headers_given records that the list arrived non-empty, before platform filtering
@@ -816,7 +867,7 @@ function(_targets_add_cpp_target rule)
         set(_offers_consumers_something TRUE)
       endif()
     endforeach()
-    if(NOT _offers_consumers_something AND NOT _has_own_translation_unit)
+    if(NOT _offers_consumers_something AND NOT compiles)
       message(FATAL_ERROR
         "${rule}: library '${args_TARGET}' offers consumers nothing. It declares no "
         "public files under SOURCES, no DEPENDENCIES, no PUBLIC entry under INCLUDES, "
@@ -856,12 +907,13 @@ function(_targets_add_cpp_target rule)
     # requirements however it reached the target. A library with nothing of its own to
     # compile -- header-only, or a codegen target whose translation units are produced by a
     # custom command -- still needs one real TU to archive, and gets the shipped placeholder.
-    # A private header supplies no translation unit, so it does not stand in for one.
-    _targets_any_translation_unit(has_translation_unit ${private_files})
+    # A private header supplies no translation unit, so it does not stand in for one. The
+    # placeholder does no harm beside a file that may compile.
+    _targets_compiles(compiles ${private_files})
     if(args_INTERFACE AND (private_files OR args_PRECOMPILE_HEADERS OR args_UNITY_BUILD OR args_DATA OR args_LTO OR args_SANITIZERS))
       message(FATAL_ERROR "cpp_library: INTERFACE cannot compile private files or use build-only options")
     endif()
-    if(NOT has_translation_unit AND NOT args_INTERFACE)
+    if(NOT compiles STREQUAL "YES" AND NOT args_INTERFACE)
       _targets_dummy_source(dummy_file)
       list(APPEND private_files "${dummy_file}")
       source_group("CMake Rules" FILES "${dummy_file}")
@@ -880,8 +932,8 @@ function(_targets_add_cpp_target rule)
     endif()
     # An executable with no private files still needs a translation unit to configure, and
     # gets the same placeholder a library with nothing to compile does.
-    _targets_any_translation_unit(has_translation_unit ${private_files})
-    if(NOT has_translation_unit)
+    _targets_compiles(compiles ${private_files})
+    if(NOT compiles STREQUAL "YES")
       _targets_dummy_source(dummy_file)
       list(APPEND private_files "${dummy_file}")
       source_group("CMake Rules" FILES "${dummy_file}")
@@ -1100,7 +1152,7 @@ function(_targets_add_cpp_target rule)
     set_property(TARGET ${args_TARGET} PROPERTY TARGETS_EXPORT_HEADER "${_export_header_dir}/${_export_header_base}_export.h")
   endif()
   set_property(TARGET ${args_TARGET} PROPERTY TARGETS_HEADER_ONLY TRUE)
-  if(has_translation_unit)
+  if(compiles)
     set_property(TARGET ${args_TARGET} PROPERTY TARGETS_HEADER_ONLY FALSE)
   endif()
 
@@ -1155,9 +1207,8 @@ function(_targets_add_cpp_target rule)
     _targets_stage_data("${context}" ${args_TARGET} "${args_SOURCE_DIR}" ${args_DATA})
   endif()
 
-  if(args_PRECOMPILE_HEADERS)
-    target_precompile_headers(${args_TARGET} PRIVATE ${args_PRECOMPILE_HEADERS})
-  endif()
+  _targets_precompile_headers(precompiled "${context}" "${args_TYPE}" "${args_TARGET}"
+    "${args_SOURCE_DIR}" "${args_HEADER_DIR}" ${args_PRECOMPILE_HEADERS})
 
   if(args_UNITY_BUILD)
     set_target_properties(${args_TARGET} PROPERTIES UNITY_BUILD ON)
@@ -1219,14 +1270,8 @@ function(_targets_add_cpp_target rule)
   endif()
 
   # Naming a header to precompile declares it.
-  foreach(entry IN LISTS args_PRECOMPILE_HEADERS)
-    if(NOT entry MATCHES "[<>\"]")
-      get_filename_component(entry "${entry}" ABSOLUTE)
-      if(NOT entry IN_LIST private_files AND NOT entry IN_LIST public_files)
-        list(APPEND private_files "${entry}")
-      endif()
-    endif()
-  endforeach()
+  list(REMOVE_ITEM precompiled "" ${private_files} ${public_files})
+  list(APPEND private_files ${precompiled})
   # The include checks need to know what was declared for the other platforms as well.
   _targets_absolute_files(other_public "${args_HEADER_DIR}" ${PUBLIC_SOURCES_OTHER})
   _targets_absolute_files(other_private "${args_SOURCE_DIR}" ${PRIVATE_SOURCES_OTHER})

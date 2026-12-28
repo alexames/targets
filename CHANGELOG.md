@@ -37,6 +37,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and `.agents/skills` (#174).
 - A FlatBuffers example. CI runs the test suite with Ninja on Windows and with the oldest CMake and
   Python, and uses real schema compilers and Google Test (#171).
+- `PRECOMPILE_HEADERS` of a library accepts `PUBLIC` and `PRIVATE`.
 - The migration guide covers Bazel, and the reference has a complete signature for every function (#173).
 
 ### Changed
@@ -62,7 +63,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A project that another one embeds leaves the parent's IDE folders and compiler cache alone.
 - The debugger of Visual Studio starts a program in its own folder, where its `DATA` is. `WORKING_DIRECTORY`
   selects another one.
-- `cpp_test` warns when testing is not enabled, since CTest would never run the test.
+- `cpp_test` warns when testing is not enabled at the end of a directory, since CTest would never run
+  its tests.
 - A list can be empty in every rule, such as `DEPENDENCIES ${optional}`. The C++ rules used to warn about
   this, and others stopped.
 - **Breaking:** `cpp_binary` and `cpp_test` take plain lists. `PRIVATE` is now an error there, as
@@ -85,7 +87,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   tree, so checkouts with a build tree beside the sources share entries too.
 - `targets_enable_compiler_cache()` leaves a launcher alone that the user or the project set.
 - RelWithDebInfo builds under MSVC are cached. The debug format is replaced in the flags of a
-  directory, so cl no longer warns about each file (D9025) (#162).
+  directory, so cl no longer warns about each file (D9025) (#162). With CMake 3.25 and `CMP0141 NEW`,
+  the same goes for `/ZI`.
 - Helper targets have the IDE folder `Targets` (#150).
 - `DATA` and `targets_resources` copy only what changed. A build without a change took 2.9s for a
   folder of 400 files and now takes 0.1s, or nothing for single files. A copy that a test changed
@@ -113,6 +116,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - With MSVC and ccache 4.12.2 up to 4.14, which can mix up the headers of two checkouts, a build
   tree no longer shares its cache entries (#161).
 - `SOVERSION` works without `VERSION`. It used to be ignored.
+- A library whose only `PRIVATE` files are not for the compiler, such as a `.natvis` file, configures.
+- `SOURCES` accepts `$<TARGET_OBJECTS:...>`, and conditions around relative paths and around several files.
+- `PRECOMPILE_HEADERS_REUSE_FROM` works in Debug builds with MSVC. The rules used to fail there.
+- Builds keep working after an update has replaced the Python interpreter, for example with Homebrew.
 - `PROPERTIES` takes values that are empty or lists, such as `PROPERTIES PREFIX ""`. They used to be an
   error or to end up as another property.
 - Precompiled headers no longer fail the include check on Windows with Ninja (#147), and neither do the

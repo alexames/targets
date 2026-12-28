@@ -1237,6 +1237,13 @@ add_test(
 # format the project named for itself is kept, while TARGETS_MSVC_EDIT_AND_CONTINUE=OFF is
 # not an opt-out, having only ever governed /ZI.
 if(CMAKE_VERSION VERSION_GREATER_EQUAL 3.25)
+  foreach(scenario property user_format)
+    add_test(NAME cpp_target_debug_format_${scenario} COMMAND "${CMAKE_COMMAND}"
+      -DSCENARIO=${scenario} -DDEBUG_FORMAT_POLICY=NEW
+      -S "${CMAKE_CURRENT_LIST_DIR}/integration/cpp_target_debug_format"
+      -B "${CMAKE_CURRENT_BINARY_DIR}/integration/cpp_target_debug_format_${scenario}")
+  endforeach()
+
   add_test(
     NAME cpp_target_debug_format_launcher_property
     COMMAND "${CMAKE_COMMAND}"
@@ -1368,7 +1375,8 @@ add_visibility_test(headers_deprecated headers
 set_tests_properties(visibility_headers_deprecated PROPERTIES
   FAIL_REGULAR_EXPRESSION "VISIBILITY_ASSERT")
 
-foreach(list SOURCES INCLUDES DEFINITIONS COMPILE_FEATURES COPTS LINKOPTS DEPENDENCIES)
+foreach(list SOURCES INCLUDES DEFINITIONS COMPILE_FEATURES COPTS LINKOPTS DEPENDENCIES
+    PRECOMPILE_HEADERS)
   foreach(rule cpp_binary cpp_test)
     foreach(keyword PUBLIC PRIVATE)
       set(name ${rule}_${list}_${keyword})
@@ -1378,8 +1386,9 @@ foreach(list SOURCES INCLUDES DEFINITIONS COMPILE_FEATURES COPTS LINKOPTS DEPEND
       set_tests_properties(visibility_${name} PROPERTIES FAIL_REGULAR_EXPRESSION "ACCEPTED")
     endforeach()
   endforeach()
-  # A library still takes SOURCES without a keyword, as a deprecated spelling.
-  if(NOT list STREQUAL "SOURCES")
+  # A library still takes SOURCES without a keyword, as a deprecated spelling, and what it
+  # precompiles is private by default.
+  if(NOT list MATCHES "^(SOURCES|PRECOMPILE_HEADERS)$")
     add_visibility_test(cpp_library_${list} library
       "cpp_library:[ \t\r\n]+'Declared'[ \t\r\n]+lists[ \t\r\n]+${list}[ \t\r\n]+ahead[ \t\r\n]+of"
       -DLIST=${list})
@@ -1389,6 +1398,8 @@ endforeach()
 add_visibility_test(late_keyword late_keyword
   "lists[ \t\r\n]+DEPENDENCIES[ \t\r\n]+under[ \t\r\n]+PRIVATE")
 set_tests_properties(visibility_late_keyword PROPERTIES FAIL_REGULAR_EXPRESSION "ACCEPTED")
+add_visibility_test(interface interface "has[ \t\r\n]+'Dependency'[ \t\r\n]+after[ \t\r\n]+INTERFACE")
+set_tests_properties(visibility_interface PROPERTIES FAIL_REGULAR_EXPRESSION "ACCEPTED")
 
 foreach(mode ON OFF)
   add_test(NAME package_roundtrip_legacy_${mode} COMMAND "${CMAKE_COMMAND}"
@@ -1461,7 +1472,7 @@ add_error_test(genrule_errors ambiguous "write ./folder for the file")
 add_error_test(genrule_errors dependency "Header under DEPENDENCIES, which makes files")
 add_error_test(genrule_errors unknown_source "Headers under SOURCES, but there is no file")
 add_error_test(genrule_errors unknown_data "Headers under DATA, but there is no file")
-add_error_test(genrule_errors data_folder "lists the folder [^ ]+/folder under FILES. It belongs under")
+add_error_test(genrule_errors data_folder "lists the folder .*/folder under FILES. It belongs under")
 add_error_test(genrule_errors data_target "there is no target Unknown so far")
 add_error_test(genrule_errors library_source "Library under SOURCES, which makes no files")
 add_error_test(genrule_errors folder_source "Folder under SOURCES, which has OUTPUT_DIRECTORIES")
@@ -1526,6 +1537,10 @@ add_test(NAME target_creation COMMAND "${CMAKE_COMMAND}"
 add_test(NAME platform_lists COMMAND "${CMAKE_COMMAND}" "-Drepo=${PROJECT_SOURCE_DIR}"
   "-Dwork=${CMAKE_CURRENT_BINARY_DIR}/platform_lists"
   -P "${CMAKE_CURRENT_LIST_DIR}/integration/platform_lists/run.cmake")
+
+add_test(NAME sources COMMAND "${CMAKE_COMMAND}" "-Drepo=${PROJECT_SOURCE_DIR}"
+  "-Dwork=${CMAKE_CURRENT_BINARY_DIR}/sources"
+  -P "${CMAKE_CURRENT_LIST_DIR}/integration/sources/run.cmake")
 
 add_test(NAME schema_rules COMMAND "${CMAKE_COMMAND}" "-Drepo=${PROJECT_SOURCE_DIR}"
   "-Dwork=${CMAKE_CURRENT_BINARY_DIR}/schema_rules"

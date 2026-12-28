@@ -96,6 +96,19 @@ function(_targets_test_size_timeout SIZE OUT_VAR)
   endif()
 endfunction()
 
+# Warn if ctest will not run the tests of the calling directory. enable_testing() reports itself
+# with this variable. Without it a test still builds, but ctest never hears of it.
+function(_targets_check_testing)
+  get_property(warned GLOBAL PROPERTY _targets_testing_warned)
+  if(NOT CMAKE_TESTING_ENABLED AND NOT warned)
+    set_property(GLOBAL PROPERTY _targets_testing_warned TRUE)
+    message(WARNING
+      "cpp_test: testing is not enabled in ${CMAKE_CURRENT_SOURCE_DIR}, so ctest will not run the "
+      "tests there. Call targets_configure(TESTING) or include(CTest) in the top-level "
+      "CMakeLists.txt, before the directories that declare tests.")
+  endif()
+endfunction()
+
 # Define a C++ test target: a cpp_binary that links the Google Test entry point and registers
 # its cases with CTest.
 #
@@ -135,16 +148,13 @@ function(cpp_test)
     return()
   endif()
 
-  # enable_testing() reports itself with this variable. Without it a test still builds, but
-  # ctest never hears of it. A project that another one embeds leaves that to its parent.
-  get_property(warned GLOBAL PROPERTY _targets_testing_warned)
+  # CMake reads whether testing is enabled at the end of the directory. A project that another one
+  # embeds leaves that to its parent.
   _targets_is_top_level(top)
-  if(NOT CMAKE_TESTING_ENABLED AND NOT warned AND top)
-    set_property(GLOBAL PROPERTY _targets_testing_warned TRUE)
-    message(WARNING
-      "cpp_test: testing is not enabled here, so ctest will not run this test. Call "
-      "targets_configure(TESTING) or include(CTest) in the top-level CMakeLists.txt, before "
-      "the directories that declare tests.")
+  get_property(checked DIRECTORY PROPERTY _targets_checks_testing)
+  if(top AND NOT checked)
+    set_property(DIRECTORY PROPERTY _targets_checks_testing TRUE)
+    cmake_language(DEFER CALL _targets_check_testing)
   endif()
 
   # Parse the keywords of a test together with those that every rule has. LABELS and ARGS would
@@ -224,7 +234,8 @@ function(cpp_test)
       target_link_libraries(${args_TARGET} PRIVATE doctest::doctest)
       if(NOT args_NO_MAIN)
         set(main "${CMAKE_CURRENT_BINARY_DIR}/${args_TARGET}_doctest.cpp")
-        file(WRITE "${main}" "#define DOCTEST_CONFIG_IMPLEMENT_WITH_MAIN\n#include <doctest/doctest.h>\n")
+        _targets_write_if_different("${main}"
+          "#define DOCTEST_CONFIG_IMPLEMENT_WITH_MAIN\n#include <doctest/doctest.h>\n")
         target_sources(${args_TARGET} PRIVATE "${main}")
       endif()
     elseif(NOT args_FRAMEWORK STREQUAL "none")

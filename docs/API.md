@@ -65,7 +65,7 @@ cpp_library(
     [EXPORT_HEADER | WINDOWS_EXPORT_ALL_SYMBOLS]
     [VERSION <version>]
     [SOVERSION <version>]
-    [PRECOMPILE_HEADERS <header>...]
+    [PRECOMPILE_HEADERS [PUBLIC <header>...] [PRIVATE] <header>...]
     [UNITY_BUILD]
     [UNITY_BUILD_BATCH_SIZE <count>]
     [INSTALL]
@@ -109,7 +109,7 @@ cpp_library(
 | `CXX_STANDARD` | Default: that of the [project](#project-settings), then `CMAKE_CXX_STANDARD`, then 23. |
 | `WARNINGS`, `WERROR`, `SANITIZERS`, `LTO` | See [warnings, sanitizers and LTO](#warnings-sanitizers-and-lto). |
 | `NO_WERROR`, `NO_LTO`, `NO_PIC`, `NO_DEFAULT_FLAGS` | Leave out a setting of the project, or all of its compiler and linker options. |
-| `PRECOMPILE_HEADERS` | Headers to compile only once, such as `<vector>`. |
+| `PRECOMPILE_HEADERS` | Headers to compile only once, such as `<vector>` or `common.h`. `PUBLIC` ones also for those who link the library in this build. |
 | `UNITY_BUILD`, `UNITY_BUILD_BATCH_SIZE` | Compile several files as one, 16 by default. |
 
 | Where it goes | |
@@ -776,6 +776,8 @@ is [installed](#installing--exporting-libraries), so that one package suits all 
 In both cases, consumers compile the headers with their own standard. If the headers need a newer
 one, say so: `COMPILE_FEATURES PUBLIC cxx_std_20`.
 
+The target property `TARGETS_HEADER_ONLY` tells whether a library has nothing to compile.
+
 ### Shared libraries on Windows
 
 A DLL has to export its symbols. `EXPORT_HEADER` makes a header with a macro for that, which also
@@ -829,8 +831,8 @@ arguments for one target, or for all of a project with [`targets_configure()`](#
 | Flag | When |
 | --- | --- |
 | `/utf-8` | Always. Sources and texts are UTF-8, as with other compilers. |
-| `/ZI` | Debug on x86 and x64, for edit-and-continue. Not with `LTO`, `EDIT_AND_CONTINUE OFF` or a compiler launcher. |
-| `/Z7` | With a compiler launcher, instead of `/Zi` and `/ZI`. |
+| `/ZI` | Debug on x86 and x64, for edit-and-continue. Not with `LTO`, `EDIT_AND_CONTINUE OFF` or a compiler launcher, and not with `PRECOMPILE_HEADERS_REUSE_FROM` unless `CMP0141` is `NEW`. |
+| `/Z7` | With a compiler launcher, in place of `/Zi` and `/ZI`. |
 | `/SAFESEH:NO` | 32-bit programs and DLLs. |
 
 `/Zi` and `/ZI` write debug information to a `.pdb` file that all files of a target share, so ccache
