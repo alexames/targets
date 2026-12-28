@@ -26,18 +26,25 @@ class StageFiles(unittest.TestCase):
         path.write_text(content, encoding="utf-8")
         return path
 
-    def command(self, name="lists/main"):
-        self.write(f"{name}.txt", "".join(
-            f"{kind}\t{(self.root / source).as_posix()}\t{(self.root / dest).as_posix()}\n"
-            for kind, source, dest in self.entries))
+    def command(self, name="lists/main", folder="bin"):
+        lines = [(self.root / folder).as_posix()] + [
+            f"{kind}\t{(self.root / source).as_posix()}\t{(self.root / dest).as_posix()}"
+            for kind, source, dest in self.entries]
+        self.write(f"{name}.txt", "\n".join(lines) + "\n")
         paths = [self.root / f"{name}.{suffix}" for suffix in ("txt", "staged", "d")]
         return [sys.executable, "-I", "-S", "-B", SCRIPT, *paths]
 
-    def stage(self, code=0, name="lists/main"):
-        result = subprocess.run(
-            self.command(name), capture_output=True, text=True, encoding="utf-8")
+    def run_script(self, command, code=0):
+        result = subprocess.run(command, capture_output=True, text=True, encoding="utf-8")
         self.assertEqual(result.returncode, code, result.stderr)
-        return result.stderr
+        return result.stderr.replace(self.root.as_posix() + "/", "")
+
+    def stage(self, code=0, **options):
+        return self.run_script(self.command(**options), code)
+
+    def forget(self, *names):
+        self.run_script([sys.executable, "-I", "-S", "-B", SCRIPT, "--forget",
+                         *(self.root / f"lists/{name}.txt" for name in names)])
 
     def copies(self):
         return {path.relative_to(self.root / "bin").as_posix(): path.read_text(encoding="utf-8")
@@ -86,6 +93,168 @@ class StageFiles(unittest.TestCase):
         (self.root / "source/data/a.txt").unlink()
         self.stage(name="lists/other")
         self.assertEqual(self.copies(), {})
+
+    def test_a_source_in_the_place_of_its_copy(self):
+        self.entries = [("directory", "bin/data", "bin/data"), ("file", "bin/one.txt", "bin/one.txt")]
+        self.write("bin/data/a.txt", "a")
+        self.write("bin/one.txt", "1")
+        for _ in range(2):
+            self.stage()
+            self.assertEqual(self.copies(), {"data/a.txt": "a", "one.txt": "1"})
+            self.entries = []
+
+    def test_a_copy_that_becomes_a_source(self):
+        self.stage()
+        before = self.copies()
+        self.entries = [("directory", "bin/data", "other/data"), ("file", "bin/one.txt", "other/one.txt")]
+        self.stage(folder="other")
+        self.assertEqual(self.copies(), before)
+        # Or one of another target
+        self.stage(name="lists/other", folder="other")
+        self.entries = [("directory", "source/data", "bin/data"), ("file", "source/one.txt", "bin/one.txt")]
+        self.stage()
+        self.entries = []
+        self.stage()
+        self.assertEqual(self.copies(), before)
+        self.write("source/new.txt", "2")
+        self.entries = [("file", "source/new.txt", "bin/one.txt")]
+        self.assertIn("bin/one.txt and source/new.txt both go to bin/one.txt", self.stage(1))
+        self.assertEqual(self.copies(), before)
+
+    def test_a_folder_that_holds_the_build(self):
+        self.entries = [("directory", ".", "build/bin/project"), ("file", "source/one.txt", "build/bin/one.txt")]
+        for _ in range(3):
+            self.stage(name="build/_targets/lists/main", folder="build/bin")
+            copies = {path.relative_to(self.root / "build/bin").as_posix()
+                      for path in (self.root / "build/bin").rglob("*") if path.is_file()}
+            self.assertEqual(copies, {"one.txt", "project/source/one.txt", "project/source/data/a.txt",
+                                      "project/source/data/deep/b.txt"})
+
+    def test_a_folder_that_holds_the_copies(self):
+        self.entries = [("directory", "source", "source/bin/source")]
+        for _ in range(3):
+            self.stage(folder="source/bin")
+        names = [path.relative_to(self.root / "source/bin").as_posix()
+                 for path in sorted((self.root / "source/bin").rglob("*.txt"))]
+        self.assertEqual(names, ["source/data/a.txt", "source/data/deep/b.txt", "source/one.txt"])
+
+    def test_leaves_files_outside_of_the_build(self):
+        self.entries = [("file", "source/one.txt", "apart/one.txt")]
+        self.stage(name="build/_targets/lists/main", folder="apart")
+        self.entries = []
+        self.stage(name="build/_targets/lists/main", folder="apart")
+        self.assertTrue((self.root / "apart/one.txt").exists())
+
+    def test_removes_after_a_clean(self):
+        self.stage()
+        (self.root / "lists/main.staged").unlink()
+        (self.root / "lists/main.d").unlink()
+        self.entries = self.entries[1:]
+        self.stage()
+        self.assertEqual(self.copies(), {"one.txt": "1"})
+        self.assertFalse((self.root / "bin/data").exists())
+
+    def test_a_file_becomes_a_folder_and_back(self):
+        self.entries = self.entries[:1]
+        self.stage()
+        for _ in range(2):
+            (self.root / "source/data/a.txt").unlink()
+            self.write("source/data/a.txt/c.txt", "c")
+            self.write("bin/data/deep/b.txt", "a test wrote this")
+            self.stage()
+            self.assertEqual(self.copies(), {"data/a.txt/c.txt": "c", "data/deep/b.txt": "b"})
+            (self.root / "source/data/a.txt/c.txt").unlink()
+            (self.root / "source/data/a.txt").rmdir()
+            self.write("source/data/a.txt", "a")
+            self.stage()
+            self.assertEqual(self.copies(), {"data/a.txt": "a", "data/deep/b.txt": "b"})
+            self.write("bin/data/a.txt", "a test wrote this")
+        (self.root / "source/data/a.txt").unlink()
+        (self.root / "bin/data/a.txt").unlink()
+        self.stage()
+        self.write("bin/data/a.txt/of_a_test.txt", "")
+        self.write("source/data/a.txt", "a")
+        self.assertIn("data/a.txt goes to bin/data/a.txt, where a folder with other files is", self.stage(1))
+
+    def test_a_name_that_changes_its_case(self):
+        self.stage()
+        (self.root / "source/data/a.txt").rename(self.root / "source/data/A.txt")
+        self.stage()
+        self.assertEqual(self.copies(), {"data/A.txt": "a", "data/deep/b.txt": "b", "one.txt": "1"})
+
+    def test_two_files_for_one_place(self):
+        self.write("source/other/a.txt", "a")
+        self.entries.append(("file", "source/other/a.txt", "bin/data/a.txt"))
+        self.stage()
+        self.write("source/other/a.txt", "b")
+        error = "source/data/a.txt and source/other/a.txt both go to bin/data/a.txt"
+        self.assertIn(error, self.stage(1))
+        # And with two targets
+        self.entries.pop()
+        self.stage()
+        self.entries = [("file", "source/other/a.txt", "bin/data/a.txt")]
+        self.assertIn(error, self.stage(1, name="lists/other"))
+        self.write("source/other/a.txt", "a")
+        self.stage(name="lists/other")
+        self.write("source/other/a.txt", "b")
+        self.assertIn(error, self.stage(1, name="lists/other"))
+
+    def test_a_folder_that_is_gone(self):
+        self.stage()
+        (self.root / "source/data").rename(self.root / "source/renamed")
+        self.assertIn("Cannot stage source/data:", self.stage(1))
+        self.assertEqual(len(self.copies()), 3)
+
+    def test_a_link_to_a_folder(self):
+        self.write("elsewhere/c.txt", "c")
+        link = self.root / "source/data/deep/link"
+        if os.name == "nt":
+            subprocess.run(["cmd", "/c", "mklink", "/J", link, self.root / "elsewhere"],
+                           check=True, stdout=subprocess.DEVNULL)
+        else:
+            link.symlink_to(self.root / "elsewhere")
+        self.assertIn("source/data/deep/link is a link to a folder", self.stage(1))
+
+    def test_a_damaged_record(self):
+        self.stage()
+        before = self.copies()
+        record = self.root / "lists/main.record"
+        record.write_text(record.read_text(encoding="utf-8")[:-20] + "\nx\n", encoding="utf-8")
+        self.stage()
+        self.assertEqual(self.copies(), before)
+        self.entries = []
+        self.stage()
+        self.assertEqual(self.copies(), {})
+
+    @unittest.skipIf(sys.platform in ("win32", "darwin"), "Names are text there")
+    def test_a_name_of_any_bytes(self):
+        name = os.fsencode(self.root / "source/data") + b"/\xff.txt"
+        with open(name, "w", encoding="utf-8") as file:
+            file.write("x")
+        for _ in range(2):
+            self.stage()
+        self.assertTrue(os.path.exists(os.fsencode(self.root / "bin/data") + b"/\xff.txt"))
+        self.assertIn(b"/\xff.txt", (self.root / "lists/main.d").read_bytes())
+        os.remove(name)
+        self.stage()
+        self.assertEqual(len(self.copies()), 3)
+
+    def test_forget_a_list(self):
+        self.stage()
+        self.entries = self.entries[1:]
+        self.stage(name="lists/other")
+        self.write("bin/data/deep/b.txt", "changed since")
+        self.forget("main")
+        self.assertEqual(self.copies(), {"data/deep/b.txt": "changed since", "one.txt": "1"})
+        self.assertEqual([path.name for path in sorted((self.root / "lists").iterdir())],
+                         ["other.d", "other.record", "other.staged", "other.txt"])
+
+    def test_forget_several_lists(self):
+        self.stage()
+        self.stage(name="lists/other")
+        self.forget("main", "other")
+        self.assertEqual(self.copies(), {})
+        self.assertTrue((self.root / "bin").exists())
 
     def test_targets_that_share_a_folder_run_together(self):
         for index in range(60):

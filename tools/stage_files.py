@@ -1,18 +1,24 @@
 """Copy the runtime files of a target beside it, and remove the ones it no longer lists.
 
-usage: stage_files.py <list> <record> <depfile>
+usage: stage_files.py <name>.txt <stamp> <depfile>
+       stage_files.py --forget <name>.txt...
        stage_files.py --into <folder> <file>...
 
-Each line of <list> is "file" or "directory", a source and a destination, separated by tabs.
-The lists of all targets are in one folder. <record> remembers the size and time of both files
-for every copy, so a run without a change reads no contents. <depfile> names every source,
-directory and copy for the build system.
+The first line of <name>.txt is the folder of the target. Each of the others is "file" or
+"directory", a source and a destination, separated by tabs. The lists of all targets are in
+<build directory>/_targets/<some folder>. <name>.record beside the list remembers the size and
+time of both files for every copy, so a run without a change reads no contents. <depfile> names
+every source, directory and copy for the build system.
 
-The second form only copies files into a folder. Programs in one folder can do that with the same
-DLL at the same time.
+The second form is for lists that the project no longer has. The third one only copies files into
+a folder. Programs in one folder can do that with the same DLL at the same time.
+
+Nothing outside of the build directory is ever removed, and neither is a source.
 """
 
+import errno
 import filecmp
+import functools
 import os
 import shutil
 import stat
@@ -20,28 +26,96 @@ import sys
 import time
 
 
+class Problem(Exception):
+    """Something that the project has to change."""
+
+
+def unix(path):
+    return path.replace(os.sep, "/")
+
+
+def read_lines(path):
+    # A name on Linux can be any bytes.
+    with open(path, encoding="utf-8", errors="surrogateescape", newline="") as file:
+        return [line.split("\t") for line in file.read().replace("\r\n", "\n").split("\n") if line]
+
+
+def write_text(path, text):
+    """Write a file in one step, so that nobody finds half of it."""
+    with open(path + ".tmp", "w", encoding="utf-8", errors="surrogateescape", newline="\n") as file:
+        file.write(text)
+    os.replace(path + ".tmp", path)
+
+
+@functools.lru_cache(maxsize=None)
 def read_list(path):
-    with open(path, encoding="utf-8") as file:
-        return [line.rstrip("\n").split("\t") for line in file if line.strip()]
+    """Return the folder of the target and its entries."""
+    lines = read_lines(path)
+    return lines[0][0], lines[1:]
 
 
-def walk(source, dest):
-    """Yield each directory below source as (path, None) and each file as (path, copy)."""
-    for folder, folders, files in os.walk(source):
-        folders.sort()
-        yield folder, None
-        for name in sorted(files):
-            path = os.path.join(folder, name)
-            yield path, os.path.join(dest, os.path.relpath(path, source))
+def read_record(path):
+    """Map each copy to the identities of its source and of itself."""
+    lines = read_lines(path) if os.path.exists(path) else []
+    return {line[2]: (line[0], line[1]) for line in lines if len(line) == 3}
 
 
-def identity(path):
-    """Size and time of a file, or None without one."""
+def look(path):
+    """The status of a file, or None without one."""
     try:
-        status = os.stat(path)
+        return os.stat(path)
     except OSError:
         return None
-    return f"{status.st_size} {status.st_mtime_ns}"
+
+
+def identity(status):
+    """Size and time of a file."""
+    return status and f"{status.st_size} {status.st_mtime_ns}"
+
+
+def number(status):
+    """What tells a file from all others, whatever the path that leads to it."""
+    return (status.st_dev, status.st_ino) if status and status.st_ino else None
+
+
+def is_link(path):
+    """Whether a folder is a link, or a junction of Windows."""
+    return os.path.islink(path) or bool(
+        getattr(os.lstat(path), "st_reparse_tag", 0) == getattr(stat, "IO_REPARSE_TAG_MOUNT_POINT", None))
+
+
+def walk(source, dest, build):
+    """Yield each directory below source as (path, None) and each file as (path, copy)."""
+    # The project can be a source, with the build and the copies in it.
+    apart = {number(look(folder)) for folder in (build, dest)} - {None}
+
+    def fail(error):
+        raise error
+    for folder, folders, files in os.walk(source, onerror=fail):
+        yield folder, None
+        for name in sorted(folders):
+            path = os.path.join(folder, name)
+            if number(look(path)) in apart:
+                folders.remove(name)
+            elif is_link(path):
+                raise Problem(f"{unix(path)} is a link to a folder. List the folder that it leads to")
+        folders.sort()
+        for name in sorted(files):
+            path = os.path.join(folder, name)
+            yield path, unix(os.path.join(dest, os.path.relpath(path, source)))
+
+
+def patiently(action, *arguments, tries=40):
+    """Windows refuses to replace or delete a file that somebody else reads at the moment. And
+    another target can delete a folder that it has emptied just before this one uses it."""
+    while True:
+        tries -= 1
+        try:
+            return action(*arguments)
+        except (PermissionError, FileNotFoundError):
+            if not tries:
+                raise
+            time.sleep(0.05)
 
 
 def replace(source, dest):
@@ -62,93 +136,162 @@ def replace(source, dest):
             os.remove(temporary)
 
 
-def copy(source, dest, tries=40):
-    """Make dest equal to source. Windows refuses while another target does the same."""
-    while True:
-        tries -= 1
-        try:
-            if not os.path.isfile(dest) or not filecmp.cmp(source, dest, shallow=False):
-                replace(source, dest)
-            return
-        except PermissionError:
-            if not tries:
-                raise
-            time.sleep(0.05)
+def copy(source, dest):
+    """Make dest equal to source."""
+    if not os.path.isfile(dest) or not filecmp.cmp(source, dest, shallow=False):
+        replace(source, dest)
 
 
-def read_record(path):
-    """Map each copy to the identities of its source and of itself."""
-    record = {}
-    if os.path.exists(path):
-        with open(path, encoding="utf-8") as file:
-            for line in file:
-                source, dest, name = line.rstrip("\n").split("\t")
-                record[name] = source, dest
-    return record
+def delete(path):
+    try:
+        os.chmod(path, stat.S_IWRITE | stat.S_IREAD)
+        os.remove(path)
+    except FileNotFoundError:
+        pass  # Another target was faster.
 
 
-def listed_elsewhere(target, list_path):
-    """Whether another target in the same output folder still has this file among its data."""
-    folder = os.path.dirname(list_path)
-    for name in os.listdir(folder):
-        path = os.path.join(folder, name)
-        if name.endswith(".txt") and not os.path.samefile(path, list_path):
-            for kind, source, dest in read_list(path):
-                if kind == "directory" and target.startswith(dest + "/"):
-                    source, dest = source + target[len(dest):], target
-                if dest == target and os.path.isfile(source):
-                    return True
-    return False
+class Stage:
+    """The copies of one list."""
 
+    def __init__(self, path):
+        self.path = unix(os.path.abspath(path))
+        self.build = os.path.dirname(os.path.dirname(os.path.dirname(self.path)))
+        self.folder, self.entries = read_list(self.path)
+        self.record_path = os.path.splitext(self.path)[0] + ".record"
+        self.record = read_record(self.record_path)
 
-def stage(list_path, record):
-    """Bring the copies up to date. Return the new record and the paths that it depends on."""
-    inputs = []
-    result = {}
-    for kind, source, dest in read_list(list_path):
-        for path, target in walk(source, dest) if kind == "directory" else [(source, dest)]:
-            inputs.append(path)
-            if target is None:
+    def others(self):
+        """The entries of the other lists beside this one."""
+        lists = os.path.dirname(self.path)
+        for name in sorted(os.listdir(lists)):
+            path = f"{lists}/{name}"
+            if name.endswith(".txt") and path != self.path:
+                yield from read_list(path)[1]
+
+    def sources_elsewhere(self, target):
+        """Yield the files that other targets copy to this place, or target if they read it."""
+        for kind, source, dest in self.others():
+            if target == source or kind == "directory" and target.startswith(source + "/"):
+                yield target
+            if kind == "directory" and target.startswith(dest + "/"):
+                source, dest = source + target[len(dest):], target
+            if dest == target and os.path.isfile(source):
+                yield source
+
+    def find(self):
+        """Map each copy to its source, and list everything that the copies are made from."""
+        wanted, places, inputs = {}, {}, []
+        for kind, source, dest in self.entries:
+            for path, target in walk(source, dest, self.build) if kind == "directory" else [(source, dest)]:
+                inputs.append(path)
+                if target is None:
+                    continue
+                other = places.setdefault(os.path.normcase(target), path)
+                if other == path:
+                    wanted[target] = path
+                elif not filecmp.cmp(other, path, shallow=False):
+                    raise Problem(f"{unix(other)} and {unix(path)} both go to {target}")
+        return wanted, inputs
+
+    def clean(self, wanted, sources):
+        """Remove the copies that are not wanted any more, and the folders that this empties."""
+        stale = [target for target in self.record if target not in wanted]
+        # A folder can take the place of a file.
+        folders = {target[:end] for target in wanted if stale
+                   for end in range(len(target)) if target[end] == "/"}
+        for target in stale:
+            status = look(target)
+            if (status is None or number(status) in sources
+                    or not target.startswith(self.build + "/")
+                    # What something else has changed since is not this script's to remove.
+                    or identity(status) != self.record[target][1] and target not in folders
+                    or any(self.sources_elsewhere(target))):
                 continue
-            target = target.replace(os.sep, "/")
-            both = identity(path), identity(target)
-            if both[1] is None or record.get(target) != both:
-                copy(path, target)
-                both = identity(path), identity(target)
+            patiently(delete, target)
+            parent = os.path.dirname(target)
+            while parent.startswith(self.folder + "/"):
+                try:
+                    os.rmdir(parent)
+                except OSError:
+                    break
+                parent = os.path.dirname(parent)
+
+    def update(self):
+        """Bring the copies up to date, and return the paths that they depend on."""
+        wanted, inputs = self.find()
+        states = {path: look(path) for path in wanted.values()}
+        for path, state in states.items():
+            if state is None:
+                raise FileNotFoundError(errno.ENOENT, os.strerror(errno.ENOENT), path)
+        self.clean(wanted, {number(state) for state in states.values()} - {None})
+        result = {}
+        for target, path in wanted.items():
+            source, copied = states[path], look(target)
+            if number(copied) and number(copied) == number(source):
+                continue  # It is where it should be, and no copy.
+            both = identity(source), identity(copied)
+            if copied is None or self.record.get(target) != both:
+                if copied is None:
+                    patiently(copy, path, target)
+                elif not patiently(filecmp.cmp, path, target, False):
+                    self.check(path, target, copied)
+                    patiently(copy, path, target)
+                both = identity(look(path)), identity(look(target))
             result[target] = both
-    for target, (_, copied) in record.items():
-        # A copy that something else has changed since is not this script's to remove.
-        if (target not in result and identity(target) == copied
-                and not listed_elsewhere(target, list_path)):
-            os.chmod(target, stat.S_IWRITE | stat.S_IREAD)
-            os.remove(target)
-    return result, inputs + list(result)
+        write_text(self.record_path, "".join(
+            f"{source}\t{copied}\t{target}\n" for target, (source, copied) in result.items()))
+        return list(dict.fromkeys(inputs + list(wanted)))
+
+    def check(self, path, target, copied):
+        """Stop if the place of a copy is not for this one."""
+        if stat.S_ISDIR(copied.st_mode):
+            raise Problem(f"{unix(path)} goes to {target}, where a folder with other files is. Delete it")
+        for other in self.sources_elsewhere(target):
+            if other != path and not filecmp.cmp(other, path, shallow=False):
+                raise Problem(f"{unix(other)} and {unix(path)} both go to {target}")
+
+
+def forget(paths):
+    """Remove the copies of lists that the project no longer has."""
+    stages = [Stage(path) for path in paths]
+    for stage in stages:
+        os.remove(stage.path)  # so that it does not count for the others
+    for stage in stages:
+        try:
+            stage.clean({}, set())
+        except OSError:
+            pass  # Somebody uses the file, and it does no harm.
+        for suffix in (".record", ".staged", ".d"):
+            path = os.path.splitext(stage.path)[0] + suffix
+            if os.path.exists(path):
+                os.remove(path)
 
 
 def write_depfile(path, output, inputs):
     def escape(name):
-        name = name.replace(os.sep, "/").replace("$", "$$")
+        name = unix(name).replace("$", "$$")
         return name.replace("#", "\\#").replace(" ", "\\ ")
-    with open(path, "w", encoding="utf-8", newline="\n") as file:
-        file.write(f"{escape(output)}:")
-        file.writelines(f" \\\n  {escape(name)}" for name in inputs)
-        file.write("\n")
+    write_text(path, "".join([f"{escape(output)}:", *(f" \\\n  {escape(name)}" for name in inputs), "\n"]))
 
 
 def main(*arguments):
     try:
         if arguments[0] == "--into":
             for path in arguments[2:]:
-                copy(path, f"{arguments[1]}/{os.path.basename(path)}")
-            return
-        list_path, record_path, depfile = arguments
-        record, inputs = stage(list_path, read_record(record_path))
+                patiently(copy, path, f"{arguments[1]}/{os.path.basename(path)}")
+        elif arguments[0] == "--forget":
+            forget(arguments[1:])
+        else:
+            path, stamp, depfile = arguments
+            inputs = Stage(path).update()
+            write_depfile(depfile, stamp, inputs)
+            # Last, because the build system compares its time with the copies.
+            with open(stamp, "w", encoding="utf-8"):
+                pass
     except OSError as error:
-        sys.exit(f"Cannot stage {error.filename}: {error.strerror}")
-    # Last, because the build system compares its time with the copies.
-    write_depfile(depfile, record_path, inputs)
-    with open(record_path, "w", encoding="utf-8", newline="\n") as file:
-        file.writelines(f"{source}\t{dest}\t{name}\n" for name, (source, dest) in record.items())
+        sys.exit(f"Cannot stage {unix(str(error.filename2 or error.filename))}: {error.strerror}")
+    except Problem as error:
+        sys.exit(f"Cannot stage the files: {error}.")
 
 
 if __name__ == "__main__":

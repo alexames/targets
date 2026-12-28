@@ -129,6 +129,9 @@ function(cpp_test)
   # by include(CTest)), create no test target and acquire no test framework. Left
   # undefined, tests are still created -- matching CTest's own default-on behavior.
   if(DEFINED BUILD_TESTING AND NOT BUILD_TESTING)
+    # targets_resources() leaves such a target out, too.
+    cmake_parse_arguments(PARSE_ARGV 0 args "" "TARGET" "")
+    set_property(GLOBAL PROPERTY "_targets_skipped_${args_TARGET}" TRUE)
     return()
   endif()
 

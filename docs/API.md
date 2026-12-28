@@ -416,8 +416,12 @@ targets_resources(
 - Each file and folder keeps its name below `DESTINATION`, a folder beside the program. The files of
   a [rule](GENERATED_FILES.md) keep their folders, too.
 - The build copies what has changed, on either side: a file that a test overwrote is restored. A
-  copy whose original is gone is removed.
-- Two different files for the same place are an error.
+  copy whose original or entry is gone is removed. Files outside of the build directory never are.
+- Two different files for the same place are an error, also when they belong to two programs in one
+  folder. Such programs can share a file.
+- A folder is copied without the build directory, if that is in there. A link to another folder in it
+  is an error: list that folder as well.
+- With `BUILD_TESTING=OFF`, a call for a `cpp_test()` does nothing.
 
 ## Projects
 

@@ -5,3 +5,4 @@ file(CONFIGURE OUTPUT "${PROJECT_BINARY_DIR}/main.cpp" CONTENT "int main() {}\n"
 cpp_binary(TARGET File SOURCES "${PROJECT_BINARY_DIR}/main.cpp" DATA "${data}/one file.txt")
 cpp_binary(TARGET Folder SOURCES "${PROJECT_BINARY_DIR}/main.cpp" DATA "${data}/folder")
 file(GENERATE OUTPUT "${PROJECT_BINARY_DIR}/where-$<CONFIG>.txt" CONTENT "$<TARGET_FILE_DIR:File>")
+include("${data}/more.cmake")

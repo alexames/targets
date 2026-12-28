@@ -44,9 +44,29 @@ macro(_targets_add_resource kind src dest)
   endif()
 endmacro()
 
+# Remove the copies of targets, or of targets_resources() calls, that the project had when CMake
+# ran the last time and no longer has.
+function(_targets_forget_resources)
+  _targets_glob_path(root "${CMAKE_BINARY_DIR}")
+  file(GLOB lists "${root}/_targets/resources-*/*.txt")
+  get_property(stages GLOBAL PROPERTY _targets_stages)
+  set(stale "")
+  foreach(list IN LISTS lists)
+    get_filename_component(stage "${list}" NAME_WLE)
+    if(NOT stage IN_LIST stages)
+      list(APPEND stale "${list}")
+    endif()
+  endforeach()
+  if(stale)
+    _targets_python(python)
+    execute_process(COMMAND "${python}" -I -S -B
+      "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/../../tools/stage_files.py" --forget ${stale})
+  endif()
+endfunction()
+
 # Copy files and directories beside the program or library that TARGET builds, now and whenever
 # they change. A directory keeps its name and its structure, and what a genrule() makes keeps
-# the path that the rule gives it.
+# the path that the rule gives it. A copy that is no longer listed is removed.
 #
 # One command copies everything that a call lists. Its dependency file names each source, each
 # directory and each copy, so with Ninja it runs when a file is edited, added or removed on
@@ -56,8 +76,15 @@ endmacro()
 function(targets_resources)
   cmake_parse_arguments(PARSE_ARGV 0 r "" "TARGET;DESTINATION" "FILES;DIRECTORIES")
   _targets_check(targets_resources r FILES DIRECTORIES)
-  if(NOT TARGET "${r_TARGET}" OR NOT (r_FILES OR r_DIRECTORIES))
+  if(NOT r_TARGET OR NOT (r_FILES OR r_DIRECTORIES))
     message(FATAL_ERROR "targets_resources requires TARGET and FILES or DIRECTORIES")
+  endif()
+  if(NOT TARGET "${r_TARGET}")
+    get_property(skipped GLOBAL PROPERTY "_targets_skipped_${r_TARGET}")
+    if(skipped)
+      return()
+    endif()
+    message(FATAL_ERROR "targets_resources: there is no target ${r_TARGET} so far. Declare it first.")
   endif()
   _targets_pick_platforms(r FILES DIRECTORIES)
   if("${r_FILES}${r_DIRECTORIES}" STREQUAL "")
@@ -110,11 +137,19 @@ function(targets_resources)
     endforeach()
   endforeach()
 
+  # The name does not depend on the entries, so that a build finds the copies of the last one.
+  get_property(call TARGET "${item}" PROPERTY TARGETS_RESOURCE_CALLS)
+  if(NOT call)
+    set(call 0)
+  endif()
+  math(EXPR call "${call}+1")
+  set_property(TARGET "${item}" PROPERTY TARGETS_RESOURCE_CALLS "${call}")
+  set(stage "_targets_resources_${item}_${call}")
+  set_property(GLOBAL APPEND PROPERTY _targets_stages "${stage}")
   # CMP0112 NEW lets the stage target refer to the output directory without a cycle.
-  set(stage "_targets_resources_${item}_${count}")
   # In one folder, so that a target can see what others list for the same place.
   set(base "${CMAKE_BINARY_DIR}/_targets/resources-$<CONFIG>/${stage}")
-  file(GENERATE OUTPUT "${base}.txt" CONTENT "${list}")
+  file(GENERATE OUTPUT "${base}.txt" CONTENT "$<TARGET_FILE_DIR:${item}>\n${list}")
   _targets_python(python)
   set(script "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/../../tools/stage_files.py")
   set(command COMMAND "${python}" -I -S -B "${script}"
@@ -134,7 +169,12 @@ function(targets_resources)
       VERBATIM)
     add_custom_target("${stage}" DEPENDS "${base}.staged")
   else()
-    add_custom_target("${stage}" ${command} DEPENDS ${files} ${stamps} VERBATIM)
+    # Visual Studio would print this in every build.
+    set(comment "")
+    if(NOT CMAKE_GENERATOR MATCHES "Visual Studio")
+      set(comment COMMENT "Checking the data of ${item}")
+    endif()
+    add_custom_target("${stage}" ${command} DEPENDS ${files} ${stamps} ${comment} VERBATIM)
   endif()
   if(generators)
     add_dependencies("${stage}" ${generators})
