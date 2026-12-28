@@ -16,6 +16,15 @@
 - The property `TARGETS_GENERATED_FILES` holds full paths.
 - Results in the old cache folder are not used again. You can delete the folder.
 
+The schema rules and `embed_binary()` work the same way now:
+
+- `flatc` and `protoc` find only the schemas that the rule and its `DEPENDENCIES` declare.
+- `FLAGS` that make them write further files, such as `--descriptor_set_out`, are an error. Use a
+  `genrule()` for these files.
+- The C++ standard, definitions and options of the project apply to the libraries. Those of
+  `protobuf_cpp_library()` used to be C++17 in any case, and now are at least that.
+- `embed_binary()` makes the `.cpp` files during the build.
+
 ## Upgrading from 0.13.0
 
 Targets 0.14.0 checks declared inputs on every build. There is no

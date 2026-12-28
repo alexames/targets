@@ -21,6 +21,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `TEST_FRAMEWORK` and `CACHE_BASE_DIR` are new. Switches take an optional `ON` or `OFF`, and
   `-DTARGETS_<setting>` overrides a setting for one build tree (#158).
 - `targets_configure(REPRODUCIBLE)` makes builds repeatable, also in another folder (#163).
+- `flatbuffer_cpp_library`, `protobuf_cpp_library`, `grpc_cpp_library` and `embed_binary` accept
+  the names of rules that make their files (#155).
+- `flatbuffer_cpp_library(BINARY_SCHEMA_FLAGS)`, and the property `FLATBUFFERS_BINARY_SCHEMAS` with
+  the paths of the binary schemas (#155).
 
 ### Changed
 
@@ -59,6 +63,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `DATA` and `targets_resources` copy only what changed. A build without a change took 2.9s for a
   folder of 400 files and now takes 0.1s, or nothing for single files. A copy that a test changed
   is restored, and one that is no longer declared is removed (#164).
+- The schema rules and `embed_binary` run their tools like `genrule()` and make their library like
+  `cpp_library()`. `flatc` and `protoc` find only declared schemas, an edited schema does not run
+  CMake again, and the libraries get the C++ standard, definitions and options of the project
+  (#155).
+- `embed_binary` reads the files during the build instead of when CMake runs, so it notices edits.
+  An edit recompiles one file and nothing that includes the header (#152).
 
 ### Fixed
 
@@ -74,6 +84,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A public header outside `HEADER_DIR` is installed under each name that `INCLUDES PUBLIC`
   gives it. One that no public directory holds is an error in `targets_package` and a warning
   with `INSTALL`, which used to skip it silently.
+- `embed_binary` accepts empty files, reports two files that would get the same name, and gives its
+  library an alias and an IDE folder (#152).
 
 ## [0.15.0] - 2026-12-20
 

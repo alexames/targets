@@ -271,6 +271,22 @@ Build with `cmake --build build --verbose` to see each command. The file that it
 | [`protobuf_cpp_library()`, `grpc_cpp_library()`](API.md#protobuf_cpp_library--grpc_cpp_library) | A library from `.proto` files |
 | [`embed_binary()`](API.md#embed_binary) | A library that holds the contents of files |
 
+They run their tools like a `genrule()`, and accept the names of rules among their files:
+
+```cmake
+genrule(
+  TARGET ColorSchema
+  TOOL make_schema.py
+  INPUTS colors.txt
+  OUTPUTS color.fbs
+  ARGUMENTS <INPUT> <OUTPUT>
+)
+flatbuffer_cpp_library(TARGET ColorSchemas SCHEMAS ColorSchema)
+```
+
+The result is a library like one from `cpp_library()`, with an alias and the settings of the
+project. Only the warnings of the project do not apply, because nobody can fix generated code.
+
 ## Your own rules
 
 Wrap the two calls in a function when a project generates the same kind of code in many places:

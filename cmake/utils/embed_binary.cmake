@@ -1,11 +1,7 @@
 # embed_binary(): turn binary files into a static library of C++ byte arrays.
 
 include_guard(GLOBAL)
-
-# For the shared _targets_check_args() argument validator.
-get_filename_component(_TARGETS_UTILS_DIR "${CMAKE_CURRENT_LIST_FILE}" PATH)
-get_filename_component(_TARGETS_ROOT_DIR "${_TARGETS_UTILS_DIR}" PATH)
-include("${_TARGETS_ROOT_DIR}/core/cpp_target.cmake")
+include("${CMAKE_CURRENT_LIST_DIR}/../core/cpp_target.cmake")
 
 # Create a static library holding the contents of binary files as C++ byte arrays.
 #
@@ -13,25 +9,22 @@ include("${_TARGETS_ROOT_DIR}/core/cpp_target.cmake")
 # `extern const unsigned char <identifier>_data[]` and `extern const std::size_t
 # <identifier>_size`, where the identifier is the file's name with every character C does not
 # accept replaced. The generated directory is on the library's PUBLIC include path, so a
-# consumer links the target and includes "<identifier>.h". Two files whose names produce the
-# same identifier overwrite each other's generated sources.
+# consumer links the target and includes "<identifier>.h".
 #
 # Arguments:
 #   TARGET: Name of the library target to create (required).
-#   FILES: The files to embed (required). A relative entry resolves against
-#          CMAKE_CURRENT_SOURCE_DIR; each must exist at configure time.
+#   FILES: The files to embed (required), and rules that make some, such as a genrule(). A
+#          relative entry resolves against the calling CMakeLists directory.
 #   NAMESPACE: C++ namespace the declarations go in (default: `embedded`). A `::` in it is
 #              also folded into the header guard, with `_` in place of the separator.
 #   OUTPUT_DIR: Directory the generated sources are written to (default:
 #               CMAKE_CURRENT_BINARY_DIR/_embed_binary/<target>).
 #
-# The files are READ AT CONFIGURE TIME and their bytes written into the generated sources, so
-# a changed input is not picked up until the next configure -- unlike a codegen rule driven by
-# a custom command. Embedding is byte-for-byte, so the generated source is roughly six times
-# the size of the input.
+# The build reads the files, so an edit of one is embedded by the next build. The array of an
+# empty file has one element, because C++ has no empty arrays, and its size is 0.
 #
-# FATAL_ERROR when TARGET or FILES is missing, an argument is unrecognized, or a named file
-# does not exist.
+# FATAL_ERROR when TARGET or FILES is missing, an argument is unrecognized, a named file does
+# not exist, or two files have the same identifier.
 #
 # Example:
 #   embed_binary(
@@ -43,151 +36,80 @@ include("${_TARGETS_ROOT_DIR}/core/cpp_target.cmake")
 #   )
 function(embed_binary)
   set(options)
-  set(one_value_args
-    TARGET
-    NAMESPACE
-    OUTPUT_DIR
-  )
+  set(one_value_args TARGET NAMESPACE OUTPUT_DIR)
   set(multi_value_args FILES)
-
-  cmake_parse_arguments(
-    PARSE_ARGV 0
-    args
-    "${options}"
-    "${one_value_args}"
-    "${multi_value_args}")
-
+  cmake_parse_arguments(PARSE_ARGV 0 args
+    "${options}" "${one_value_args}" "${multi_value_args}")
   _targets_check_args("embed_binary"
     "${args_UNPARSED_ARGUMENTS}"
     "${args_KEYWORDS_MISSING_VALUES}"
     ${options} ${one_value_args} ${multi_value_args})
-
   if(NOT args_TARGET)
     message(FATAL_ERROR "embed_binary: TARGET argument is required")
   endif()
-
   if(NOT args_FILES)
     message(FATAL_ERROR "embed_binary: FILES argument is required")
   endif()
-
   if(NOT args_OUTPUT_DIR)
     set(args_OUTPUT_DIR "${CMAKE_CURRENT_BINARY_DIR}/_embed_binary/${args_TARGET}")
   endif()
-
   if(NOT args_NAMESPACE)
     set(args_NAMESPACE "embedded")
   endif()
-
   # The namespace reaches the header guard, where "::" is not spellable.
-  string(REPLACE "::" "_" namespace_prefix "${args_NAMESPACE}")
+  string(REPLACE "::" "_" guard "${args_NAMESPACE}")
 
-  _targets_build_path(args_OUTPUT_DIR "${args_OUTPUT_DIR}" "embed_binary OUTPUT_DIR")
-  file(MAKE_DIRECTORY "${args_OUTPUT_DIR}")
-
-  unset(generated_sources)
-  unset(generated_headers)
-
-  foreach(file_path ${args_FILES})
-    cmake_path(IS_ABSOLUTE file_path is_absolute)
-    if(NOT is_absolute)
-      set(file_path "${CMAKE_CURRENT_SOURCE_DIR}/${file_path}")
+  set(context "embed_binary: '${args_TARGET}'")
+  _targets_build_path(output "${args_OUTPUT_DIR}" "embed_binary OUTPUT_DIR")
+  _targets_declared_files(files rules "${context}" FILES "${args_TARGET}" "" ${args_FILES})
+  set(tool "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/../../tools/embed_file.py")
+  set(names "")
+  set(headers "")
+  set(sources "")
+  foreach(file IN LISTS files)
+    get_filename_component(filename "${file}" NAME)
+    string(MAKE_C_IDENTIFIER "${filename}" identifier)
+    # Some filesystems take names for equal that differ in case.
+    string(TOLOWER "${identifier}" name)
+    list(FIND names "${name}" index)
+    if(NOT index EQUAL -1)
+      list(GET files ${index} other)
+      message(FATAL_ERROR
+        "${context} embeds ${other} and ${file}, which both become ${identifier}. Rename one of "
+        "them, or embed it with a target of its own.")
     endif()
+    list(APPEND names "${name}")
 
-    if(NOT EXISTS "${file_path}")
-      message(FATAL_ERROR "embed_binary: File does not exist: ${file_path}")
-    endif()
-
-    get_filename_component(filename "${file_path}" NAME)
-    string(MAKE_C_IDENTIFIER "${filename}" var_name)
-
-    set(output_header "${args_OUTPUT_DIR}/${var_name}.h")
-    set(output_source "${args_OUTPUT_DIR}/${var_name}.cpp")
-
-    # HEX is the only encoding file(READ) offers that survives arbitrary bytes; the loop below
-    # turns it back into one 0x.. literal per byte, wrapped every 16 for readability.
-    file(READ "${file_path}" file_contents HEX)
-
-    string(LENGTH "${file_contents}" hex_length)
-    math(EXPR data_length "${hex_length} / 2")
-
-    set(array_data "")
-    string(REGEX MATCHALL ".." hex_bytes "${file_contents}")
-    list(LENGTH hex_bytes num_bytes)
-    set(counter 0)
-    foreach(byte ${hex_bytes})
-      if(counter GREATER 0)
-        string(APPEND array_data ", ")
-      endif()
-      if(counter GREATER 0)
-        math(EXPR mod "${counter} % 16")
-        if(mod EQUAL 0)
-          string(APPEND array_data "\n    ")
-        endif()
-      endif()
-      string(APPEND array_data "0x${byte}")
-      math(EXPR counter "${counter} + 1")
-    endforeach()
-
-    file(WRITE "${output_header}"
+    # The declarations depend on names only. Written here, they stay as they are when a file
+    # changes, and nothing that includes them compiles again.
+    set(header "${output}/${identifier}.h")
+    _targets_write_if_different("${header}"
 "// Auto-generated by embed_binary
 // Source file: ${filename}
 
-#ifndef ${namespace_prefix}_${var_name}_H
-#define ${namespace_prefix}_${var_name}_H
+#ifndef ${guard}_${identifier}_H
+#define ${guard}_${identifier}_H
 
 #include <cstddef>
 
 namespace ${args_NAMESPACE} {
 
-extern const unsigned char ${var_name}_data[];
-extern const std::size_t ${var_name}_size;
+extern const unsigned char ${identifier}_data[];
+extern const std::size_t ${identifier}_size;
 
 } // namespace ${args_NAMESPACE}
 
-#endif // ${namespace_prefix}_${var_name}_H
+#endif // ${guard}_${identifier}_H
 ")
-
-    file(WRITE "${output_source}"
-"// Auto-generated by embed_binary
-// Source file: ${filename}
-
-#include \"${var_name}.h\"
-
-namespace ${args_NAMESPACE} {
-
-const unsigned char ${var_name}_data[] = {
-    ${array_data}
-};
-
-const std::size_t ${var_name}_size = ${data_length};
-
-} // namespace ${args_NAMESPACE}
-")
-
-    list(APPEND generated_sources "${output_source}")
-    list(APPEND generated_headers "${output_header}")
+    list(APPEND headers "${header}")
+    _targets_generate("${context}" "${args_TARGET}" TOOL "${tool}"
+      INPUTS "${file}" ${rules}
+      OUTPUTS "${output}/${identifier}.cpp"
+      ARGUMENTS "${file}" <OUTPUT> "${args_NAMESPACE}" "${identifier}")
+    list(APPEND sources ${made_files})
   endforeach()
 
-  add_library(${args_TARGET} STATIC
-    ${generated_sources}
-    ${generated_headers}
-  )
-
-  _targets_apply_common_target_defaults(${args_TARGET})
-
-  target_include_directories(${args_TARGET}
-    PUBLIC
-      "$<BUILD_INTERFACE:${args_OUTPUT_DIR}>"
-  )
-
-  source_group("Generated Files" FILES ${generated_sources} ${generated_headers})
-
-  _targets_input_record("${args_TARGET}")
-  _targets_record_files("${args_TARGET}" ${generated_headers} ${generated_sources})
-  set_target_properties("${args_TARGET}" PROPERTIES
-    TARGETS_HEADER_ROOT "${args_OUTPUT_DIR}"
-    TARGETS_PUBLIC_HEADERS "${generated_headers}"
-    TARGETS_GENERATED_FILES "${generated_headers};${generated_sources}")
-  list(LENGTH args_FILES num_files)
-  message(STATUS "embed_binary: Created target ${args_TARGET} with ${num_files} embedded files")
+  _targets_generated_library(embed_binary "${args_TARGET}" "${output}"
+    SOURCES PUBLIC ${headers} PRIVATE ${sources})
+  set_property(TARGET "${args_TARGET}" PROPERTY TARGETS_GENERATED_FILES "${headers};${sources}")
 endfunction()

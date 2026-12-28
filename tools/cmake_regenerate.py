@@ -125,7 +125,9 @@ class TargetRegistry:
         if isinstance(target, FlatbuffersCppTarget):
             # Flatbuffer targets provide both .fbs files and generated _generated.h files
             headers = []
-            for schema in target.schemas:
+            schemas, made = self.split_generated(target.schemas)
+            schemas += [path for path in made if path.endswith(".fbs")]
+            for schema in schemas:
                 if target.cmake_lists_path:
                     prefix = target.cmake_lists_path + "/"
                 else:
@@ -260,7 +262,7 @@ def analyze_target_dependencies(
     # Analyze headers (determine public dependencies)
     header_includes: List[Tuple[str, str]] = []
     if isinstance(target, FlatbuffersCppTarget):
-        for schema in target.schemas:
+        for schema in registry.split_generated(target.schemas)[0]:
             if target.cmake_lists_path:
                 schema_path = source_root / target.cmake_lists_path / schema
             else:

@@ -1,0 +1,4 @@
+syntax = "proto3";
+package game;
+import "Common/color.proto";
+message Player { common.Color color = 1; }

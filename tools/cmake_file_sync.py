@@ -41,6 +41,7 @@ from cmake_parser import (
     Token,
     find_value_tokens,
     names_rule,
+    parse_genrule,
     parse,
     parse_targets,
     read_as_spelled,
@@ -648,6 +649,10 @@ def sync_cmake_with_filesystem(
 
     try:
         targets = parse_targets(result.original_content, str(cmake_path.parent))
+        # The build makes these, so they are in no source directory.
+        made = {output for statement in parse(result.original_content).statements
+                if statement.name.value in ("genrule", "targets_codegen")
+                for output in parse_genrule(statement).outputs}
     except CMakeParseError as e:
         result.errors.append(f"Failed to parse CMake: {e}")
         return result
@@ -657,6 +662,7 @@ def sync_cmake_with_filesystem(
         result.updated_content = result.original_content
         return result
 
+    assume_present = made | (assume_present or set())
     cmake_dir = cmake_path.parent
     # Token positions all refer to original_content, so every removal is
     # collected before any is applied: splicing one target's entries would move

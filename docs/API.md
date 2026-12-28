@@ -537,51 +537,50 @@ has no `FOR_EACH`, `OUTPUT_DIRECTORIES`, `LOCAL`, `DEPFILE` and `ALL`.
 
 ### `flatbuffer_cpp_library()`
 
-Generate C++ headers from FlatBuffers schema files.
+Make a C++ library from FlatBuffers schemas. Like the other rules that
+[generate a library](GENERATED_FILES.md#ready-made-rules), it runs its tool as `genrule()` does.
 
 ```cmake
 flatbuffer_cpp_library(
     TARGET <name>
-    SCHEMAS <schema>...
+    SCHEMAS <schema-or-rule>...
     [SCHEMA_ROOT_DIR <dir>]
     [INCLUDE_PREFIX <prefix>]
     [BINARY_SCHEMAS_DIR <dir>]
     [DEPENDENCIES <target>...]
     [FLAGS <flag>...]
+    [BINARY_SCHEMA_FLAGS <flag>...]
 )
 ```
 
-**Parameters:**
+- **SCHEMAS** (required): The `.fbs` files, and rules that make some.
+- **SCHEMA_ROOT_DIR**: The folder that the names in `include` statements start from. A schema
+  `Game/Player.fbs` in there becomes `#include "Game/Player_generated.h"`. Default: the source
+  root of the project.
+- **INCLUDE_PREFIX**: A folder to add in front of these names, as in
+  `#include "<prefix>/Game/Player_generated.h"`.
+- **BINARY_SCHEMAS_DIR**: Where the binary schemas (`.bfbs`) go. Default:
+  `${PROJECT_BINARY_DIR}/flatbuffers`. The property `FLATBUFFERS_BINARY_SCHEMAS` of the target
+  lists them.
+- **DEPENDENCIES**: The libraries whose schemas these ones include. Linked `PUBLIC`.
+- **FLAGS**: Flags for `flatc`, instead of the default
+  `--scoped-enums --gen-object-api --keep-prefix`.
+- **BINARY_SCHEMA_FLAGS**: Flags for the binary schemas, such as `--bfbs-builtins`.
 
-- **TARGET** (required): Name of the generated library target
-- **SCHEMAS** (required): List of .fbs schema files
-- **SCHEMA_ROOT_DIR**: Base directory for resolving schema includes (default:
-  `${PROJECT_SOURCE_DIR}/Source`)
-- **INCLUDE_PREFIX**: Prefix for generated header paths
-- **BINARY_SCHEMAS_DIR**: Output directory for binary schema files (.bfbs)
-- **DEPENDENCIES**: Dependencies on other FlatBuffer schema targets
-- **FLAGS**: Additional flags to pass to flatc compiler
-
-**Default Flags:**
-- `--scoped-enums`: Generate C++ enum classes
-- `--gen-object-api`: Generate mutable object API
-- `--keep-prefix`: Preserve relative directory structure
-
-**Example:**
+`flatc` and the runtime library come from `find_package(flatbuffers CONFIG)`. If the package has no
+`flatc`, set `FLATBUFFERS_FLATC_EXECUTABLE` to its path.
 
 ```cmake
+find_package(flatbuffers CONFIG REQUIRED)
+
 flatbuffer_cpp_library(
     TARGET GameSchemas
     SCHEMAS
         schemas/player.fbs
         schemas/world.fbs
-    SCHEMA_ROOT_DIR "${CMAKE_CURRENT_SOURCE_DIR}/schemas"
-    INCLUDE_PREFIX "game/generated"
-    BINARY_SCHEMAS_DIR "${CMAKE_BINARY_DIR}/schemas"
-    DEPENDENCIES
-        CommonSchemas
-    FLAGS
-        --gen-mutable
+    SCHEMA_ROOT_DIR schemas
+    INCLUDE_PREFIX game
+    DEPENDENCIES MyProject::Common::CommonSchemas
 )
 ```
 
@@ -589,67 +588,49 @@ flatbuffer_cpp_library(
 
 ### `protobuf_cpp_library()` / `grpc_cpp_library()`
 
-Generate a C++ library from Protocol Buffers schemas. `protobuf_cpp_library()` runs
-`protoc` to produce message sources (`*.pb.cc` / `*.pb.h`) and links the protobuf runtime;
-`grpc_cpp_library()` takes the same arguments and additionally runs the gRPC C++ plugin to
-produce service stubs (`*.grpc.pb.cc` / `*.grpc.pb.h`) and links `gRPC::grpc++`.
+Make a C++ library from Protocol Buffers schemas. `grpc_cpp_library()` takes the same arguments
+and adds the service stubs (`.grpc.pb.h`) and `gRPC::grpc++`.
 
 ```cmake
 protobuf_cpp_library(
     TARGET <name>
-    PROTOS <proto>...
+    PROTOS <proto-or-rule>...
     [PROTO_ROOT_DIR <dir>]
     [IMPORT_DIRS <dir>...]
     [NAMESPACE_ROOT <dir>]
     [DEPENDENCIES <target>...]
     [FLAGS <flag>...]
 )
-
-grpc_cpp_library(
-    TARGET <name>
-    PROTOS <proto>...
-    # ...same arguments as protobuf_cpp_library...
-)
 ```
 
-**Parameters:**
+- **PROTOS** (required): The `.proto` files, and rules that make some.
+- **PROTO_ROOT_DIR**: The folder that the names in `import` statements start from, which has to
+  hold all of the files. A schema `people/person.proto` in there becomes
+  `#include "people/person.pb.h"`. Default: the folder of the `CMakeLists.txt`.
+- **IMPORT_DIRS**: Further folders to look for imports in.
+- **NAMESPACE_ROOT**: Root of the alias and the IDE folder, as for `cpp_library()`.
+- **DEPENDENCIES**: The libraries whose schemas these ones import. Linked `PUBLIC`.
+- **FLAGS**: Additional flags for `protoc`.
 
-- **TARGET** (required): Name of the generated library target
-- **PROTOS** (required): List of `.proto` files
-- **PROTO_ROOT_DIR**: Root for resolving proto imports and the generated output layout;
-  protoc's primary `-I`. Default: the calling `CMakeLists.txt` directory. Proto files must
-  reside under this directory.
-- **IMPORT_DIRS**: Additional directories added to protoc's `-I` search path
-- **NAMESPACE_ROOT**: Root for the namespace alias / IDE folder. Default:
-  `${PROJECT_SOURCE_DIR}/Source` (matches `cpp_target()`)
-- **DEPENDENCIES**: Other proto library targets. They are linked `PUBLIC`, and their proto
-  import roots are added to protoc's `-I` path so cross-file `import` statements resolve.
-- **FLAGS**: Additional flags passed through to `protoc`
-
-**Requirements:**
-
-- `protoc` from `find_package(Protobuf)` (the `protobuf::protoc` target or the
-  `Protobuf_PROTOC_EXECUTABLE` variable). `grpc_cpp_library()` also needs the
-  `gRPC::grpc_cpp_plugin` target from `find_package(gRPC)`. Both are resolved at the point of
-  use, so `include(Targets)` remains side-effect free when these rules are unused. A missing
-  tool raises a clear `FATAL_ERROR`.
-
-**Example:**
+`protoc` and the runtime library come from `find_package(Protobuf)`, and the plugin for services
+from `find_package(gRPC)`. Without them, set `Protobuf_PROTOC_EXECUTABLE` and
+`GRPC_CPP_PLUGIN_EXECUTABLE` to their paths. The library is compiled as C++17 if the project uses
+an older standard.
 
 ```cmake
 find_package(Protobuf REQUIRED)
+find_package(gRPC REQUIRED)
 
 protobuf_cpp_library(
     TARGET AddressBookProtos
     PROTOS proto/addressbook.proto
-    PROTO_ROOT_DIR "${CMAKE_CURRENT_SOURCE_DIR}/proto"
+    PROTO_ROOT_DIR proto
 )
-
-find_package(gRPC REQUIRED)
 
 grpc_cpp_library(
     TARGET GreeterServices
     PROTOS proto/greeter.proto
+    PROTO_ROOT_DIR proto
     DEPENDENCIES AddressBookProtos
 )
 ```
@@ -769,35 +750,39 @@ set_folder_for_targets(
 
 ### `embed_binary()`
 
-Embed binary files as C++ code.
+Make a library that holds the contents of files.
 
 ```cmake
 embed_binary(
     TARGET <name>
-    FILES <file>...
+    FILES <file-or-rule>...
     [NAMESPACE <namespace>]
     [OUTPUT_DIR <dir>]
 )
 ```
 
-Generates a **STATIC** library that exposes each embedded file as a `<file>_data[]` byte
-array and a `<file>_size`. **NAMESPACE** (default `embedded`) wraps the declarations;
-**OUTPUT_DIR** overrides where the generated `.h`/`.cpp` are written (default: a per-target
-subdirectory of `CMAKE_CURRENT_BINARY_DIR`). This is a deliberately basic implementation —
-for heavier production embedding consider
-[CMakeRC](https://github.com/vector-of-bool/cmrc).
-
-**Example:**
+- **FILES** (required): The files, and rules that make some.
+- **NAMESPACE**: The C++ namespace of the declarations. Default: `embedded`.
+- **OUTPUT_DIR**: Where the generated files go. Default: `_embed_binary/<name>` in
+  `CMAKE_CURRENT_BINARY_DIR`.
 
 ```cmake
 embed_binary(
     TARGET EmbeddedAssets
-    FILES
-        assets/logo.png
-        assets/config.json
-    NAMESPACE MyApp::Assets
+    FILES assets/logo.png
+    NAMESPACE my_app::assets
 )
 ```
+
+```cpp
+#include "logo_png.h"
+
+show(my_app::assets::logo_png_data, my_app::assets::logo_png_size);
+```
+
+The header is named after the file, with `_` for each character that C++ does not accept in a
+name. The contents become a C++ array, which compilers digest slowly if it has many megabytes.
+[CMakeRC](https://github.com/vector-of-bool/cmrc) is an alternative that embeds whole directories.
 
 ---
 
@@ -1399,8 +1384,8 @@ Run `cmake --build build --target targets_audit --config Release` to scan all ta
 at once. Generate missing outputs before relying on the full report. These checks help
 prevent mistakes and do not sandbox arbitrary tools.
 
-Declare imported schemas on the same rule or a direct schema dependency.
-FlatBuffers and protobuf rules track the declared import closure for rebuilds.
+Declare imported schemas on the same rule or a direct schema dependency. CMake reports one that
+is missing, and the compilers of schemas find no others.
 
 ### Installation and distribution
 

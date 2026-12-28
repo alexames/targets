@@ -197,19 +197,36 @@ class Layout:
     whatever the tool writes about them is, too.
     """
 
+    # A path starts an argument, follows its option, or comes after a sign such as = or ;.
+    BEFORE = rf"(?:^|{'^[-/][A-Za-z]+' if WINDOWS else '^-[A-Za-z]+'}|[^\w.+~/\\-])"
+    FLAGS = re.IGNORECASE | re.MULTILINE if WINDOWS else re.MULTILINE
+
     def __init__(self, step):
-        self.roots = [(step.binary, "bin"), (step.source, "src")]
+        text = fold("\n".join((*step.arguments, *step.environment.values())))
+
+        def highest(folder):
+            """The highest folder around this one that an argument names, such as one to search."""
+            result, parent = folder, posixpath.dirname(folder)
+            while posixpath.dirname(parent) not in ("", parent):  # Up to the root or the drive
+                name = fold(parent)
+                if name in text and re.search(
+                        rf"{self.BEFORE}{re.escape(name)}/?(?![\w.+~@% /-])", text, self.FLAGS):
+                    result = parent
+                parent = posixpath.dirname(parent)
+            return result
+
+        self.roots = [(step.binary, "bin"), (highest(step.source), "src")]
         outside = [path for path in (*step.inputs, *step.trees, step.directory)
                    if self.find(path) is None]
         folders = {}
-        for path in outside:
-            folders.setdefault(os.path.splitdrive(path)[0], []).append(os.path.dirname(path))
+        for folder in dict.fromkeys(map(posixpath.dirname, outside)):
+            folders.setdefault(os.path.splitdrive(folder)[0], []).append(highest(folder))
         for index, group in enumerate(folders.values()):
             self.roots.append((clean(os.path.commonpath(group)), f"ext{index or ''}"))
         self.start = self.find(step.directory)
         self.used = set()  # Folders that an argument names
 
-        starts = {step.binary, step.source, *outside}
+        starts = {step.source, *(path for path, _ in self.roots), *outside}
         for path in outside:
             # A tool may be told to search the folder of an input, too.
             path = posixpath.dirname(path)
@@ -222,11 +239,7 @@ class Layout:
         self.names.update((fold(path), path) for path in step.programs)
         pattern = "|".join(re.escape(path).replace("/", r"[/\\]") for path in
                            sorted((*starts, *step.programs), key=len, reverse=True))
-        # A path starts an argument, follows its option, or comes after a sign such as = or ;.
-        option = r"^[-/][A-Za-z]+" if WINDOWS else r"^-[A-Za-z]+"
-        self.pattern = re.compile(
-            rf"(?:^|{option}|[^\w.+~/\\-])(?P<path>{pattern})(?![\w.+~@% -])",
-            re.IGNORECASE if WINDOWS else 0)
+        self.pattern = re.compile(rf"{self.BEFORE}(?P<path>{pattern})(?![\w.+~@% -])", self.FLAGS)
 
     def find(self, path):
         for root, name in self.roots:
@@ -252,6 +265,8 @@ class Layout:
             elif self.find(text[begin:]) and os.path.isdir(text[begin:]):
                 self.used.add(self.find(text[begin:]))
             name = self.names[fold(text[begin:end])]
+            if name == "." and re.match(r"[/\\][\w.+~@%-]", text[end:]):
+                name, end = "", end + 1  # Some tools compare the paths that they get.
             if "\\" in text[begin:end]:
                 name = name.replace("/", "\\")
             result += text[position:begin] + name
@@ -296,7 +311,8 @@ def check(step, status, text):
         else:
             import shlex
             command = " ".join(map(shlex.quote, command))
-        raise Failure(f"{os.path.basename(step.tool)} failed with exit status {status}.\n  {command}")
+        hint = "" if step.local else " It saw only the files that the rule declares."
+        raise Failure(f"{os.path.basename(step.tool)} failed with exit status {status}.{hint}\n  {command}")
 
 
 def private_environment(step, layout, temporary):

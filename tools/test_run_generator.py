@@ -156,6 +156,18 @@ class Apart(Base):
                       arguments=[one, f"-I{self.root.as_posix()}/other/two", f"{self.root.as_posix()}/other"])
         self.assertEqual(self.made(), {"out.txt": "['../../ext/one/a.txt', '-I../../ext/two', '../../ext']\n"})
 
+    def test_searches_a_folder_above_the_inputs(self):
+        one = self.write(self.root / "other/one/a.txt", "a")
+        two = self.write(self.source / "two/b.txt", "b")
+        code = "import sys; print(sys.argv[1:], file=open('out.txt', 'w'))"
+        self.generate(code, f"input={one}", f"input={two}", "output=out.txt",
+                      arguments=[f"-I{self.root.as_posix()}/other", one, two])
+        self.assertEqual(self.made(), {"out.txt": "['-I../../ext', '../../ext/one/a.txt', '../../src/two/b.txt']\n"})
+        self.generate(code, f"input={one}", f"input={two}", "output=out.txt",
+                      arguments=[f"-I{self.root.as_posix()}/", one, two])
+        self.assertEqual(self.made(), {"out.txt": "['-I../../src/', '../../src/other/one/a.txt', "
+                                                  "'../../src/src tree/two/b.txt']\n"})
+
     def test_a_program_stays_where_it_is(self):
         program = self.write(self.binary / "bin/tool", "")
         self.generate("import sys; print(sys.argv[1:], file=open('out.txt', 'w'))",
@@ -345,7 +357,8 @@ class Paths(unittest.TestCase):
     def layout(self, source, binary, **more):
         step = run_generator.Step.__new__(run_generator.Step)
         step.source, step.binary, step.directory = source, binary, f"{binary}/sub"
-        step.inputs = step.trees = step.outputs = step.folders = step.programs = []
+        step.inputs = step.trees = step.outputs = step.folders = step.programs = step.arguments = []
+        step.environment = {}
         vars(step).update(more)
         return run_generator.Layout(step)
 
@@ -362,13 +375,23 @@ class Paths(unittest.TestCase):
             with self.subTest(text):
                 self.assertEqual(layout.rewrite(text), expected)
 
+    @unittest.skipIf(os.name == "nt", "POSIX paths")
+    def test_rewrite_in_the_build_directory(self):
+        layout = self.layout("/src", "/build", directory="/build", inputs=["/build/a/b.txt"])
+        for text, expected in {
+                "/build": ".", "/build/": "./", "/build/a": "a", "-I/build/a": "-Ia",
+                "/build/a/b.txt": "a/b.txt", "-DA=/build;/build/a": "-DA=.;a",
+                "/build/;/src/a": "./;../src/a"}.items():
+            with self.subTest(text):
+                self.assertEqual(layout.rewrite(text), expected)
+
     @unittest.skipUnless(os.name == "nt", "Windows paths")
     def test_rewrite_on_windows(self):
-        layout = self.layout("C:/My Src", "D:/build", outputs=["D:/build/sub/a b.h"])
+        layout = self.layout("C:/My Src", "D:/build", outputs=["D:/build/sub/a b.h"], arguments=["C:/"])
         for text, expected in {
                 r"c:\my src\a": r"..\..\src\a", "/IC:/My Src/a": "/I../../src/a",
                 "-DX=C:/My Src/a": "-DX=../../src/a", "/oD:/build/sub/a b.h": "/oa b.h",
-                "C:/My Srcs": "C:/My Srcs"}.items():
+                "C:/My Srcs": "C:/My Srcs", "C:/": "C:/"}.items():
             with self.subTest(text):
                 self.assertEqual(layout.rewrite(text), expected)
 

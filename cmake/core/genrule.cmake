@@ -525,7 +525,9 @@ function(_targets_add_step)
   _targets_parameter(binary "${CMAKE_BINARY_DIR}")
   _targets_parameter(directory "${g_WORKING_DIRECTORY}")
   _targets_parameter(tool "${tool}")
-  foreach(entry IN LISTS inputs each)
+  set(entries ${inputs} ${each})
+  list(REMOVE_DUPLICATES entries)
+  foreach(entry IN LISTS entries)
     _targets_parameter(input "${entry}")
   endforeach()
   foreach(entry IN LISTS outputs byproducts)
@@ -633,6 +635,7 @@ function(_targets_add_steps)
   endforeach()
 
   _targets_find_inputs(INPUTS)
+  list(REMOVE_DUPLICATES inputs)
   set(listed "${inputs}")
   _targets_find_tool()
   set(used_files "${inputs}")
@@ -728,8 +731,78 @@ function(targets_codegen)
   _targets_add_genrule(targets_codegen)
 endfunction()
 
-# Add the commands of a rule that makes the target itself, such as embed_binary(). ARGN is a
-# genrule() call without its TARGET. made_files is set in the calling function.
+# The functions below serve the rules that make a library from what they generate, such as
+# flatbuffer_cpp_library() and embed_binary().
+
+# Resolve the files that such a rule lists under KEYWORD. This sets FILES_VAR to their paths and
+# RULES_VAR to the targets that make some of them. Those can make other files as well, which do
+# not match PATTERN.
+function(_targets_declared_files FILES_VAR RULES_VAR CONTEXT KEYWORD ITEM PATTERN)
+  _targets_split_generators(paths rules
+    "${CONTEXT}" ${KEYWORD} "${ITEM}" "${CMAKE_CURRENT_LIST_DIR}" ${ARGN})
+  set(files "")
+  foreach(path IN LISTS paths)
+    if(NOT IS_ABSOLUTE "${path}" AND EXISTS "${CMAKE_CURRENT_LIST_DIR}/${path}")
+      set(path "${CMAKE_CURRENT_LIST_DIR}/${path}")
+    endif()
+    _targets_input_path(path "${CONTEXT}" ${KEYWORD} "${path}")
+    list(APPEND files "${path}")
+  endforeach()
+  foreach(rule IN LISTS rules)
+    get_property(folders TARGET "${rule}" PROPERTY TARGETS_GENERATED_DIRECTORIES)
+    if(folders)
+      message(FATAL_ERROR
+        "${CONTEXT} lists ${rule} under ${KEYWORD}, which has OUTPUT_DIRECTORIES. The build has to "
+        "know the names of these files, so that rule has to list them under OUTPUTS.")
+    endif()
+    get_property(made TARGET "${rule}" PROPERTY TARGETS_GENERATED_FILES)
+    list(FILTER made INCLUDE REGEX "${PATTERN}")
+    if(NOT made)
+      message(FATAL_ERROR "${CONTEXT} lists ${rule} under ${KEYWORD}, which makes no such file.")
+    endif()
+    # CMake looks up what makes a file in one directory only.
+    set_source_files_properties(${made} PROPERTIES GENERATED TRUE)
+    list(APPEND files ${made})
+  endforeach()
+  list(REMOVE_DUPLICATES files)
+  set(${FILES_VAR} "${files}" PARENT_SCOPE)
+  set(${RULES_VAR} "${rules}" PARENT_SCOPE)
+endfunction()
+
+# Report the files and the programs of the project that a compiler's options in ARGN name.
+function(_targets_option_inputs OUT_VAR)
+  set(found "")
+  foreach(option IN LISTS ARGN)
+    string(REGEX MATCHALL "[$]<TARGET_FILE:[^<>]+>" programs "${option}")
+    foreach(program IN LISTS programs)
+      string(REGEX REPLACE "^[$]<TARGET_FILE:(.*)>$" "\\1" program "${program}")
+      list(APPEND found "${program}")
+    endforeach()
+    string(REGEX REPLACE "^.*=" "" path "${option}")
+    foreach(root IN ITEMS "${CMAKE_SOURCE_DIR}" "${CMAKE_BINARY_DIR}")
+      cmake_path(IS_PREFIX root "${path}" NORMALIZE inside)
+      if(inside AND EXISTS "${path}" AND NOT IS_DIRECTORY "${path}")
+        list(APPEND found "${path}")
+      endif()
+    endforeach()
+  endforeach()
+  list(REMOVE_DUPLICATES found)
+  set(${OUT_VAR} "${found}" PARENT_SCOPE)
+endfunction()
+
+# Create the library ITEM from files below ROOT that the rule RULE makes. ARGN goes on like a
+# cpp_library() call. The settings of the project apply, except for the ones that report
+# problems: nobody can fix generated code.
+function(_targets_generated_library RULE ITEM ROOT)
+  set(TARGETS_LEGACY_KEYWORDS OFF)
+  set(TARGETS_INCLUDE_CHECKS OFF)
+  set(_targets_rule "${RULE}")
+  cpp_target(TYPE LIBRARY TARGET "${ITEM}" SOURCE_DIR "${ROOT}" HEADER_DIR "${ROOT}"
+    WARNINGS default NO_WERROR ${ARGN})
+endfunction()
+
+# Add the commands of such a rule. ARGN is a genrule() call without its TARGET. made_files is set
+# in the calling function.
 function(_targets_generate CONTEXT ITEM)
   cmake_parse_arguments(PARSE_ARGV 2 g "" "WORKING_DIRECTORY"
     "TOOL;INPUTS;FOR_EACH;OUTPUTS;BYPRODUCTS;ARGUMENTS;ENVIRONMENT")
