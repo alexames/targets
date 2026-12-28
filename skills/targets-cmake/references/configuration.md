@@ -42,7 +42,7 @@ A switch stands alone, or takes `ON` or `OFF`. All are optional.
 | `REPRODUCIBLE` | off | Same sources, same bytes, in any folder |
 | `COMPILER_CACHE <OFF\|AUTO\|REQUIRED>` | off | ccache or sccache. Needs Ninja or Makefiles. |
 | `CODEGEN_CACHE <dir\|OFF>` | a folder of the user | For `genrule(CACHEABLE)` |
-| `TESTING` | off | Needed for `cpp_test()`. `-DBUILD_TESTING=OFF` leaves out the tests. `TESTING ${PROJECT_IS_TOP_LEVEL}` leaves them out where another project embeds this one. |
+| `TESTING` | off | Needed for `cpp_test()`. `-DBUILD_TESTING=OFF` leaves out the tests. `TESTING ${PROJECT_IS_TOP_LEVEL}` leaves them out where another project embeds this one (from CMake 3.21 on). |
 | `TEST_FRAMEWORK <gtest\|catch2\|doctest\|none>` | `gtest` | |
 | `INCLUDE_CHECKS` | on | Leave it on |
 | `STAGE_RUNTIME_DLLS`, `IDE_FOLDERS`, `EDIT_AND_CONTINUE` | on | |
@@ -53,11 +53,11 @@ A switch stands alone, or takes `ON` or `OFF`. All are optional.
 - `cmake -DTARGETS_<SETTING>=<value>` overrides it for one build directory, for example
   `-DTARGETS_SANITIZERS=address`. Prefer this to a change of the file for an experiment. It works for the
   compiling settings, `COMPILER_CACHE`, `CODEGEN_CACHE`, `HEADER_DIR`, `INCLUDE_CHECKS`,
-  `STAGE_RUNTIME_DLLS` and `TEST_FRAMEWORK`. `set()` in a `CMakeLists.txt` does not do the same, because
-  only the cache counts.
+  `STAGE_RUNTIME_DLLS` and `TEST_FRAMEWORK`. It is for the command line and presets. In a `CMakeLists.txt`,
+  use `targets_configure()`.
 - The call belongs into the `CMakeLists.txt`, not into a function, and in front of the first rule.
 - A project that is embedded in another one keeps its own settings.
-- All lists accept platform keywords.
+- All lists accept platform keywords, but not in the values of `-DTARGETS_<SETTING>`.
 
 ## Tests
 

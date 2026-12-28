@@ -23,6 +23,10 @@
 | builds with MSVC and ccache, and removes `/Zi` from the flags for Debug | add `/Z7` there if you want debug information. It is no longer added by itself, but replaces `/Zi`. |
 | embeds another project that uses Targets | call `targets_configure()` in that project if it needs settings. It does not get yours. |
 | calls `targets_configure()` after a rule | move the call in front of the first rule. A warning names the rules that miss its settings. |
+| has mistakes that went unnoticed | correct them where CMake stops now: a file under `DATA` that does not exist, a word in a list that is almost the name of an argument, such as `DEPENDENCY`, a `SOURCE_ROOT` without a folder, and unknown arguments of `find_targets()`. |
+| has a relative `NAMESPACE_ROOT` | check the labels. It starts at the `CMakeLists.txt` now, and used to have no effect. |
+| calls `targets_import_all()` with a folder | leave the folder out, or call `import_all(<folder>)`. It used to be ignored. |
+| makes an alias for an `embed_binary()` or `flatbuffer_cpp_library()` | remove it if it is the [label](API.md#labels-and-directories) of the library, such as `Engine::Assets::Images`. The rules make that one themselves now. |
 | calls `targets_split_visibility(EXECUTABLE ...)` with `PRIVATE` | leave out the word there, too. |
 | calls `targets_deploy_claude_skills()` | call [`targets_deploy_skills()`](API.md#targets_deploy_skills), which knows more agents. |
 
@@ -71,6 +75,8 @@ The schema rules and `embed_binary()` work the same way now:
 - `INSTALL` on a program also installs its `DATA` and the shared libraries that it needs. Programs with
   different files of one name cannot share `bin`. Remove `INSTALL` there, and give each a folder with
   `targets_package(BINARIES INTO <folder> <program> ...)`.
+- A library with `INSTALL` or `EXPORT` cannot be in a `targets_package()` of another name as well. Remove
+  the word from the rule.
 - What `INSTALL` and `EXPORT` install has the components `Runtime` and `Development`, unless the project
   sets `CMAKE_INSTALL_DEFAULT_COMPONENT_NAME`.
 - The config finds external packages by itself. Remove `find_dependency()` calls that you added, or
@@ -80,6 +86,8 @@ The schema rules and `embed_binary()` work the same way now:
 - `targets_package_files()` stops if the package does not exist, or a file.
 - Archives hold every component of their packages, also one that only `targets_package_files(COMPONENT)`
   names.
+- `targets_distribution()` turns `CPACK_VERBATIM_VARIABLES` on. Write `\\\\` in the value of a `CPACK_*`
+  variable as `\\`, or set it to `OFF` before the call.
 - `EXPORT_NAME` is all that follows the name of the package, as in `Engine::mixer`. It used to replace the
   last part of the label. The former names still work.
 - `RUNTIME_DEPENDENCIES AUTO` takes the runtime library of Visual C++ from the folder that Visual Studio
@@ -215,6 +223,30 @@ A build that worked before may now report includes. Usually a dependency was mis
 worked because another target brought the headers along. `targets_configure(INCLUDE_CHECKS OFF)` puts
 this off.
 
+The rules differ from the commands of CMake in these points:
+
+- Each target has a C++ standard, 23 unless the project chooses another one, and does without the extensions
+  of the compiler. `set(CMAKE_CXX_EXTENSIONS ON)` ahead of the rules allows them.
+- A library is static unless it says `SHARED`. `BUILD_SHARED_LIBS` has no effect. For an option of the
+  project, put the word into a variable: `cpp_library(TARGET Parser ${kind} ...)`.
+- For the include checks, a header that `configure_file()` writes is a file like any other. List it with its
+  full path, and its folder as an include directory:
+
+  ```cmake
+  configure_file(config.h.in config.h)
+  cpp_library(
+      TARGET Parser
+      SOURCES
+          PUBLIC  parser/parser.h "${CMAKE_CURRENT_BINARY_DIR}/config.h"
+          PRIVATE parser.cpp
+      INCLUDES
+          PUBLIC "${CMAKE_CURRENT_BINARY_DIR}"
+  )
+  ```
+
+- In a package, a library has the name of its label, such as `MyProject::Core::Parser`. If other projects
+  know it as `MyProject::Parser`, keep that name with `PROPERTIES EXPORT_NAME Parser`.
+
 ## From Bazel
 
 | Bazel | Targets |
@@ -239,6 +271,13 @@ this off.
 | `bazel build //...`, `bazel test //...` | `cmake --build build`, `ctest --test-dir build` |
 | `--disk_cache`, `--remote_cache` | [ccache or sccache](API.md#targets_enable_compiler_cache), and [`genrule(CACHEABLE)`](GENERATED_FILES.md#sharing-results-between-checkouts) |
 
+- Includes start at the top of the workspace in Bazel, and at the `HEADER_DIR` of a library in Targets. To
+  keep the lines `#include "audio/mixer.h"` and the directories as they are, write
+  `targets_configure(SOURCE_ROOT . HEADER_DIR "${CMAKE_CURRENT_SOURCE_DIR}")` in the top-level file, and name
+  the headers from there: `SOURCES PUBLIC audio/mixer.h PRIVATE mixer.cpp` in `audio/CMakeLists.txt`.
+- `data` keeps its folders in Bazel. `DATA testdata/a.txt` puts `a.txt` beside the program. For another folder,
+  use [`targets_resources(DESTINATION audio/testdata)`](API.md#targets_resources).
+- The name of a target is unique in the whole build, not only in its directory.
 - `visibility` has no counterpart. Every target can depend on every other.
 - A target can include the headers of its direct dependencies only, as with `layering_check`.
 - Tools run in a private folder, not in a sandbox. Tests run in a folder with their `DATA`.

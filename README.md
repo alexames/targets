@@ -246,8 +246,8 @@ Makefiles, because Visual Studio and Xcode do not run compiler launchers. A
 **Generated files** are cached in the same way with `genrule(CACHEABLE)`.
 
 **Reproducible builds.** With [`REPRODUCIBLE`](docs/API.md#reproducible-builds), the same sources give the
-same programs, byte for byte, in whatever folder you build them with the same compiler. Debug builds of
-MSVC are not covered.
+same programs, byte for byte, in whatever folder you build them with the same compiler. Debug builds are
+not covered.
 
 ## Coding agents
 
@@ -269,11 +269,12 @@ Copilot, Cursor and others read. Install it in one of these ways:
   [requirements](docs/API.md#requirements)
 - [Generating files](docs/GENERATED_FILES.md): `genrule()`, from a first script to rules of your own
 - [Migration](docs/MIGRATION.md): from plain CMake, from Bazel, and from older versions of Targets
-- [Examples](examples/): a small project for each feature
+- [Examples](https://github.com/alexames/targets/tree/main/examples): a small project for each feature
 
 ## Contributing
 
-Issues and pull requests are welcome. [CONTRIBUTING.md](CONTRIBUTING.md) describes how to build and
-test.
+Issues and pull requests are welcome.
+[CONTRIBUTING.md](https://github.com/alexames/targets/blob/main/CONTRIBUTING.md) describes how to build
+and test.
 
 Targets is available under the [MIT License](LICENSE).

@@ -61,7 +61,7 @@ two generated `.cpp` files, and everything that links `Names` can include `color
 | `BYPRODUCTS <file>...` | Further outputs, such as a listing, that the placeholders `<OUTPUT>` and `<OUTPUTS>` leave out. |
 | `ARGUMENTS <argument>...` | The command line of the tool, with [placeholders](#placeholders). |
 | `ENVIRONMENT <NAME=value>...` | Environment variables for the tool. |
-| `WORKING_DIRECTORY <folder>` | Where the tool runs. Default: the build directory of the `CMakeLists.txt`. |
+| `WORKING_DIRECTORY <folder>` | Where the tool runs, relative to the build directory of the `CMakeLists.txt`, which is the default. |
 | `CACHEABLE` | [Share the results](#sharing-results-between-checkouts) between checkouts. |
 | `LOCAL` | Run the tool [in place](#tools-that-find-their-own-inputs) and with your environment. |
 | `DEPFILE` | The tool writes down what it read. Needs `LOCAL`. |
@@ -107,6 +107,10 @@ Relative names are in the build directory that belongs to the `CMakeLists.txt`. 
 all of its outputs and nothing else. With `FOR_EACH`, use placeholders to give the outputs of each
 file their own names.
 
+Every run of a `FOR_EACH` rule gets its own copies of all `INPUTS`. If hundreds of files need hundreds
+of inputs, let one run of the tool process them all: list everything under `INPUTS`, and every result
+under `OUTPUTS`.
+
 Visual Studio and Ninja Multi-Config build all configurations in one folder. If a file is not the same
 in each of them, put the configuration into its name, as in `OUTPUTS $<CONFIG>/shaders.bin`. Otherwise
 the rule makes it again whenever you switch.
@@ -145,6 +149,9 @@ genrule(
     <OUTPUT>
 )
 ```
+
+In quotes, an argument can have spaces and semicolons, and it can be empty. There is no shell, so
+characters such as `*`, `|` and `$` have no special meaning.
 
 Generator expressions work as well. An argument with one is split at semicolons and dropped if
 it is empty, as with `COMMAND_EXPAND_LISTS`. An unknown word in capitals between angle brackets is
@@ -185,8 +192,8 @@ cpp_binary(TARGET Reader SOURCES reader.cpp DATA Pages)
 
 The folder belongs to the rule, and no other rule can write there. A file that the tool no longer makes
 is removed. Files that something else has put there stay. Empty folders are not kept, and a link to a
-folder is an error. If you delete a file in there by hand, it comes back when the rule runs the next
-time, or after you delete the whole folder.
+folder is an error. If you delete a file or the folder by hand, it comes back when the rule runs the
+next time: after an edit of an input, or after the target `clean`.
 
 Such a rule can be used under `DATA` and `INPUTS`, but not under `SOURCES`: the build has to know the
 names of source files before it runs any tool.
@@ -213,7 +220,8 @@ genrule(
 `LOCAL` runs the tool in place. It can then read any file, and it gets the environment of the build,
 so take care that it does not depend on something that the rule does not declare. Use `LOCAL`
 without `DEPFILE` for a tool that needs a license server, an SDK that is found through variables, or
-the like.
+the like. With `OUTPUT_DIRECTORIES`, let nothing else write into the folder while the tool runs. The
+rule could not tell those files from the results.
 
 ## Sharing results between checkouts
 
@@ -232,8 +240,10 @@ looking up its result. Use it for tools whose result depends only on the rule:
 - The cache compares the contents of the tool, its script, the inputs, and the libraries beside
   the tool, together with the arguments and `ENVIRONMENT`. Libraries that the project builds count
   too. List any other file that the tool loads under `INPUTS`.
-- Paths of the checkout and the build directory do not matter, because the tool never sees them.
-- Do not use it for a tool that asks a server or puts the date into its result.
+- Paths of the checkout and the build directory do not matter, because the tool gets relative ones.
+- Do not use it for a tool that asks a server, or puts the date or its working directory into the
+  result. A compiler does the latter in debug information. The working directory is below the build
+  directory.
 
 | Cache of | is in |
 | --- | --- |
@@ -256,7 +266,8 @@ Unless it is `LOCAL`, the tool runs in a private folder below the build director
   tool are translated back, so that your editor finds the file.
 - All inputs have the same time, 1980-01-02. The locale is `C` and the time zone UTC.
 - `PATH` holds the folder of the tool and those of the system. Variables of your shell are not
-  passed on, and a Python script does not find packages from `pip install --user`.
+  passed on, `PATH` and `LD_LIBRARY_PATH` included. A Python script does not find packages from
+  `pip install --user`.
 - Afterwards the declared outputs move to their place. A missing or an unexpected file is an error.
 
 This catches mistakes. It is no protection from a hostile tool, which can still use absolute
@@ -272,6 +283,7 @@ can find things there that the rule does not declare.
 | `the tool did not make ...` | Check that the tool gets `<OUTPUT>`, and writes where it says. |
 | `makes ..., and so does ...` | Two inputs have the same stem. Add `<DIRECTORY>` or `<NAME>` to `OUTPUTS`. |
 | `no rule of that name so far` | Move the `genrule()` above the call that uses it, or write the label of a rule in another directory. |
+| `failed with exit status ...`, namely 127, 9009 or 0xc0000135 | The tool, or a shared library that it needs, is not in a folder that it [can see](#what-the-tool-can-see). Put them into one folder, set the variable under `ENVIRONMENT`, or use `LOCAL`. |
 | The compiler does not find a generated header | List the rule under `SOURCES` of the library that offers the header, and depend on that library. |
 
 Build with `cmake --build build --verbose` to see each command. The file that it names, below
@@ -285,7 +297,9 @@ Build with `cmake --build build --verbose` to see each command. The file that it
 | [`protobuf_cpp_library()`, `grpc_cpp_library()`](API.md#protobuf_cpp_library--grpc_cpp_library) | A library from `.proto` files |
 | [`embed_binary()`](API.md#embed_binary) | A library that holds the contents of files |
 
-They run their tools like a `genrule()`, and accept the names of rules among their files:
+They run their tools like a `genrule()`, and accept the names of rules among their files. Only the
+folders in which your shell finds shared libraries are passed on, for a `protoc` or `flatc` that needs
+them:
 
 ```cmake
 genrule(
@@ -346,7 +360,8 @@ The rules find files where the function is called, so name the script by its ful
 | --- | --- |
 | `COMMAND <tool> <argument>...` | `TOOL` and `ARGUMENTS` |
 | `DEPENDS` | `INPUTS` |
-| `OUTPUT`, `BYPRODUCTS`, `DEPFILE`, `WORKING_DIRECTORY` | The same words, with `OUTPUTS` |
+| `OUTPUT`, `BYPRODUCTS`, `WORKING_DIRECTORY` | `OUTPUTS`, `BYPRODUCTS`, `WORKING_DIRECTORY` |
+| `DEPFILE <file>` | `LOCAL DEPFILE`, and `<DEPFILE>` among the `ARGUMENTS` for the name of the file |
 | `COMMENT`, `VERBATIM` | Always set |
 | `COMMAND_EXPAND_LISTS` | Always on for arguments with generator expressions |
 | `add_custom_target(x ALL)` | `ALL` |

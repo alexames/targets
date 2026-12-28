@@ -68,6 +68,16 @@ class Documents(unittest.TestCase):
                     if anchor:
                         self.assertIn(anchor, anchors(target))
 
+    def test_installed_documents_link_to_installed_files(self):
+        installed = {"README.md", "CHANGELOG.md", "LICENSE", "docs", "skills"}  # See the top CMakeLists.txt
+        for document in DOCUMENTS:
+            if document.relative_to(REPOSITORY).parts[0] not in installed:
+                continue
+            for link in links(document):
+                target = (document.parent / link).resolve() if link[0] != "#" else document
+                with self.subTest(document=document.name, link=link):
+                    self.assertIn(target.relative_to(REPOSITORY).parts[0].partition("#")[0], installed)
+
     def test_signatures_list_every_argument(self):
         signatures = {}
         for _, language, code, _ in blocks(API):

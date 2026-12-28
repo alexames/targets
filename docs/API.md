@@ -98,7 +98,7 @@ cpp_library(
 | `STATIC`, `SHARED`, `OBJECT`, `INTERFACE` | The kind of library. Default: `STATIC`. An `INTERFACE` library has nothing to compile and no `PRIVATE` part. |
 | `SOURCES` | All files of the library, headers too. `PUBLIC` files are for others to include, `PRIVATE` ones are its own. See [files](#files-of-a-target). |
 | `DEPENDENCIES` | Libraries to link: names, [labels](#labels-and-directories) and targets of packages. `PUBLIC` for those that a `PUBLIC` header includes. |
-| `DATA` | Files, folders and [rules](GENERATED_FILES.md) that programs need when they run. They are copied beside the library and [kept up to date](#targets_resources), and do not follow the library to the programs that link it, neither in the build nor in a package. What a program reads belongs into its own `DATA`. |
+| `DATA` | Files, folders and [rules](GENERATED_FILES.md) that programs need when they run. They are copied beside the library and [kept up to date](#targets_resources), and do not follow the library to the programs that link it, neither in the build nor in a package. What a program reads belongs into its own `DATA`. An `OBJECT` or `INTERFACE` library cannot have any. |
 
 | How to compile it | |
 | --- | --- |
@@ -119,7 +119,7 @@ cpp_library(
 | `INSTALL`, `EXPORT` | See [installing](#installing--exporting-libraries). |
 | `EXPORT_HEADER`, `WINDOWS_EXPORT_ALL_SYMBOLS` | How a [shared library](#shared-libraries-on-windows) offers its symbols. |
 | `VERSION`, `SOVERSION` | Versions in the file name of a shared library. |
-| `NAMESPACE_ROOT` | Where the [label](#labels-and-directories) starts. Default: `SOURCE_ROOT` of the project. |
+| `NAMESPACE_ROOT` | Where the [label](#labels-and-directories) starts, relative to the `CMakeLists.txt`. Default: `SOURCE_ROOT` of the project. |
 | `FOLDER` | Folder in an IDE. Default: that of the label. |
 | `PROPERTIES` | Any other properties of a CMake target. A value can be empty or a list: `PREFIX ""`. |
 
@@ -174,8 +174,11 @@ The arguments mean the same as for [`cpp_library()`](#cpp_library), with these d
 - **Lists are plain**, without `PUBLIC` and `PRIVATE`. Nobody links a program, so there is nobody to
   hide something from.
 - All files are relative to `SOURCE_DIR`, headers too.
-- `DATA` is copied beside the program. It finds the files by their relative names when it is started
-  in its own folder.
+- `DATA` is copied beside the program, where it finds the files when it is started in its own folder. Only
+  the last part of a path counts: `config/settings.json` becomes `settings.json`, and the folder
+  `assets/sounds` becomes `sounds`. [`targets_resources()`](#targets_resources) can use other folders.
+- For a plugin that the program loads, or another program that it starts, write
+  `DATA $<TARGET_FILE:Plugin>`.
 - `WORKING_DIRECTORY` and `COMMAND_ARGUMENTS` are for the debugger of Visual Studio. The default is the
   folder of the program, as in other IDEs. The arguments are one text: `"--level 3"`.
 
@@ -221,10 +224,13 @@ A test is a program that CTest runs: `ctest --test-dir build -C Release`, or
 | `LABELS` | Labels for `ctest -L`. |
 | `ARGS` | The command line for CTest. |
 | `ALLOW_NO_TESTS` | A program without a single Google Test case fails, unless you allow it. |
-| `WORKING_DIRECTORY` | Default: a folder of its own that holds the program and its `DATA`. |
+| `WORKING_DIRECTORY` | Default: a folder of its own that holds the program and its `DATA`. A relative path names a folder beside the `CMakeLists.txt`, or else one in the build directory, which is also what `.` stands for. |
 
 The framework comes from a package such as `gtest` in vcpkg. Targets never downloads it. With Google
 Test, each `TEST()` is a test of CTest. With the others, the program is one test.
+
+CTest tells tests apart by their names alone. If two programs have a test of the same name, both run in
+the folder and with the settings of one of them, and a warning says so.
 
 ## Files
 
@@ -401,8 +407,8 @@ name. The contents become a C++ array, which compilers digest slowly if it has m
 
 ### `targets_resources()`
 
-Copy files beside a program or library. `DATA` does this in the rule itself. This function puts them
-into another folder, or adds them to a target that no rule made.
+Copy files beside a program, or beside a static or shared library. `DATA` does this in the rule itself.
+This function puts them into another folder, or adds them to a target that no rule made.
 
 ```cmake
 targets_resources(
@@ -415,12 +421,15 @@ targets_resources(
 
 - Each file and folder keeps its name below `DESTINATION`, a folder beside the program. The files of
   a [rule](GENERATED_FILES.md) keep their folders, too.
+- `$<TARGET_FILE:Plugin>` stands for the program or shared library that the target `Plugin` makes. It is
+  built first.
+- A file or folder that does not exist is an error, unless a rule before this one makes it.
 - The build copies what has changed, on either side: a file that a test overwrote is restored. A
   copy whose original or entry is gone is removed. Files outside of the build directory never are.
 - Two different files for the same place are an error, also when they belong to two programs in one
   folder. Such programs can share a file.
-- A folder is copied without the build directory, if that is in there. A link to another folder in it
-  is an error: list that folder as well.
+- A folder is copied without the build directory, if that is in there. A link in it that leads to another
+  folder, or nowhere, is an error. List the other folder as well.
 - With `BUILD_TESTING=OFF`, a call for a `cpp_test()` does nothing.
 
 ## Projects
@@ -508,7 +517,7 @@ Every setting is optional. A switch stands alone, or takes `ON` or `OFF`.
 
 | Testing | Default | |
 | --- | --- | --- |
-| `TESTING` | off | Enables CTest, and tests unless `-DBUILD_TESTING=OFF` is given. `OFF` leaves out the tests of this project in any case, as `TESTING ${PROJECT_IS_TOP_LEVEL}` does where another project embeds it (from CMake 3.21 on). |
+| `TESTING` | off | Enables CTest, and tests unless `-DBUILD_TESTING=OFF` is given. `OFF` leaves out the tests of this project, and of those that it embeds, in any case. `TESTING ${PROJECT_IS_TOP_LEVEL}` does that where another project embeds this one (from CMake 3.21 on). |
 | `TEST_FRAMEWORK` | `gtest` | |
 | `TEST_DISCOVERY` | that of CMake | When the cases of Google Test are listed. |
 
@@ -522,12 +531,15 @@ The first of these that names a value decides:
 2. `TARGETS_<setting>` in the cache, for one build directory and every project in it:
    `cmake -DTARGETS_WERROR=ON -DTARGETS_SANITIZERS=address`, or `cacheVariables` of a preset. This
    works for the compiling settings and for `COMPILER_CACHE`, `CODEGEN_CACHE`, `HEADER_DIR`,
-   `INCLUDE_CHECKS`, `STAGE_RUNTIME_DLLS` and `TEST_FRAMEWORK`. Two have older names,
-   `TARGETS_MSVC_EDIT_AND_CONTINUE` and `TARGETS_TESTING_FRAMEWORK`.
+   `INCLUDE_CHECKS`, `STAGE_RUNTIME_DLLS` and `TEST_FRAMEWORK`. An empty value counts as none, and
+   platform keywords have no meaning in there. `COMPILER_CACHE` needs a project that calls
+   `targets_configure()`. The older names `TARGETS_MSVC_EDIT_AND_CONTINUE` and
+   `TARGETS_TESTING_FRAMEWORK` still work.
 3. `targets_configure()` of the enclosing `project()`. A project that you embed keeps its own
    settings and does not see yours. The call has to be in the `CMakeLists.txt` or in a macro, because
    its settings end with a function.
-4. A `TARGETS_DEFAULT_<setting>` variable, then the default above.
+4. A variable `TARGETS_DEFAULT_<setting>`, for the settings of point 2 but `COMPILER_CACHE`. Then the
+   default above.
 
 ### Labels and directories
 
@@ -548,7 +560,7 @@ keeps its labels when another one embeds it.
 
 | Function | |
 | --- | --- |
-| `targets_import_all()` | Import every directory below `SOURCE_ROOT` that has a `CMakeLists.txt`. This is what most projects need. |
+| `targets_import_all()` | Import every directory below `SOURCE_ROOT` that has a `CMakeLists.txt`, except for build directories. This is what most projects need. |
 | `import_all(<dir>)` | The same for a directory in there. |
 | `import_subdirectory(<dir>)` | Import one directory, relative to `SOURCE_ROOT`, unless that has happened. |
 | `import_dependencies(<target> "<label>;...")` | Import what these labels name. The rules call it for you. |
@@ -595,7 +607,7 @@ It fills `CMAKE_C_COMPILER_LAUNCHER` and `CMAKE_CXX_COMPILER_LAUNCHER`, which CM
 target when the target is created. So call it **before** the rules, in the top-level `CMakeLists.txt`.
 
 **Sharing between checkouts.** The launcher carries the settings, so a fresh checkout needs no
-setup: `ccache base_dir=<dir> hash_dir=false`, or the same through `cmake -E env` for ccache
+setup: `ccache base_dir=<dir> hash_dir=false ...`, or the same through `cmake -E env` for ccache
 before 4.8. Two checkouts share entries when each has its build directory in the same place relative
 to its sources, such as `build/` inside each. A debug build served from the cache can name the
 directory of the compile that filled it.
@@ -753,15 +765,17 @@ reason. So Targets checks every `#include` of a file in the project:
 - A library that no rule made, from `add_library()` or a package, declares its headers with its
   include directories. A target may also get it from its dependencies, as in plain CMake. Headers
   outside the project are not checked, and neither are those of packages in the build tree, below a
-  folder `_deps` or `vcpkg_installed`.
+  folder `_deps` or `vcpkg_installed`. But a file of the project that names one by its path, as in
+  `#include "../shared/log.h"`, has to declare it.
 - A header that is declared for another platform is accepted in the code for that platform.
 - A name stands for the file that the compiler finds first. So it is an error if an undeclared file
   hides a declared one, or if two dependencies declare the same name.
 
 A violation is an error that names the file, the line, and the target to depend on. The check has
 two parts. Before a target compiles, a scan reads its files and reports every include that breaks a
-rule, also in inactive `#if` branches. Then a compiler launcher follows each compile, which finds
-names that a macro puts together. This second part needs Ninja, or Makefiles with GCC or Clang. **All
+rule, also in inactive `#if` branches. Then a compiler launcher follows each compile of C, C++ and
+Objective-C, which finds names that a macro puts together. This second part needs Ninja, or Makefiles
+with GCC or Clang. **All
 other builds rely on the scan**: those of Visual Studio, Xcode, NMake and clang-cl, and those with
 several configurations before CMake 3.25.
 
@@ -882,25 +896,35 @@ every configuration except Debug.
   objects (`/Z7`), and archives and links with `/Brepro`, without incremental linking.
 - GCC and Clang compile with `-ffile-prefix-map` and warn about `__DATE__` and `__TIME__`, as MSVC
   does. Archives carry no times or user ids, and build-tree run paths are relative.
+- This applies to C, C++, Objective-C and assembler, except for that of MASM.
 
 `__FILE__` and debug information have short paths: `./src/a.cpp` for a file of the source tree, and
-`generated/a.h` for one of the build tree, or `.\_build\generated\a.h` with MSVC. Start a debugger at the
-top of the source tree, or tell it where that is. In gdb, this is `set substitute-path . /path/to/checkout`,
-and in lldb `settings set target.source-map . /path/to/checkout`. On macOS, programs also name their
-objects relative to the build directory. `dsymutil --oso-prepend-path <build-dir> <program>` collects the
-debug information from there.
+`generated/a.h` for one of the build tree. MSVC writes backslashes, and `__FILE__` of Clang is
+`src/a.cpp`. A header outside both trees keeps its path, unless it is close enough for a relative one,
+such as `../shared/a.h`.
 
-These files still depend on the folder, or on the time:
+**Debugging such a program.** Start the debugger at the top of the source tree, or tell it where that is.
+In gdb, this is `set substitute-path . /path/to/checkout`, and in lldb
+`settings set target.source-map . /path/to/checkout`.
+
+- On Windows, a program or DLL names its `.pdb` file without a folder, so a debugger looks for the file
+  beside it. For a DLL that was copied beside a program, add the folder where the build makes the DLL to
+  the symbol paths.
+- On macOS, programs also name their objects relative to the build directory.
+  `dsymutil --oso-prepend-path <build-dir> <program>` collects the debug information from there.
+
+These files still depend on the folder, on the time or on the computer:
 
 | With | |
 | --- | --- |
 | `LTO` | Objects and static libraries, and with Clang also programs. With GCC, the debug information of a program, if a compiler cache has objects of another checkout for it. |
-| `SANITIZERS address` | Everything, with GCC and Clang. |
-| `PRECOMPILE_HEADERS` | The precompiled header, and with MSVC also objects and static libraries. |
+| `SANITIZERS` | Everything, with GCC and Clang. |
+| `PRECOMPILE_HEADERS` | The precompiled header, and with MSVC also objects, static libraries and import libraries. |
 | `UNITY_BUILD`, before CMake 4.0 | Objects and static libraries with MSVC. Debug information with Clang. |
-| MSVC | `.pdb` files. Everything, if the path of the source folder begins with that of the build folder, such as `engine-src` and `engine`. |
-
-A header outside both trees, for example of an installed package, keeps its path in `__FILE__`.
+| MSVC | `.pdb` files. Objects and static libraries with debug information, between a build with a compiler cache and one without. With the NMake generator everything, if the path of a folder has a space. |
+| MASM | Objects and static libraries |
+| A shared library that is ready-made in the source tree | On Linux and macOS, the programs that link it, in the build directory. Installed ones are the same. |
+| macOS | Static libraries, which hold the ids of the user who made them. |
 
 ### Build output locations
 
@@ -972,9 +996,13 @@ install a target in the same way:
 - **`EXPORT <set>`** implies `INSTALL` and names the export set. It is `<Project>Targets` by default.
   A project has one config for all of its sets. A program is only exported with `EXPORT`.
 - A rule counts from its call on, like `install()` itself: an `install(CODE)` after it finds the file. What
-  `target_*` commands and `targets_resources()` add to the target later is part of the package, too.
+  `target_*` commands and `targets_resources()` add to the target later is part of the package, too. Public
+  headers are the exception. They have to be in `SOURCES`.
+- A symbolic link is installed as the file that it leads to. Those of shared libraries, such as
+  `libmixer.so`, stay links.
 - An embedded project installs its package along with yours. `add_subdirectory(engine EXCLUDE_FROM_ALL)`
-  leaves it out, except for the shared libraries that your programs need.
+  leaves it out, except for the shared libraries that your programs need. If an installed library of yours
+  links one of its libraries, whoever uses yours has to get that package from somewhere else.
 - Two programs whose `DATA` has different files of the same name cannot share `bin`. `INTO` in
   `targets_package()` gives each its own folder.
 
@@ -1048,15 +1076,16 @@ targets_package(
 | `COMPATIBILITY` | The requests that the version satisfies, as for CMake's `write_basic_package_version_file()`. Default: `SameMinorVersion` before 1.0, when a minor version may break its users, and `SameMajorVersion` from then on. |
 | `LICENSE`, `README` | Go to `share/<NAME>`, and into the archives. |
 | `ARCHIVES` | The [CPack generators](https://cmake.org/cmake/help/latest/manual/cpack-generators.7.html) that `cpack` uses, such as `ZIP`, `TGZ`, `DEB` or `NSIS`. One package of a build can have it. Without effect if another project embeds this one. `DEB` needs `CPACK_PACKAGE_CONTACT`, the person who maintains the package. |
-| `RUNTIME_DEPENDENCIES AUTO` | Also install the shared libraries of other packages that the programs need, except for those of the system. On Windows, this includes the runtime library of Visual C++, which not every computer has. It needs CMake 3.21 and a build for the same system. `RUNTIME_SEARCH_DIRS` helps to find the files, and `RUNTIME_EXCLUDE_REGEXES` leaves some out by their name or path. Check that you may redistribute them. |
-| `RUNTIME_COMPONENT`, `DEVELOPMENT_COMPONENT` | Other names for the components `Runtime` and `Development`. `cmake --install build --component Runtime` leaves out what only developers need. |
+| `RUNTIME_DEPENDENCIES AUTO` | Also install the shared libraries of other packages that the programs need, except for those of the system. On Windows, this includes the runtime library of Visual C++, which not every computer has. It needs CMake 3.21 and a build for the same system. `RUNTIME_SEARCH_DIRS` helps to find the files, and `RUNTIME_EXCLUDE_REGEXES` leaves some out by their name or path. On macOS, a program goes on to use a library with an absolute install name, such as one of Homebrew, from its original place. Check that you may redistribute them. |
+| `RUNTIME_COMPONENT`, `DEVELOPMENT_COMPONENT` | Other names for the components `Runtime` and `Development`. `cmake --install build --component Runtime` leaves out what only developers need. An archive holds everything of the build that has the components of its package, so give each package its own if they should not travel together. |
 | `SYMBOLS_COMPONENT` | A component for the `.pdb` files of MSVC, which are left out otherwise. |
 
-All lists accept [platform keywords](#platform-conditional-entries). Scripts stay executable on Linux and
-macOS.
+All lists accept [platform keywords](#platform-conditional-entries). On Linux and macOS, scripts stay
+executable under `PROGRAMS` and `DIRECTORIES` and as `DATA`, but not under `FILES`.
 
 Several calls with one `NAME` describe a package together, and so do rules with `INSTALL` or `EXPORT` in the
-project of that name. For example, the libraries can have `INSTALL`, and a call adds data and archives.
+project of that name. For example, the libraries can have `INSTALL`, and a call adds data and archives, or
+nothing but `DEPENDENCIES` or `COMPATIBILITY`.
 
 Everything is an ordinary `install()` rule, so further ones can stand beside it. Give them one of the
 components, because an archive holds only what has a component of its package.
@@ -1105,8 +1134,8 @@ targets_distribution(
 
 | Argument | |
 | --- | --- |
-| `PACKAGES` | The packages to include, with all of their components but the symbols. Default: everything that the build installs. |
-| `COMPONENTS` | A choice of components instead. Packages that share the name of a component travel together. |
+| `PACKAGES` | The packages to include, with all of their components but the symbols. Another package whose components have the same names comes along. Default: everything that the build installs. |
+| `COMPONENTS` | A choice of components instead. Something has to be installed with each of them. |
 | `GENERATORS` | As `ARCHIVES` above. CMake stops if the tool for `NSIS`, `DEB` or `RPM` is missing. |
 | `CONTACT` | The person who maintains the package, such as `"Jane Doe <jane@example.com>"`. `DEB` needs one. |
 
@@ -1223,12 +1252,15 @@ python "$tools/cmake_regenerate.py" --source-dir Source --namespace MyProject --
   out entries whose file is gone. It does not add new files, because it cannot know which target they
   belong to.
 - `cmake_regenerate.py` derives `DEPENDENCIES` from the `#include` lines. It knows the headers of
-  packages with `--vcpkg-installed <folder of the triplet>`. It keeps what it cannot judge: packages
-  that it does not know, targets of other rules, and lists with platform keywords. Check the result for
-  libraries that are linked but never included.
+  packages with `--vcpkg-installed <folder of the triplet>`. If it cannot tell which target of a package
+  has a header, it says so, and `--target-override <guess>=<target>` tells it. It keeps what it cannot
+  judge: packages that it does not know, targets of other rules, and lists with platform keywords or
+  comments. If it cannot read all files of a target, it adds dependencies and removes none. Check the
+  result for libraries that are linked but never included.
 
 Replace `--dry-run` with `--write` to change the files. Both know the C++ rules and
-`flatbuffer_cpp_library()`, and leave other calls alone.
+`flatbuffer_cpp_library()`. They leave other calls alone, calls in a function of the project, and files
+that git ignores.
 
 ## Requirements
 
@@ -1238,13 +1270,14 @@ Replace `--dry-run` with `--write` to change the files. Both know the C++ rules 
 - For some rules: Google Test, Catch2 or doctest for `cpp_test()`, and FlatBuffers, Protobuf or gRPC
   for schemas.
 
-These need a newer version of CMake, and are left out below it:
+These need a newer version of CMake:
 
-| Feature | CMake |
-| --- | --- |
-| DLLs beside programs, `RUNTIME_DEPENDENCIES AUTO` | 3.21 |
-| Finding the package of an imported target that is not named after it, for an installed library that links it | 3.21 |
-| Checking each compile with the Ninja Multi-Config generator, besides the scan | 3.25 |
+| Feature | CMake | Below that |
+| --- | --- | --- |
+| DLLs beside programs | 3.21 | is left out |
+| `RUNTIME_DEPENDENCIES AUTO` | 3.21 | is an error |
+| Finding the package of an imported target that is not named after it, for an installed library that links it | 3.21 | name the package under `DEPENDENCIES` |
+| Checking each compile with the Ninja Multi-Config generator, besides the scan | 3.25 | is left out |
 
 A copy of Targets in your repository needs its folder `tools` next to `cmake`.
 

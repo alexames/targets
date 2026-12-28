@@ -35,6 +35,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `BINARIES` also takes plugins and programs of other packages. A call can add to the package that the
   rules with `INSTALL` make (#166).
 - `targets_distribution(CONTACT)`, which `DEB` packages need.
+- `DATA` and `targets_resources` take `$<TARGET_FILE:...>`, for plugins and for programs that another one
+  starts.
 - A skill for coding agents, [`targets-cmake`](skills/targets-cmake/SKILL.md), which covers rules,
   generated files, configuration, packages and errors. It is available as a plugin of Claude Code, with
   `gh skill install`, and through `targets_deploy_skills()`, which keeps it up to date in `.claude/skills`
@@ -110,6 +112,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `targets_deploy_claude_skills()` writes the new skill and removes the two that it replaces. The
   installed copy is in `share/targets/skills`, and no longer in `share/targets/claude`.
 - A dependency that is declared later in the same file, or not at all, has a message that says so.
+- Mistakes that went unnoticed stop CMake: a file under `DATA` that does not exist, a word in a list that
+  is almost the name of an argument, such as `DEPENDENCY`, a `SOURCE_ROOT` without a folder, and unknown
+  arguments of `find_targets()`.
+- `targets_import_all()` leaves out build directories, and directories that the project adds by itself.
+- `cpp_test` warns if two programs have a Google Test case of the same name, because CTest gives both the
+  settings of one.
 - `embed_binary` reads the files during the build instead of when CMake runs, so it notices edits.
   An edit recompiles one file and nothing that includes the header (#152).
 
@@ -130,6 +138,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `NO_WERROR` and `NO_LTO` win over `CMAKE_COMPILE_WARNING_AS_ERROR` and
   `CMAKE_INTERPROCEDURAL_OPTIMIZATION`.
 - `SOVERSION` works without `VERSION`. It used to be ignored.
+- A relative `NAMESPACE_ROOT` starts at the `CMakeLists.txt`. It used to have no effect.
+- `SCAN_FOR_MODULES` works in projects whose `cmake_minimum_required()` names a version before 3.28.
+- `/utf-8`, `/W4` and `/WX` are no longer passed to the assembler of MSVC, which does not know them.
+- With Visual Studio and Ninja Multi-Config, `ctest -C <configuration>` runs the test cases of that
+  configuration. It used to take the list of the one that was built last.
+- `cpp_test(ARGS)` and `targets_test(COMMAND)` take arguments with semicolons, empty ones, and words such as
+  `COMMAND`.
+- Builds with Make and Visual Studio no longer copy the `DATA` of a target twice at the same time.
 - Cache variables with common names, such as `name`, no longer get into the results of the rules.
 - A library whose only `PRIVATE` files are not for the compiler, such as a `.natvis` file, configures.
 - `SOURCES` accepts `$<TARGET_OBJECTS:...>`, and conditions around relative paths and around several files.
@@ -160,11 +176,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `targets_validate(NO_ABSOLUTE_INSTALL_PATHS)` reports library files, too.
 - `add_subdirectory()` and FetchContent no longer add the examples, tests and installation of Targets
   to the project, and `include(Targets)` works afterwards (#172).
-- `cmake_file_sync.py` follows `git mv` for entries without quotes and into subfolders. It used to
-  remove them.
-- `cmake_regenerate.py` keeps dependencies that it cannot judge, such as targets of other rules and
-  lists with platform keywords. It leaves calls alone that need no change, and no longer breaks those
-  on one line. Both scripts know `targets_configure(HEADER_DIR ...)`.
+- `cmake_file_sync.py` follows `git mv` for entries without quotes, into subfolders, and for names with
+  letters such as é. It used to remove them.
+- `cmake_regenerate.py` keeps dependencies that it cannot judge, such as targets of other rules, lists with
+  platform keywords, and all of a target that it cannot read completely. It leaves calls alone that need no
+  change, keeps comments and the order, and no longer breaks calls on one line. It does not guess the
+  targets of a package any more.
+- Both scripts know `targets_configure(HEADER_DIR ...)`, and leave alone what only CMake can tell, calls in
+  a function of the project, and files that git ignores.
 - `targets_import_all()` and `find_targets()` find the directories of a project whose path contains
   brackets, such as `app [v2]`.
 - Platform keywords such as `WINDOWS` work in every directory that loads Targets by itself, not only
@@ -174,6 +193,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Schemas can import others from `IMPORT_DIRS`. `protobuf_cpp_library` used to refuse all of them.
 - A `flatbuffer_cpp_library` finds what the schemas of its dependencies include, also if those have a
   `SCHEMA_ROOT_DIR` of their own.
+- Schemas with a long comment no longer crash CMake, and imports in single quotes are found.
+- On Windows, a batch file as `TOOL` gets arguments with `&`, `|`, `<`, `>` and `^` as they are.
+- `ENVIRONMENT` takes names such as `ProgramFiles(x86)`.
 - `targets_test` takes names with spaces together with `DEPENDENCIES`.
 
 ## [0.15.0] - 2026-12-20
