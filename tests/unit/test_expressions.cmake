@@ -149,6 +149,13 @@ split(ALL /r "a$<${debug}:/b/>c$<${debug}:/b/>;$<${debug}:x$<IF:0,/c/,/d/>>"
   "/r/a$<${debug}:/b/>c$<${debug}:/b>;$<${debug}:/r/x$<IF:0,/c,/d>>")
 split(VALUES /r "$<IF:${debug},a/,b/>" "$<IF:${debug},/r/a,/r/b>")
 split(FILES /r "$<IF:${debug},a/,b/>" "$<${debug}:/r/a>;$<${other}:/r/b>")
+# Behind a whole condition, a slash means as little as behind each name in it.
+split(VALUES /r "$<IF:${debug},a,b/>/;$<${debug}:c;$<IF:0,d,/e>/>//"
+  "$<IF:${debug},/r/a,/r/b>;$<${debug}:/r/c>;$<${debug}:$<IF:0,/r/d,/e>>")
+split(FILES /r "$<IF:${debug},a,b/>/;$<${debug}:c;$<0:d>/>//;$<${debug}:>/"
+  "$<${debug}:/r/a>;$<${other}:/r/b>;$<${debug}:/r/c>;$<${debug}:$<0:/r/d>>")
+split(FOLDERS /r "$<IF:${debug},a,b>/;$<${debug}:/c>/" "/r/$<IF:${debug},a,b>/;$<${debug}:/c>/")
+split(ALL "" "$<IF:${debug},a,b>/;$<${debug}:c>//" "$<IF:${debug},a,b>/;$<${debug}:c>//")
 split(FOLDERS /r "a/;$<${debug}:b/;c>;$<IF:${debug},d,e/>;f$<${debug}:/g/>"
   "/r/a/;$<${debug}:/r/b/>;$<${debug}:/r/c>;$<${debug}:/r/d>;$<${other}:/r/e/>;/r/f$<${debug}:/g/>")
 split(ALL /r/s "$<${debug}:.;./;..;../>" "$<${debug}:/r/s>;$<${debug}:/r/s>;$<${debug}:/r>;$<${debug}:/r>")

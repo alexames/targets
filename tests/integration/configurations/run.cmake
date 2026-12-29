@@ -88,13 +88,14 @@ function(check_conditions tree config)
     set(expected "first made trace only close debug\n")
     set(settings made-debug)
     set(data Debug/low/sheet.txt Plugin a.txt apart/one/x.txt b.txt c.txt config.txt d.txt folder/inside.txt
-      help/topics.html level.txt lists/high/part.txt lists/low/part.txt low.txt low/part.txt)
+      help/topics.html level.txt lists/high/part.txt lists/low/part.txt low.txt low/part.txt more/low/part.txt)
     check_files("${shared}" Debug/reads.txt Plugin a.txt apart/one/x.txt config.txt low.txt part_debug.txt
       same_everywhere.txt settings_debug.txt start.html)
   else()
     set(expected "")
     set(settings kept-release)
-    set(data Release/high/sheet.txt a.txt apart/x.txt config.txt e.txt f.txt help/topics.html high/part.txt)
+    set(data Release/high/sheet.txt a.txt apart/x.txt config.txt e.txt f.txt help/topics.html high/part.txt
+      more/high/part.txt)
     check_files("${shared}" Release/reads.txt apart/x.txt config.txt high.txt page.txt part.txt
       same_everywhere.txt settings.txt start.html)
   endif()
