@@ -48,6 +48,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **Breaking:** `cpp_binary` and `cpp_test` take plain lists. `PRIVATE` is now an error there, as
+  `PUBLIC` already was, because nothing links an executable. Delete the keyword. Plain lists also
+  work with 0.15.0 (#157).
+- **Breaking:** rules use `CMAKE_CXX_STANDARD` when neither the rule nor `targets_configure` names
+  a standard. They used to ignore it and compile as C++23. `CMAKE_CXX_EXTENSIONS` and
+  `CMAKE_CXX_STANDARD_REQUIRED` count too (#159).
 - **Breaking:** a package of a version before 1.0 only satisfies requests for the same minor version.
   `COMPATIBILITY` overrides this. Targets itself still satisfies requests for earlier 0.x versions
   (#169).
@@ -64,9 +70,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Results of `CACHEABLE` rules count for every configuration. Entries that no build has used for
   30 days are removed, and the shared libraries of a tool are part of the key.
   `targets_configure(CODEGEN_CACHE)` selects the folder or turns the cache off (#156).
-- **Breaking:** rules use `CMAKE_CXX_STANDARD` when neither the rule nor `targets_configure` names
-  a standard. They used to ignore it and compile as C++23. `CMAKE_CXX_EXTENSIONS` and
-  `CMAKE_CXX_STANDARD_REQUIRED` count too (#159).
 - `NO_DEFAULT_FLAGS` no longer drops the standard of the project.
 - A project that another one embeds leaves the parent's IDE folders and compiler cache alone.
 - The debugger of Visual Studio starts a program in its own folder, where its `DATA` is. `WORKING_DIRECTORY`
@@ -77,9 +80,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   its tests.
 - A list can be empty in every rule, such as `DEPENDENCIES ${optional}`. The C++ rules used to warn about
   this, and others stopped.
-- **Breaking:** `cpp_binary` and `cpp_test` take plain lists. `PRIVATE` is now an error there, as
-  `PUBLIC` already was, because nothing links an executable. Delete the keyword. Plain lists also
-  work with 0.15.0 (#157).
 - Headers are included where they are instead of from copies in the build tree. Editing a
   header no longer runs CMake again, checkouts share compiler cache entries when the build
   tree is outside the source tree, and diagnostics, `__FILE__` and `compile_commands.json` name
