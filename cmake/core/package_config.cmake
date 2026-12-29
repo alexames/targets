@@ -356,12 +356,13 @@ function(_targets_match_package out label index)
 endfunction()
 
 # Report the package behind a target that the directory folder has imported, or nothing if the names
-# do not tell. call is the one of targets_configure() that has brought the target, if there is one. ARGN
-# has the packages that the directory of that call had not found before, and modules has those of them for
-# which the project had a Find module before.
-function(_targets_guess_package out label folder call modules)
+# do not tell. call is the one of targets_configure() that has brought the target, if there is one, and
+# ARGN has the packages that the directory of that call had not found before. If the call has used a Find
+# module that CMake does not have, <out>_module is the package that this module finds.
+function(_targets_guess_package out label folder call)
   string(REGEX MATCH "^[^ ]+" asked "${call}")
   set(${out} "${asked}" PARENT_SCOPE)
+  set(${out}_module "" PARENT_SCOPE)
   _targets_index_calls(index ${call})
   _targets_match_package(match "${label}" "${index}")
   # What pkg-config found cannot be found again by the name of a package.
@@ -394,7 +395,9 @@ function(_targets_guess_package out label folder call modules)
     if(name)
       # A package can bring a Find module for another one. Only those who find it have that module.
       _targets_has_own_module(own "${name}" "${folder}")
-      if(NOT asked OR NOT own OR name IN_LIST modules)
+      if(asked AND own)
+        set(${out}_module "${name}" PARENT_SCOPE)
+      else()
         set(${out} "${name}" PARENT_SCOPE)
       endif()
       return()
@@ -467,10 +470,9 @@ function(_targets_settle_package item label)
     if(NOT call)
       _targets_property(call GLOBAL PROPERTY "_targets_call_${project}_${name}")
       _targets_property(packages GLOBAL PROPERTY "_targets_packages_${project}_${name}")
-      _targets_property(modules GLOBAL PROPERTY "_targets_modules_${project}_${name}")
     endif()
   endforeach()
-  _targets_guess_package(found "${name}" "${folder}" "${call}" "${modules}" ${packages})
+  _targets_guess_package(found "${name}" "${folder}" "${call}" ${packages})
 
   # targets_configure() names the version and the components, too. The call of the library's own
   # project comes first, because one around it can have found the package before, in another way.
@@ -496,13 +498,8 @@ function(_targets_settle_package item label)
       _targets_find_arguments(spec "${found}" "${folder}")
     endif()
     _targets_find_component(component "${found}" "${name}" "${folder}")
-    # Where the names do not fit, only the call tells. One that targets_package() lists can fit better.
-    _targets_index_calls(index ${brought})
-    _targets_match_package(fits "${name}" "${index}")
-    if(fits OR component)
+    if(brought OR component)
       set(certain TRUE)
-    elseif(brought)
-      set(certain CALL)
     endif()
     string(FIND "${spec} " " ${component} " position)
     if(component AND NOT brought AND position EQUAL -1)
@@ -520,6 +517,7 @@ function(_targets_settle_package item label)
   set_property(GLOBAL PROPERTY "${key}_name_${label}" "${name}")
   set_property(GLOBAL PROPERTY "${key}_called_${label}" "${called}")
   set_property(GLOBAL PROPERTY "${key}_certain_${label}" "${certain}")
+  set_property(GLOBAL PROPERTY "${key}_through_${label}" "${found_module}")
 endfunction()
 
 # Stop if spec, an entry under DEPENDENCIES, does not name a package.
@@ -725,7 +723,13 @@ function(_targets_find_packages required optional listed)
     if(spec AND NOT spec STREQUAL "?")
       string(REGEX MATCH "^[^ ]+" found "${spec}")
       string(REGEX REPLACE "^.*::" "" part "${name}")
-      _targets_match_package(match "${found}::${part}" "${calls}" FIRST)
+      # Listing what the call has found with a Find module says that the users have this module, too.
+      _targets_property(through GLOBAL PROPERTY "_targets_config_${package}_through_${label}")
+      foreach(candidate IN LISTS through found)
+        if(NOT match)
+          _targets_match_package(match "${candidate}::${part}" "${calls}" FIRST)
+        endif()
+      endforeach()
     endif()
     if(match)
       list(REMOVE_ITEM unused "${match}")
@@ -749,8 +753,6 @@ function(_targets_find_packages required optional listed)
     if(NOT spec OR spec STREQUAL "?")
       set(spec "")
       _targets_match_package(match "${name}" "${calls}")
-    elseif(certain STREQUAL "CALL")
-      _targets_match_package(match "${name}" "${spare}" FIRST)
     elseif(NOT certain AND name MATCHES "::")
       _targets_match_package(match "${name}" "${spare}")
     endif()
