@@ -13,3 +13,7 @@ if(CMAKE_VERSION VERSION_GREATER_EQUAL 3.21)
 endif()
 cpp_library(TARGET Modular ${places} SOURCES PUBLIC Modular.h PRIVATE Modular.cpp DEPENDENCIES PUBLIC ${mine})
 targets_package(NAME Modular LIBRARIES Modular)
+# These users have one, too.
+cpp_library(TARGET ListedModule ${places} SOURCES PUBLIC ListedModule.h PRIVATE ListedModule.cpp
+  DEPENDENCIES PUBLIC ${mine})
+targets_package(NAME ListedModule LIBRARIES ListedModule DEPENDENCIES Mine)

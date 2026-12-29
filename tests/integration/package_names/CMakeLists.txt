@@ -85,7 +85,14 @@ foreach(case "expat::expat||expat" "EXPAT::EXPAT||EXPAT" "squeeze::squeeze||sque
   list(GET case 0 label)
   list(GET case 1 call)
   list(GET case 2 wanted)
-  _targets_guess_package(found "${label}" "${here}" "${call}" zstd Gadget)
+  _targets_guess_package(found "${label}" "${here}" "${call}" "" zstd Gadget)
+  expect("${found}" "${wanted}")
+endforeach()
+# The call has found this one with a Find module that it has brought, or that the project had before.
+foreach(pair "Gadget=" "OwnThing=OwnThing")
+  string(REGEX MATCH "^([^=]+)=(.*)$" pair "${pair}")
+  set(wanted "${CMAKE_MATCH_1}")
+  _targets_guess_package(found OwnThing::own "${here}" "Gadget CONFIG" "${CMAKE_MATCH_2}" OwnThing Gadget)
   expect("${found}" "${wanted}")
 endforeach()
 # Only a Find module of the project knows OwnThing.

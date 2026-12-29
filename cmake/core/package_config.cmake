@@ -356,9 +356,10 @@ function(_targets_match_package out label index)
 endfunction()
 
 # Report the package behind a target that the directory folder has imported, or nothing if the names
-# do not tell. call is the one of targets_configure() that has brought the target, if there is one, and
-# ARGN has the packages that the directory of that call had not found before.
-function(_targets_guess_package out label folder call)
+# do not tell. call is the one of targets_configure() that has brought the target, if there is one. ARGN
+# has the packages that the directory of that call had not found before, and modules has those of them for
+# which the project had a Find module before.
+function(_targets_guess_package out label folder call modules)
   string(REGEX MATCH "^[^ ]+" asked "${call}")
   set(${out} "${asked}" PARENT_SCOPE)
   _targets_index_calls(index ${call})
@@ -393,7 +394,7 @@ function(_targets_guess_package out label folder call)
     if(name)
       # A package can bring a Find module for another one. Only those who find it have that module.
       _targets_has_own_module(own "${name}" "${folder}")
-      if(NOT asked OR NOT own)
+      if(NOT asked OR NOT own OR name IN_LIST modules)
         set(${out} "${name}" PARENT_SCOPE)
       endif()
       return()
@@ -466,9 +467,10 @@ function(_targets_settle_package item label)
     if(NOT call)
       _targets_property(call GLOBAL PROPERTY "_targets_call_${project}_${name}")
       _targets_property(packages GLOBAL PROPERTY "_targets_packages_${project}_${name}")
+      _targets_property(modules GLOBAL PROPERTY "_targets_modules_${project}_${name}")
     endif()
   endforeach()
-  _targets_guess_package(found "${name}" "${folder}" "${call}" ${packages})
+  _targets_guess_package(found "${name}" "${folder}" "${call}" "${modules}" ${packages})
 
   # targets_configure() names the version and the components, too. The call of the library's own
   # project comes first, because one around it can have found the package before, in another way.
@@ -494,8 +496,13 @@ function(_targets_settle_package item label)
       _targets_find_arguments(spec "${found}" "${folder}")
     endif()
     _targets_find_component(component "${found}" "${name}" "${folder}")
-    if(brought OR component)
+    # Where the names do not fit, only the call tells. One that targets_package() lists can fit better.
+    _targets_index_calls(index ${brought})
+    _targets_match_package(fits "${name}" "${index}")
+    if(fits OR component)
       set(certain TRUE)
+    elseif(brought)
+      set(certain CALL)
     endif()
     string(FIND "${spec} " " ${component} " position)
     if(component AND NOT brought AND position EQUAL -1)
@@ -742,6 +749,8 @@ function(_targets_find_packages required optional listed)
     if(NOT spec OR spec STREQUAL "?")
       set(spec "")
       _targets_match_package(match "${name}" "${calls}")
+    elseif(certain STREQUAL "CALL")
+      _targets_match_package(match "${name}" "${spare}" FIRST)
     elseif(NOT certain AND name MATCHES "::")
       _targets_match_package(match "${name}" "${spare}")
     endif()
