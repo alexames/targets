@@ -1,8 +1,8 @@
 # An edit has to reach the program with a compiler cache in between, whether the object before it came
 # from this checkout or from another one. These are the edits that ccache or sccache does not see by
 # itself, depending on the version: of a header whose #include stands behind blanks, of a header in a
-# precompiled header, and of a C++ module that another file imports. A path in a string stays that of its
-# own checkout.
+# precompiled header, of one that had another name before, and of a C++ module that another file imports. A
+# path in a string stays that of its own checkout.
 #
 # CACHE is the program to use, ccache or sccache.
 cmake_minimum_required(VERSION 3.20)
@@ -48,6 +48,12 @@ function(build checkout number)
     file(WRITE "${source}/math.cpp" "int add(int a, int b) { return a + b; }\n")
     file(WRITE "${source}/imported.cpp" "import numbers;\nint main() { return number; }\n")
   endif()
+  # The text behind the preprocessor does not tell this name.
+  math(EXPR builds "${builds} + 1")
+  set(builds ${builds} PARENT_SCOPE)
+  file(REMOVE_RECURSE "${source}/renamed")
+  file(WRITE "${source}/renamed/name${builds}.h" "#pragma once\ninline int renamed() { return ${number}; }\n")
+  file(WRITE "${source}/renamed.cpp" "#include \"renamed/name${builds}.h\"\nint main() { return renamed(); }\n")
   file(WRITE "${source}/number.txt" "${number}\n")
   file(WRITE "${source}/indented.h" "#pragma once\n#define INDENTED ${number}\n")
   file(WRITE "${source}/common.h" "#pragma once\n#define COMMON ${number}\n")
@@ -72,8 +78,10 @@ function(build checkout number)
   set(output "${output}" PARENT_SCOPE)
 endfunction()
 
+set(builds 0)
 build(one 1)
 build(one 2)
+build(one 2)  # with another name for one header
 count_hits(before)
 file(REMOVE_RECURSE "${WORK_DIR}/one/build")
 build(one 2)
@@ -88,7 +96,7 @@ if(NOT again GREATER before)
 endif()
 # Checkouts share entries, unless this program or version cannot do that without mixing up their paths.
 run("${cache_program}" --version)
-if(output MATCHES "ccache version 4[.]1(2[.][2-9]|3)|^sccache")
+if(output MATCHES "^sccache" OR (CMAKE_HOST_WIN32 AND output MATCHES "ccache version 4[.]1(2[.][2-9]|3)"))
   if(NOT after EQUAL again)
     message(FATAL_ERROR "The second checkout got objects of the first one, which have its paths.")
   endif()

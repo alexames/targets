@@ -146,8 +146,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   precompiled or behind an indented `#include`.
 - Builds with sccache no longer get old objects either: with MSVC after an edit of a header behind an
   indented `#include`, and with GCC after an edit of a precompiled header.
-- sccache before 0.11, and before 0.20 with clang-cl, is no longer used, because it can miss edits of
-  headers. A warning says so.
+- sccache before 0.11, and before 0.20 with MSVC, is no longer used, because it can miss edits of headers.
+  A warning says so.
+- A build directory that uses sccache takes ccache once that is installed.
 - With clang-cl and ccache, a build directory that is made again no longer stops because of a precompiled
   header from the cache.
 - Targets that use C++ modules compile without the compiler cache, which used to give them objects for

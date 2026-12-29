@@ -628,8 +628,8 @@ and a debugger then stops in the wrong line. ccache does not have this problem.
 Otherwise it holds the path of the program. This happens when no program is found, and with Visual
 Studio and Xcode, which ignore compiler launchers. Use Ninja there. It also happens with cl and ccache
 before 4.14.4 if letters beyond ASCII are in the messages of cl, as in Japanese, or in the paths of the
-build, as in `C:\Users\José`. sccache has to be version 0.11 or later, and 0.20 for clang-cl, because
-earlier ones can miss edits of headers.
+build, as in `C:\Users\José`. sccache has to be version 0.11 or later, and 0.20 with cl and clang-cl,
+because earlier ones can miss edits of headers.
 
 Files of a target that uses [C++ modules](#c-modules) are never cached, because ccache does not notice a
 change of the modules that they import. The same goes for targets with precompiled headers, with GCC and

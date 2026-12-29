@@ -1150,7 +1150,7 @@ if(TARGETS_TEST_NINJA)
     PASS_REGULAR_EXPRESSION "share[ \t\r\n]+no[ \t\r\n]+entries[ \t\r\n]+of[ \t\r\n]+sccache"
     FAIL_REGULAR_EXPRESSION "CMake[ \t\r\n]+Error")
 
-  foreach(scenario versions sccache precompiled namespace layouts modes embedded former
+  foreach(scenario versions sccache search precompiled namespace layouts modes embedded former
       default_base_dir no_compiler)
     add_test(NAME compiler_cache_${scenario} COMMAND "${CMAKE_COMMAND}"
       -G Ninja "-DCMAKE_MAKE_PROGRAM=${TARGETS_TEST_NINJA}" -DSCENARIO=${scenario}

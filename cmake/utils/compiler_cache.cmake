@@ -369,13 +369,16 @@ function(targets_enable_compiler_cache)
   endif()
 
   # find_program() keeps what it found in a cache entry. One entry per search keeps a failed
-  # lookup from answering for another program, and a program that has since been removed must
-  # not answer at all.
+  # lookup from answering for another program. A program that has since been removed must not
+  # answer at all, and sccache only until there is a ccache. Its folder comes first, because a
+  # later configure can have another PATH.
   string(MAKE_C_IDENTIFIER "_targets_compiler_cache_${search_names}" found_var)
-  if(NOT EXISTS "${${found_var}}")
+  set(former "${${found_var}}")
+  if(NOT EXISTS "${former}" OR former MATCHES "/sccache[^/]*$")
     unset(${found_var} CACHE)
   endif()
-  find_program(${found_var} NAMES ${search_names}
+  get_filename_component(former "${former}" DIRECTORY)
+  find_program(${found_var} NAMES ${search_names} HINTS ${former}
     DOC "Compiler cache binary located by targets_enable_compiler_cache()")
   set(program "${${found_var}}")
 
@@ -448,16 +451,17 @@ function(targets_enable_compiler_cache)
   set(environment "CCACHE_BASEDIR=${base_dir}" "CCACHE_NOHASHDIR=1")
   get_filename_component(program_name "${program}" NAME_WE)
   if(program_name MATCHES "^sccache")
-    # Before these versions, it gives the dependency file or the messages of another source, or none, so
-    # that an edit of a header goes unnoticed.
+    # Before these versions, it gives the dependency file of another source or none, or the messages of cl
+    # and clang-cl about the headers of another source. So an edit of a header goes unnoticed.
     set(needed 0.11)
-    if(MSVC AND "Clang" IN_LIST compilers)
+    if(MSVC)
       set(needed 0.20)
     endif()
     if(version_text MATCHES "^sccache ([0-9]+([.][0-9]+)*)" AND CMAKE_MATCH_1 VERSION_LESS needed)
       message(WARNING
         "targets_enable_compiler_cache: sccache ${CMAKE_MATCH_1} can miss edits of headers, so this build "
         "tree compiles without a cache. Install sccache ${needed} or later, or ccache.")
+      unset(${found_var} CACHE)  # The next configure looks for what is installed then.
       _targets_return_compiler_cache()
       return()
     endif()
@@ -506,6 +510,7 @@ function(targets_enable_compiler_cache)
       message(WARNING
         "targets_enable_compiler_cache: ${problem}, and ccache ${version} does not understand them, "
         "so this build tree compiles without a cache. Install ccache 4.14.4 or later.")
+      unset(${found_var} CACHE)
       _targets_return_compiler_cache()
       return()
     endif()

@@ -16,8 +16,10 @@ cpp_binary(TARGET Reading SOURCES reading.cpp "${CMAKE_CURRENT_BINARY_DIR}/place
 cpp_binary(TARGET Indented SOURCES indented.cpp indented.h)
 cpp_binary(TARGET Plain SOURCES plain.cpp common.h)
 cpp_binary(TARGET Precompiled SOURCES precompiled.cpp PRECOMPILE_HEADERS common.h)
+file(GLOB header RELATIVE "${CMAKE_CURRENT_SOURCE_DIR}" CONFIGURE_DEPENDS renamed/*.h)
+cpp_binary(TARGET Renamed SOURCES renamed.cpp ${header})
 
-set(programs Reading Indented Plain Precompiled)
+set(programs Reading Indented Plain Precompiled Renamed)
 if(CMAKE_VERSION VERSION_GREATER_EQUAL 3.28 AND CMAKE_CXX_SCANDEP_SOURCE)
   cpp_library(TARGET Numbers SOURCES PRIVATE numbers.cpp)
   target_sources(Numbers PUBLIC FILE_SET CXX_MODULES FILES numbers.cppm)
