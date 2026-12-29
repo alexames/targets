@@ -26,6 +26,9 @@ get_target_property(folders Own::Native INTERFACE_INCLUDE_DIRECTORIES)
 if(NOT folders)
   message(SEND_ERROR "Own::Native does not say where its header is")
 endif()
+find_package(Nested CONFIG REQUIRED)
+find_package(Modular CONFIG REQUIRED)
+find_package(Listing CONFIG REQUIRED)
 find_package(Middle CONFIG REQUIRED)
 find_package(Finding CONFIG REQUIRED)
 find_package(Later CONFIG REQUIRED)
@@ -44,5 +47,5 @@ add_executable(Use main.cpp)
 target_link_libraries(Use PRIVATE Headers::Plain Headers::Varying First::Alone Second::Above
   Needs::Needy Parts::Common Parts::Lonely Names::core::effects Embedding::Listed Guessing::Guessed
   Own::Own Own::own::Inner Own::Native Headers::Moved Middle::Middle Finding::Renamed Finding::Wide
-  Later::Spread)
+  Later::Spread Listing::Listing Nested::Nested Modular::Modular)
 file(GENERATE OUTPUT "${CMAKE_BINARY_DIR}/program-$<CONFIG>" CONTENT "$<TARGET_FILE:Use>")

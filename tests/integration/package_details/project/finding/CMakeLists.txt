@@ -6,6 +6,8 @@ add_subdirectory(wide)
 add_subdirectory(middle)
 add_subdirectory(inside)
 add_subdirectory(parts)
+add_subdirectory(nested)
+add_subdirectory(listing)
 cpp_library(TARGET Renamed ${places} SOURCES PUBLIC Renamed.h PRIVATE Renamed.cpp
   DEPENDENCIES PUBLIC format::core Pressed::pressed)
 targets_package(NAME Finding LIBRARIES Renamed Wide Hiding)
