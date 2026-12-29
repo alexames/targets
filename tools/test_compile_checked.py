@@ -189,8 +189,9 @@ class LauncherTest(Project):
         result = self.compile("A", f". {b}\n.. {c}\n".encode(), arguments=["-c", "a.cpp"])
         line = "(2)" if os.name == "nt" else ":2"
         self.assertIn(f"b.h{line}: error: B includes lib/c.h: undeclared file", result.message)
-        result = self.compile("A", f". {self.file('lib/b.h')}\n".encode(), arguments=["-c", "a.cpp"])
-        self.assertIn(f"a.cpp{line}: error: A includes sub/../lib/b.h: undeclared file", result.message)
+        for arguments in (["-c", "a.cpp"], ["-c", "--", "a.cpp"]):
+            result = self.compile("A", f". {self.file('lib/b.h')}\n".encode(), arguments=arguments)
+            self.assertIn(f"a.cpp{line}: error: A includes sub/../lib/b.h: undeclared file", result.message)
 
     def test_explains_a_displaced_standard_header(self):
         self.target("A", PRIVATE_FILES=self.file("a.cpp", "#include <cstring>\n"), PRIVATE_ROOTS=".")

@@ -420,7 +420,8 @@ def explain(filename, target, edges, command):
     """Judge the includes of a compile with the whole project in view, and say what is wrong."""
     inputs = Inputs(filename)
     arguments = expand(command)
-    source = norm(os.path.abspath(arguments[arguments.index("-c") + 1])) if "-c" in arguments[:-1] else ""
+    after = arguments[arguments.index("-c") + 1:] if "-c" in arguments else []
+    source = next((norm(os.path.abspath(name)) for name in after if name != "--"), "")
     problems = []
     for includer, path, owner, problem in violations(inputs, target, edges, command):
         name = os.path.basename(path)

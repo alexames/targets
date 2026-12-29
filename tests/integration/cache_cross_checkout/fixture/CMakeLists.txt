@@ -15,6 +15,7 @@ endif()
 
 list(APPEND CMAKE_MODULE_PATH "${TARGETS_CMAKE_DIR}")
 include(Targets)
+targets_configure(CXX_STANDARD 20)  # ccache refuses the option for 23 of clang-cl.
 
 # REQUIRED, so a cache binary that stopped being findable between the driver's search and
 # this configure fails loudly instead of producing a build that reports success and shares

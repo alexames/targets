@@ -164,6 +164,28 @@ elseif(SCENARIO STREQUAL "header_only")
   endforeach()
   message(FATAL_ERROR "HYGIENE_HEADER_ONLY_OK: the knobs reach a header-only library")
 
+elseif(SCENARIO STREQUAL "clang_cl")
+  # clang-cl calls itself Clang and takes the options of cl. Its -Wall means every warning.
+  set(MSVC TRUE)
+  set(CMAKE_CXX_COMPILER_ID Clang)
+  cpp_library(TARGET Strict WARNINGS strict WERROR SANITIZERS address
+    SOURCE_DIR "${CMAKE_CURRENT_BINARY_DIR}" SOURCES PRIVATE "${_src}")
+  cpp_library(TARGET Quiet WARNINGS off SANITIZERS undefined
+    SOURCE_DIR "${CMAKE_CURRENT_BINARY_DIR}" SOURCES PRIVATE "${_src}")
+  set(found "")
+  foreach(target Strict Quiet)
+    foreach(property COMPILE_OPTIONS LINK_OPTIONS)
+      _get_opts(options ${target} ${property})
+      list(FILTER options EXCLUDE REGEX "^[$]<0:")
+      list(APPEND found ${options})
+    endforeach()
+  endforeach()
+  list(TRANSFORM found REPLACE "^[$]<[$]<COMPILE_LANGUAGE:C,CXX>:(.*)>$" "\\1")
+  if(NOT "${found}" STREQUAL "/W4;/WX;/W0")
+    message(FATAL_ERROR "ACCEPTED: ${found}")
+  endif()
+  message(FATAL_ERROR "That was one warning")
+
 else()
   message(FATAL_ERROR "test harness: unknown or unset SCENARIO '${SCENARIO}'")
 endif()

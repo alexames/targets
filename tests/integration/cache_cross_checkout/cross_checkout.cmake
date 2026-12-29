@@ -158,6 +158,9 @@ foreach(checkout treeA treeB)
     "-DSHARED_INCLUDE_DIR=${WORK_DIR}/shared_include"
     -S "${source}"
     -B "${build}")
+  if(REPRODUCIBLE AND printed MATCHES "MSVC-like command-line")
+    skip_test("clang-cl gets its path maps in options that no other checkout has")
+  endif()
 endforeach()
 
 execute_process(

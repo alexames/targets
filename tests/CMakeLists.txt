@@ -609,6 +609,13 @@ set_tests_properties(cpp_target_hygiene_header_only PROPERTIES
   PASS_REGULAR_EXPRESSION "HYGIENE_HEADER_ONLY_OK"
   FAIL_REGULAR_EXPRESSION "header_only:")
 
+add_test(NAME cpp_target_hygiene_clang_cl COMMAND "${CMAKE_COMMAND}" -DSCENARIO=clang_cl
+  -S "${CMAKE_CURRENT_LIST_DIR}/integration/cpp_target_hygiene"
+  -B "${CMAKE_CURRENT_BINARY_DIR}/integration/cpp_target_hygiene_clang_cl")
+set_tests_properties(cpp_target_hygiene_clang_cl PROPERTIES
+  PASS_REGULAR_EXPRESSION "With clang-cl, CMake.*That was one warning"
+  FAIL_REGULAR_EXPRESSION "ACCEPTED;With clang-cl.*With clang-cl")
+
 # protobuf_cpp_library / grpc_cpp_library codegen rules. These configure-mode
 # scenarios run with NO protoc or gRPC plugin installed (CI has neither), so they never
 # invoke code generation. Argument validation (missing TARGET/PROTOS, unknown keyword) and

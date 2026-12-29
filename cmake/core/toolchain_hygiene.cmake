@@ -81,6 +81,13 @@ function(_targets_apply_toolchain_hygiene)
   # Assemblers have options of their own.
   set(msvc "$<AND:$<CXX_COMPILER_ID:MSVC>,$<COMPILE_LANGUAGE:C,CXX>>")
   set(gnu "$<AND:$<CXX_COMPILER_ID:GNU,Clang,AppleClang>,$<COMPILE_LANGUAGE:C,CXX,OBJC,OBJCXX>>")
+  set(clang_cl FALSE)
+  if(MSVC AND CMAKE_CXX_COMPILER_ID STREQUAL "Clang")
+    # It takes the options of cl. To it, -Wall means every warning that exists.
+    set(clang_cl TRUE)
+    set(msvc "$<COMPILE_LANGUAGE:C,CXX>")
+    set(gnu 0)
+  endif()
 
   # --- Warning level ---------------------------------------------------------------------
   # Flags are gated per-compiler with generator expressions so MSVC-only and GCC/Clang-only
@@ -112,7 +119,15 @@ function(_targets_apply_toolchain_hygiene)
   # and LINK time (the flag both instruments code and pulls in the runtime). MSVC provides
   # only AddressSanitizer, as a compile option (its linker links the runtime automatically);
   # every other sanitizer is skipped there with a warning.
-  if(h_SANITIZERS)
+  if(h_SANITIZERS AND clang_cl)
+    _targets_property(reported GLOBAL PROPERTY _targets_reported_sanitizers)
+    if(NOT reported)
+      set_property(GLOBAL PROPERTY _targets_reported_sanitizers clang-cl)
+      message(WARNING
+        "${h_CONTEXT} has SANITIZERS. With clang-cl, CMake does not link what they need, so they are "
+        "left out, also for every other target.")
+    endif()
+  elseif(h_SANITIZERS)
     string(REPLACE ";" "," _san_csv "${h_SANITIZERS}")
     target_compile_options(${h_TARGET} PRIVATE
       "$<${gnu}:-fsanitize=${_san_csv}>"
@@ -334,7 +349,13 @@ function(_targets_path_maps OUT_VAR COMPILER WORK ODD)
     list(TRANSFORM names REPLACE "/" "\\\\\\\\")
   else()
     list(REVERSE names)  # The last map that fits counts.
-    list(TRANSFORM names PREPEND "-ffile-prefix-map=")
+    if(MSVC)
+      # clang-cl passes these two on. Together, they are the option below, which ccache refuses there.
+      list(TRANSFORM names REPLACE "(.+)"
+        "SHELL:-Xclang \"-fmacro-prefix-map=\\1\" -Xclang \"-fdebug-prefix-map=\\1\"")
+    else()
+      list(TRANSFORM names PREPEND "-ffile-prefix-map=")
+    endif()
   endif()
   set(${OUT_VAR} "${names}" PARENT_SCOPE)
 endfunction()
@@ -453,14 +474,19 @@ function(_targets_make_reproducible TARGET)
     set(languages C,CXX)
     set(flags /experimental:deterministic)
   else()
-    if(CMAKE_CXX_COMPILER_ID)
-      include(CheckCXXCompilerFlag)
-      check_cxx_compiler_flag(-ffile-prefix-map=/from=/to TARGETS_HAS_FILE_PREFIX_MAP)
-      set(maps_names ${TARGETS_HAS_FILE_PREFIX_MAP})
-    endif()
+    include(CheckCXXCompilerFlag)
     set(flags -Wdate-time)
     if(MSVC)
+      set(maps_names TRUE)
       list(APPEND flags /Brepro)
+      # Otherwise, the debug information has the options, with all their paths.
+      check_cxx_compiler_flag(-gno-codeview-command-line TARGETS_HAS_NO_CODEVIEW_COMMAND_LINE)
+      if(TARGETS_HAS_NO_CODEVIEW_COMMAND_LINE)
+        list(APPEND flags -gno-codeview-command-line)
+      endif()
+    elseif(CMAKE_CXX_COMPILER_ID)
+      check_cxx_compiler_flag(-ffile-prefix-map=/from=/to TARGETS_HAS_FILE_PREFIX_MAP)
+      set(maps_names ${TARGETS_HAS_FILE_PREFIX_MAP})
     endif()
     if(CMAKE_CXX_COMPILER_ID MATCHES "Clang")
       # Debuggers put this in front of the paths of sources. With CXX=clang++ alone, C is a matter
@@ -485,10 +511,17 @@ function(_targets_make_reproducible TARGET)
     set_property(GLOBAL PROPERTY _targets_mapping_compiler "${CMAKE_CXX_COMPILER_ID}")
   endif()
   if(MSVC)
-    foreach(flag /Brepro /INCREMENTAL:NO)
+    set(flags /Brepro /INCREMENTAL:NO)
+    if(CMAKE_LINKER MATCHES "lld-link")
+      # This linker numbers a program after its .pdb, and makes the paths in there absolute.
+      list(APPEND flags /pdbsourcepath:.)
+    endif()
+    foreach(flag IN LISTS flags)
       target_link_options(${TARGET} PRIVATE "$<${shipped}:${flag}>")
     endforeach()
-    set_property(TARGET ${TARGET} APPEND PROPERTY STATIC_LIBRARY_OPTIONS "$<${shipped}:/Brepro>")
+    if(NOT CMAKE_AR MATCHES "llvm-lib")  # That one never writes the time.
+      set_property(TARGET ${TARGET} APPEND PROPERTY STATIC_LIBRARY_OPTIONS "$<${shipped}:/Brepro>")
+    endif()
     # The linker counts how often it has updated a .pdb, and writes that into the program too.
     # With Ninja, CMake's own step for WINDOWS_EXPORT_ALL_SYMBOLS follows in the same directory,
     # and looks for the objects from the top of the build tree.

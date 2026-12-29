@@ -614,9 +614,9 @@ to its sources, such as `build/` inside each. A debug build served from the cach
 directory of the compile that filled it. Your own configuration of the cache counts for everything else,
 such as its size or a namespace.
 
-With MSVC, the launcher also has `depend_mode=true` for ccache before 4.14.4, and `SCCACHE_DIRECT=false`
-for sccache. Without that, they give an old object after some edits of a header: one with an indented
-`#include`, or, with ccache, one that is precompiled.
+With MSVC and clang-cl, the launcher also has `depend_mode=true` for ccache before 4.14.4, and
+`SCCACHE_DIRECT=false` for sccache. Without that, they give an old object after some edits of a header:
+one with an indented `#include`, or, with ccache, one that is precompiled.
 
 **When compiles are not cached**, a warning says so, and the variable `TARGETS_COMPILER_CACHE` is empty.
 Otherwise it holds the path of the program. This happens when no program is found, and with Visual
@@ -637,9 +637,10 @@ project asks for. `AUTO` and `REQUIRED` turn it on.
 - ccache 4.12.2 up to 4.14 can give a checkout an object that was compiled from the headers of
   another, under MSVC. Each build directory then keeps its entries to itself.
 
-Two arguments of the rules get in the way without a warning. ccache does not cache compiles with
+Some things get in the way without a warning. ccache does not cache compiles with
 `PRECOMPILE_HEADERS`, unless [its settings](https://ccache.dev/manual/latest.html#_precompiled_headers)
-allow it. And the files that CMake writes for `UNITY_BUILD` name the sources by their full paths, so
+allow it. With clang-cl, it caches nothing of C++23, and checkouts do not share what is `REPRODUCIBLE`.
+And the files that CMake writes for `UNITY_BUILD` name the sources by their full paths, so
 checkouts do not share them. From CMake 4.0 on, `PROPERTIES UNITY_BUILD_RELOCATABLE ON` changes that.
 
 **Existing launchers.** A launcher that you set yourself for C or C++ is left alone. One that an earlier
@@ -786,9 +787,8 @@ A violation is an error that names the file, the line, and the target to depend 
 two parts. Before a target compiles, a scan reads its files and reports every include that breaks a
 rule, also in inactive `#if` branches. Then a compiler launcher follows each compile of C, C++ and
 Objective-C, which finds names that a macro puts together. This second part needs Ninja, or Makefiles
-with GCC or Clang. **All
-other builds rely on the scan**: those of Visual Studio, Xcode, NMake and clang-cl, and those with
-several configurations before CMake 3.25.
+with GCC or Clang. **All other builds rely on the scan**: those of Visual Studio, Xcode and NMake, and
+those with several configurations before CMake 3.25.
 
 `cmake --build build --target targets_audit --config Release` checks all targets at once. Generate
 missing files first.
@@ -859,6 +859,8 @@ arguments for one target, or for all of a project with [`targets_configure()`](#
 - MSVC has only the address sanitizer. It does not work with the runtime checks of Debug builds, so
   use RelWithDebInfo. Such a program needs a DLL of the compiler, so start it from a developer command
   prompt. Other sanitizers are left out with a warning.
+- clang-cl gets the options of MSVC, but no sanitizers, because CMake does not link what they need. Those
+  are left out with a warning.
 - `COPTS` come after these options, so they can make an exception, such as `-Wno-unused-parameter`.
 - The options are for C, C++ and Objective-C. Files for an assembler do not get them.
 - With GCC and Clang, a library with `SANITIZERS` gives the option for the linker to everything that
@@ -910,6 +912,7 @@ every configuration except Debug.
   objects (`/Z7`), and archives and links with `/Brepro`, without incremental linking.
 - GCC and Clang compile with `-ffile-prefix-map` and warn about `__DATE__` and `__TIME__`, as MSVC
   does. Archives carry no times or user ids, and build-tree run paths are relative.
+- clang-cl compiles with the maps of Clang and links like MSVC.
 - This applies to C, C++, Objective-C and assembler, but not to MASM and NASM.
 
 `__FILE__` and debug information have short paths: `./src/a.cpp` for a file of the source tree, and

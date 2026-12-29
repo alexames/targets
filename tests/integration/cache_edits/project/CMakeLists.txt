@@ -2,7 +2,11 @@
 cmake_minimum_required(VERSION 3.20)
 project(Edits LANGUAGES CXX)
 include("${repo}/cmake/Targets.cmake")
-targets_configure(CXX_STANDARD 20 REPRODUCIBLE)
+set(reproducible REPRODUCIBLE)
+if(MSVC AND CMAKE_CXX_COMPILER_ID STREQUAL "Clang")
+  set(reproducible "")  # No other checkout has the options that clang-cl gets for this.
+endif()
+targets_configure(CXX_STANDARD 20 ${reproducible})
 targets_enable_compiler_cache(PROGRAM "${program}" REQUIRED)
 
 cpp_binary(TARGET Indented SOURCES indented.cpp indented.h)

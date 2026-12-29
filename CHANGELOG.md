@@ -149,6 +149,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   an older module.
 - `COPTS` can make exceptions from `WARNINGS`, `WERROR` and `SANITIZERS`, such as
   `-Wno-unused-parameter`. The options used to come first, so Clang ignored that.
+- With clang-cl, `WARNINGS strict` gives `/W4`. It used to turn on every warning that Clang has.
+  `SANITIZERS` is left out with a warning, because such programs failed to link.
 - `LTO` works in projects with `cmake_minimum_required()` before 3.9.
 - `cmake -DTARGETS_...` wins over a variable of the project that has one of the names from before 0.16.
 - Programs that link a static library with `SANITIZERS` get the option for the linker, too. They used to

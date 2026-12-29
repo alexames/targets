@@ -534,7 +534,7 @@ function(_targets_check_inputs item)
   # already requests /showIncludes on MSVC and consumes the original output.
   foreach(language C CXX OBJC OBJCXX)
     set(id "${CMAKE_${language}_COMPILER_ID}")
-    if(id STREQUAL "MSVC" AND CMAKE_GENERATOR MATCHES "Ninja")
+    if(MSVC AND id AND CMAKE_GENERATOR MATCHES "Ninja")
       set(trace "msvc:${CMAKE_${language}_CL_SHOWINCLUDES_PREFIX}")
     elseif(id MATCHES "GNU|Clang" AND NOT MSVC)
       set(trace "gcc")

@@ -418,6 +418,9 @@ function(targets_enable_compiler_cache)
     set(version "${CMAKE_MATCH_1}")
   endif()
   set(compilers "${CMAKE_C_COMPILER_ID}" "${CMAKE_CXX_COMPILER_ID}")
+  if(MSVC)
+    list(APPEND compilers MSVC)  # clang-cl calls itself Clang, and works like cl here.
+  endif()
 
   # sccache and ccache before 4.8 take settings from the environment only.
   set(environment "CCACHE_BASEDIR=${base_dir}" "CCACHE_NOHASHDIR=1")
