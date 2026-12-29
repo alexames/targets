@@ -19,24 +19,20 @@ from cmake_file_sync import (
     GitError,
     SyncResult,
     SyncSummary,
-    FileMapping,
     TargetChanges,
-    run_git_command,
     get_git_status,
-    find_ignored_directories,
-    get_file_at_revision,
     find_cmake_lists,
+    find_ignored,
+    find_on_disk,
+    run_git_command,
     resolve_file_path,
     apply_rename,
     update_cmake_content,
     sync_cmake_file,
     sync_cmake_with_filesystem,
-    check_file_exists,
     compute_target_changes,
     remove_tokens_from_content,
     setup_logging,
-    SOURCE_EXTENSIONS,
-    HEADER_EXTENSIONS,
 )
 
 
@@ -46,8 +42,7 @@ class TestGitStatus(unittest.TestCase):
     def test_empty_status(self):
         status = GitStatus()
         self.assertEqual(status.renames, {})
-        self.assertEqual(status.staged_files, set())
-        self.assertEqual(status.modified_files, set())
+        self.assertEqual(status.deleted, set())
         self.assertFalse(status.has_renames)
 
     def test_has_renames(self):
@@ -146,55 +141,6 @@ class TestSyncSummary(unittest.TestCase):
         self.assertEqual(summary.total_files, 1)
         self.assertEqual(summary.files_with_errors, 1)
         self.assertEqual(len(summary.errors), 1)
-
-
-class TestFileMapping(unittest.TestCase):
-    """Tests for the FileMapping dataclass."""
-
-    def test_no_changes(self):
-        mapping = FileMapping(
-            target_name='Test',
-            cmake_path=Path('CMakeLists.txt'),
-            source_dir=None,
-            header_dir=None,
-            old_sources=['a.cpp', 'b.cpp'],
-            old_headers=['a.hpp'],
-            new_sources=['a.cpp', 'b.cpp'],
-            new_headers=['a.hpp']
-        )
-        self.assertFalse(mapping.sources_changed)
-        self.assertFalse(mapping.headers_changed)
-        self.assertFalse(mapping.has_changes)
-
-    def test_sources_changed(self):
-        mapping = FileMapping(
-            target_name='Test',
-            cmake_path=Path('CMakeLists.txt'),
-            source_dir=None,
-            header_dir=None,
-            old_sources=['old.cpp'],
-            old_headers=['a.hpp'],
-            new_sources=['new.cpp'],
-            new_headers=['a.hpp']
-        )
-        self.assertTrue(mapping.sources_changed)
-        self.assertFalse(mapping.headers_changed)
-        self.assertTrue(mapping.has_changes)
-
-    def test_headers_changed(self):
-        mapping = FileMapping(
-            target_name='Test',
-            cmake_path=Path('CMakeLists.txt'),
-            source_dir=None,
-            header_dir=None,
-            old_sources=['a.cpp'],
-            old_headers=['old.hpp'],
-            new_sources=['a.cpp'],
-            new_headers=['new.hpp']
-        )
-        self.assertFalse(mapping.sources_changed)
-        self.assertTrue(mapping.headers_changed)
-        self.assertTrue(mapping.has_changes)
 
 
 class TestResolveFilePath(unittest.TestCase):
@@ -382,6 +328,25 @@ class TestFindCmakeLists(unittest.TestCase):
 
             self.assertEqual(len(files), 2)
 
+    @unittest.skipUnless(shutil.which('git'), 'needs git')
+    def test_what_git_ignores_is_left_out(self):
+        """Each repository has its own rules, and git is not started for each directory."""
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            for name in ('Local', 'Core', 'Core/Local', 'Out/a/b/c/d/e', 'Sub/Local', 'Sub/Out', 'Kept'):
+                (root / 'Source' / name).mkdir(parents=True)
+                (root / 'Source' / name / 'CMakeLists.txt').touch()
+            for repository in (root, root / 'Source/Sub'):
+                subprocess.run(['git', 'init', '-q', str(repository)], check=True, capture_output=True)
+            (root / '.gitignore').write_text('Out/\n**/Local/CMakeLists.txt\n/Source/Kept/*\n')
+            subprocess.run(['git', 'add', '-f', 'Source/Kept/CMakeLists.txt'], cwd=root, check=True,
+                           capture_output=True)
+            with patch('cmake_file_sync.run_git_command', side_effect=run_git_command) as run:
+                found = find_cmake_lists(root / 'Source')
+            self.assertEqual([path.parent.relative_to(root / 'Source').as_posix() for path in found],
+                             ['Core', 'Kept', 'Sub/Local', 'Sub/Out'])
+            self.assertLessEqual(run.call_count, 5)
+
     def test_a_build_directory_is_left_out(self):
         with tempfile.TemporaryDirectory() as tmpdir:
             root = Path(tmpdir)
@@ -561,6 +526,217 @@ class TestGitMove(unittest.TestCase):
             self.assertEqual(self.entries(Path(tmpdir) / 'link'), ['two.cpp'])
 
 
+OLD = ''.join(f'// {number} {"x" * 40}\n' for number in range(9))  # Enough for git to know it again
+LIBRARY = ('cpp_library(\n  TARGET Lib\n  SOURCES\n    PUBLIC lib.h\n    PRIVATE\n      lib.cpp\n'
+           '      old.cpp\n)\n')
+
+
+@unittest.skipUnless(shutil.which('git'), 'needs git')
+class TestWholeRuns(unittest.TestCase):
+    """The whole script, in a repository with changes that are not committed."""
+
+    def git(self, *arguments):
+        subprocess.run(['git', '-c', 'user.name=T', '-c', 'user.email=t@example.com',
+                        '-c', 'commit.gpgsign=false', *arguments],
+                       cwd=self.root, check=True, capture_output=True)
+
+    def write(self, files):
+        """Write files, named from the folder of the library."""
+        for name, text in files.items():
+            path = self.root / 'Source/Lib' / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(text, encoding='utf-8', newline='\n')
+
+    def start(self, root, files):
+        """Commit a library that LIBRARY describes, and more files."""
+        self.root = root
+        names = {name: f'// {name}\n' + OLD for name in ('Include/lib.h', 'lib.cpp', 'old.cpp')}
+        self.write({'CMakeLists.txt': LIBRARY, **names, **files})
+        self.git('init', '-q')
+        self.git('add', '-A')
+        self.git('commit', '-q', '-m', 'Files')
+
+    def move(self, old, new):
+        """Rename a file or folder of the library with git."""
+        (self.root / 'Source/Lib' / new).parent.mkdir(parents=True, exist_ok=True)
+        self.git('mv', 'Source/Lib/' + old, 'Source/Lib/' + new)
+
+    def sync(self, *arguments, code=0, environment={}):
+        """Run the script with --write, and return what it prints."""
+        script = Path(__file__).parent / 'cmake_file_sync.py'
+        result = subprocess.run(
+            [sys.executable, '-B', str(script), '--source-dir', 'Source', '--write', *arguments],
+            cwd=self.root, capture_output=True, encoding='utf-8', errors='replace',
+            env={**os.environ, 'PYTHONIOENCODING': 'utf-8', **environment})
+        self.assertEqual(result.returncode, code, result.stdout + result.stderr)
+        return result.stdout + result.stderr
+
+    def text(self, name='CMakeLists.txt'):
+        return (self.root / 'Source/Lib' / name).read_bytes().decode()
+
+    def check(self, change, after=None, *arguments, before=LIBRARY, files={}, says=None, **options):
+        """Commit a library, change something, run the script, and compare the library's text.
+
+        Args:
+            change: A function that changes the files of the library.
+            after: The text that the script leaves, or None for the same as before.
+            arguments, options: What sync() takes.
+            before: The CMakeLists.txt of the library.
+            files: More files in the folder of the library.
+            says: What the script prints, as a regular expression.
+
+        Returns:
+            What the script prints.
+        """
+        after = before if after is None else after
+        with tempfile.TemporaryDirectory() as tmpdir:
+            self.start(Path(tmpdir), {'CMakeLists.txt': before, **files})
+            change()
+            output = self.sync(*arguments, **options)
+            self.assertEqual(self.text(), after, output)
+            if says is not None:
+                self.assertRegex(output, says)
+            self.sync(*arguments, **options)
+            self.assertEqual(self.text(), after, 'The second run changes it.')
+            return output
+
+    def test_a_rename_is_followed_under_each_keyword(self):
+        before = ('cpp_binary(\n  TARGET App\n  SOURCES main.cpp "${CMAKE_CURRENT_SOURCE_DIR}/old.cpp"\n'
+                  '    ${CMAKE_CURRENT_LIST_DIR}/two.cpp ${CMAKE_CURRENT_LIST_DIR}/three.cpp\n'
+                  '  PRECOMPILE_HEADERS pch.h <vector> "\\"string\\""\n'
+                  '  DATA settings.json assets/logo.png maps/ music other icons\n  COPTS old.cpp\n)\n')
+        after = ('cpp_binary(\n  TARGET App\n  SOURCES main.cpp "${CMAKE_CURRENT_SOURCE_DIR}/new.cpp"\n'
+                 '    "${CMAKE_CURRENT_LIST_DIR}/two 2.cpp" ${CMAKE_CURRENT_LIST_DIR}/four.cpp\n'
+                 '  PRECOMPILE_HEADERS all.h <vector> "\\"string\\""\n'
+                 '  DATA config.json media/logo.png levels/ music other images\n  COPTS old.cpp\n)\n')
+        names = ('main.cpp', 'two.cpp', 'three.cpp', 'pch.h', 'settings.json', 'assets/logo.png',
+                 'assets/more/b.png', 'maps/a.map', 'maps/b/c.map', 'music/a.ogg', 'music/b.ogg',
+                 'other/a.txt', 'other/b.txt', 'icons/a.ico', 'icons/b.ico')
+
+        def change():
+            for old, new in (('old.cpp', 'new.cpp'), ('two.cpp', 'two 2.cpp'), ('three.cpp', 'four.cpp'),
+                             ('pch.h', 'all.h'), ('settings.json', 'config.json'), ('assets', 'media'),
+                             ('maps', 'levels'), ('icons/a.ico', 'images/a.ico'),
+                             ('icons/b.ico', 'images/b.ico')):
+                self.move(old, new)
+            # A folder has a new name only if all of its files went there.
+            self.move('music/a.ogg', 'sound/a.ogg')
+            self.move('other/a.txt', 'one/a.txt')
+            self.move('other/b.txt', 'two/b.txt')
+
+        output = self.check(change, after, before=before,
+                            files={name: f'// {name}\n' + OLD for name in names})
+        self.assertNotRegex(output, r'\b(music|other) (is|->)')
+
+    def test_a_precompiled_header_is_below_one_of_the_folders(self):
+        before = LIBRARY.replace(')', '  PRECOMPILE_HEADERS PUBLIC lib.h beside.h\n)')
+
+        def change():
+            self.move('Include/lib.h', 'Include/all.h')
+            self.move('beside.h', 'near.h')
+
+        self.check(change, before.replace('lib.h', 'all.h').replace('beside.h', 'near.h'),
+                   before=before, files={'beside.h': '// beside.h\n' + OLD})
+
+    def test_a_renamed_file_can_be_gone_too(self):
+        def change():
+            self.move('old.cpp', 'new.cpp')
+            (self.root / 'Source/Lib/new.cpp').unlink()
+
+        self.check(change, LIBRARY.replace('      old.cpp\n', ''))
+
+    def test_a_new_name_can_be_listed_already(self):
+        before = LIBRARY.replace('old.cpp\n', 'old.cpp\n      new.cpp\n')
+        says = 'Lib: old.cpp is now new.cpp, which is listed already'
+        for arguments, after in ((), LIBRARY.replace('old.cpp', 'new.cpp')), (('--renames-only',), before):
+            with self.subTest(arguments=arguments):
+                self.check(lambda: self.move('old.cpp', 'new.cpp'), after, *arguments, before=before,
+                           says=says)
+
+    def test_a_split_file_is_reported(self):
+        def change():
+            self.move('old.cpp', 'new.cpp')
+            self.write({'old.cpp': 'int rest;\n'})
+
+        self.check(change, says='old.cpp is now new.cpp, but there is another file with the old name')
+        output = self.check(change, before=LIBRARY.replace('old.cpp', 'new.cpp old.cpp'))
+        self.assertNotIn('another file', output)
+
+    def test_a_folder_of_headers_that_moved_is_left_to_the_author(self):
+        def change():
+            self.move('Include/lib.h', 'api/lib.h')
+            (self.root / 'Source/Lib/old.cpp').unlink()
+
+        def move_folder():
+            self.move('headers', 'api')
+
+        says = 'Lib: git reports that the files in .*%s have moved, .*Change HEADER_DIR'
+        after = LIBRARY.replace('      old.cpp\n', '')
+        self.check(change, after, says=says % 'Include')
+        self.check(lambda: (change(), (self.root / 'Source/Lib/Include').rmdir()), after,
+                   says=says % 'Include')
+        self.check(move_folder, before=LIBRARY.replace('  SOURCES', '  HEADER_DIR headers\n  SOURCES'),
+                   files={'headers/lib.h': '// headers/lib.h\n' + OLD}, says=says % 'headers')
+
+    def test_the_folder_can_go_with_the_last_header(self):
+        after = LIBRARY.replace('lib.h', '')
+        self.check(lambda: self.git('rm', '-q', 'Source/Lib/Include/lib.h'), after)
+        self.check(lambda: shutil.rmtree(self.root / 'Source/Lib/Include'), after)
+        # Otherwise nothing tells whether the headers are in another folder.
+        before = LIBRARY.replace('lib.h', 'lib.h other.h')
+        self.check(lambda: shutil.rmtree(self.root / 'Source/Lib/Include'),
+                   before.replace('lib.h other.h', ' other.h'), before=before,
+                   says='Lib: there is no folder .*Include, so its files are not checked')
+
+    def test_what_git_ignores_is_left_alone(self):
+        before = LIBRARY.replace('old.cpp\n', 'old.cpp\n      version.cpp\n      gone.cpp\n')
+        mine = 'cpp_binary(TARGET Mine SOURCES gone.cpp)\n'
+        with tempfile.TemporaryDirectory() as tmpdir:
+            self.start(Path(tmpdir), {'CMakeLists.txt': before})
+            self.write({'../../.gitignore': 'version.cpp\n**/Mine/CMakeLists.txt\n',
+                        '../Mine/CMakeLists.txt': mine})
+            self.assertRegex(self.sync(), 'version.cpp does not exist, but git ignores it, so it is left')
+            self.assertEqual(self.text(), before.replace('      gone.cpp\n', ''))
+            self.assertEqual(self.text('../Mine/CMakeLists.txt'), mine)
+
+    def test_nothing_changes_when_git_fails(self):
+        def change():
+            self.move('old.cpp', 'new.cpp')
+            (self.root / '.git/HEAD').write_text('nothing\n')
+
+        self.check(change, code=1, says='git status failed: .*so it changes nothing')
+        with tempfile.TemporaryDirectory() as empty:
+            self.check(lambda: self.move('old.cpp', 'new.cpp'), code=1, environment={'PATH': empty},
+                       says='git executable not found in PATH. .*so it changes nothing')
+
+    def test_a_submodule_has_its_own_renames(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            roots = (Path(tmpdir), Path(tmpdir) / 'Source/Sub')
+            for root in roots:
+                self.start(root, {})
+                self.move('old.cpp', root.name + '.cpp')
+            self.root = roots[0]
+            self.sync()
+            for self.root in roots:
+                self.assertEqual(self.text(), LIBRARY.replace('old.cpp', self.root.name + '.cpp'))
+
+    @unittest.skipIf(os.name == 'nt' or sys.platform == 'darwin', 'needs a system that heeds the case')
+    def test_a_name_that_differs_in_case_is_reported(self):
+        self.check(lambda: None, before=LIBRARY.replace('old.cpp', 'Old.cpp'),
+                   says='Lib: Old.cpp has the name old.cpp on disk')
+
+    def test_a_call_that_only_cmake_can_read_does_not_matter(self):
+        before = ('set(tool TARGET Tool SOURCES tool.cpp)\ncpp_binary(${tool})\n'
+                  'function(add_files)\n  genrule(${ARGN})\nendfunction()\n' + LIBRARY)
+        self.check(lambda: self.move('old.cpp', 'new.cpp'), before.replace('old.cpp', 'new.cpp'),
+                   before=before, says='Missing TARGET in cpp_binary at line 2, so this call is left as it is')
+
+    def test_the_output_of_a_rule_in_a_function_is_no_missing_file(self):
+        self.check(lambda: None, before=(
+            'function(add_files)\n  genrule(TARGET Files OUTPUTS made.cpp TOOL make.py)\nendfunction()\n'
+            'add_files()\n' + LIBRARY.replace('old.cpp', 'old.cpp made.cpp')))
+
+
 class TestGetGitStatus(unittest.TestCase):
     """Tests for the get_git_status function."""
 
@@ -585,69 +761,42 @@ class TestGetGitStatus(unittest.TestCase):
         self.assertEqual(status.renames['a.cpp'], 'b.cpp')
         self.assertEqual(status.renames['x.hpp'], 'y.hpp')
 
-    def test_parse_modified_files(self):
-        mock_output = " M modified_file.cpp\0"
+    def test_parse_deleted_files(self):
+        mock_output = " D one.cpp\0D  two.cpp\0 M three.cpp\0RD five.cpp\0four.cpp\0"
 
         with patch('cmake_file_sync.run_git_command') as mock_run:
             mock_run.return_value = MagicMock(returncode=0, stdout=mock_output, stderr='')
             status = get_git_status()
 
-        self.assertIn('modified_file.cpp', status.modified_files)
+        self.assertEqual(status.deleted, {'one.cpp', 'two.cpp', 'four.cpp'})
+        self.assertEqual(status.renames, {})
 
     def test_git_failure(self):
         with patch('cmake_file_sync.run_git_command') as mock_run:
-            mock_run.return_value = MagicMock(returncode=128, stdout='', stderr='not a git repository')
-            status = get_git_status()
+            mock_run.return_value = MagicMock(returncode=128, stdout='', stderr='dubious ownership')
+            with self.assertRaisesRegex(GitError, 'dubious ownership'):
+                get_git_status()
 
-        self.assertFalse(status.has_renames)
 
-
-class TestFindIgnoredDirectories(unittest.TestCase):
-    """Tests for the find_ignored_directories function."""
+class TestFindIgnored(unittest.TestCase):
+    """Tests for the find_ignored function."""
 
     def test_without_git(self):
         with patch('cmake_file_sync.run_git_command', side_effect=GitError('no git')):
-            self.assertEqual(find_ignored_directories(Path('/project'), ['.git', 'src']), {'.git'})
+            self.assertEqual(find_ignored(Path('/project'), ['src']), set())
 
     @unittest.skipUnless(shutil.which('git'), 'needs git')
     def test_the_repository_of_the_directory_decides(self):
         """Not that of the directory in which the script was started."""
         with tempfile.TemporaryDirectory() as tmpdir:
-            root = Path(tmpdir)
+            root = Path(os.path.realpath(tmpdir))
             subprocess.run(['git', 'init', '-q', str(root)], check=True, capture_output=True)
             (root / '.gitignore').write_text('/build/\n')
             for name in ('build', 'sub/build', 'sub/src'):
                 (root / name).mkdir(parents=True)
-            self.assertEqual(find_ignored_directories(root, ['.git', 'build', 'sub']),
-                             {'.git', 'build'})
-            self.assertEqual(find_ignored_directories(root / 'sub', ['build', 'src']), set())
-
-
-class TestGetFileAtRevision(unittest.TestCase):
-    """Tests for the get_file_at_revision function."""
-
-    def test_file_exists_at_head(self):
-        expected_content = 'file contents'
-
-        with patch('cmake_file_sync.run_git_command') as mock_run:
-            mock_run.return_value = MagicMock(returncode=0, stdout=expected_content, stderr='')
-            content = get_file_at_revision('src/main.cpp')
-
-        self.assertEqual(content, expected_content)
-
-    def test_file_not_found(self):
-        with patch('cmake_file_sync.run_git_command') as mock_run:
-            mock_run.return_value = MagicMock(returncode=128, stdout='', stderr='path not found')
-            content = get_file_at_revision('nonexistent.cpp')
-
-        self.assertIsNone(content)
-
-    def test_custom_revision(self):
-        with patch('cmake_file_sync.run_git_command') as mock_run:
-            mock_run.return_value = MagicMock(returncode=0, stdout='old content', stderr='')
-            content = get_file_at_revision('src/main.cpp', revision='HEAD~1')
-
-        mock_run.assert_called_with(['show', 'HEAD~1:src/main.cpp'], cwd=None)
+            full = (root / 'build').as_posix()
+            self.assertEqual(find_ignored(root, ['build', 'sub', 'sub/build', full]), {'build', full})
+            self.assertEqual(find_ignored(root / 'sub', ['build', 'src']), set())
 
 
 class TestSetupLogging(unittest.TestCase):
@@ -807,37 +956,24 @@ class TestTargetChanges(unittest.TestCase):
         self.assertIn('1 missing schemas', summary)
 
 
-class TestCheckFileExists(unittest.TestCase):
-    """Tests for the check_file_exists function."""
+class TestFindOnDisk(unittest.TestCase):
+    """Tests for the find_on_disk function."""
 
-    def test_file_exists(self):
+    def test_the_path_has_the_names_of_the_disk(self):
         with tempfile.TemporaryDirectory() as tmpdir:
-            tmppath = Path(tmpdir)
-            (tmppath / 'main.cpp').write_text('')
-
-            self.assertTrue(check_file_exists(tmppath, 'main.cpp'))
-
-    def test_file_not_exists(self):
-        with tempfile.TemporaryDirectory() as tmpdir:
-            tmppath = Path(tmpdir)
-
-            self.assertFalse(check_file_exists(tmppath, 'nonexistent.cpp'))
-
-    def test_an_entry_spelled_like_a_bracket_names_itself(self):
-        with tempfile.TemporaryDirectory() as tmpdir:
-            tmppath = Path(tmpdir)
-            (tmppath / 'main.cpp').write_text('')
-
-            self.assertFalse(check_file_exists(tmppath, '[[main.cpp]]'))
-
-    def test_nested_path(self):
-        with tempfile.TemporaryDirectory() as tmpdir:
-            tmppath = Path(tmpdir)
-            subdir = tmppath / 'src'
-            subdir.mkdir()
-            (subdir / 'main.cpp').write_text('')
-
-            self.assertTrue(check_file_exists(tmppath, 'src/main.cpp'))
+            root = Path(tmpdir)
+            (root / 'Src').mkdir()
+            (root / 'Src/Main.cpp').touch()
+            for entry in ('Src/Main.cpp', 'src/main.cpp', '../' + root.name + '/Src/Main.cpp',
+                          (root / 'Src/Main.cpp').as_posix(), (root / 'Src/MAIN.cpp').as_posix()):
+                with self.subTest(entry=entry):
+                    path = find_on_disk(root, entry)
+                    self.assertTrue(path.exists())
+                    self.assertTrue(path.samefile(root / 'Src/Main.cpp'))
+            for entry in ('other.cpp', 'Src/other.cpp', 'Other/Main.cpp', '[[Src/Main.cpp]]',
+                          (root / 'other.cpp').as_posix()):
+                with self.subTest(entry=entry):
+                    self.assertIsNone(find_on_disk(root, entry))
 
 
 class TestSyncCmakeWithFilesystem(unittest.TestCase):

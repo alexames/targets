@@ -6,10 +6,14 @@ Validates and updates CMakeLists.txt files:
 - Detects files listed in CMakeLists.txt that no longer exist on disk
 - Applies file renames detected by git (when using 'git mv')
 
+Run it before you commit, because git only tells it about changes that are not
+committed yet.
+
 This tool is intentionally conservative:
 - It does NOT auto-add new files (multiple targets may share directories)
 - It only removes references to files that don't exist
-- It leaves alone what only CMake can resolve, and calls in a function or macro
+- It leaves alone what only CMake can resolve, calls in a function or macro, and
+  files that git ignores
 - It preserves the exact casing and formatting of existing entries
 
 Usage:
@@ -34,9 +38,11 @@ import subprocess
 import sys
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Dict, List, Optional, Set, Tuple, Union
+from typing import Dict, Iterable, List, Optional, Set, Tuple, Union
 
 from cmake_parser import (
+    LIST_DIRECTORY_VARIABLES,
+    NO_HEADER_FOLDER,
     CppBinary,
     CppTest,
     CppLibrary,
@@ -92,10 +98,9 @@ def setup_logging(verbose: bool = False, quiet: bool = False) -> None:
 
 @dataclass
 class GitStatus:
-    """Represents the git status of a repository."""
+    """What git reports about the files of a repository."""
     renames: Dict[str, str] = field(default_factory=dict)  # old_path -> new_path
-    staged_files: Set[str] = field(default_factory=set)
-    modified_files: Set[str] = field(default_factory=set)
+    deleted: Set[str] = field(default_factory=set)
 
     @property
     def has_renames(self) -> bool:
@@ -143,13 +148,16 @@ def run_git_command(args: List[str], cwd: Optional[Path] = None,
 
 def get_git_status(repo_path: Optional[Path] = None) -> GitStatus:
     """
-    Parse git status to detect file renames and other changes.
+    Parse git status to detect renamed and deleted files.
 
     Args:
         repo_path: Path to git repository (defaults to current directory)
 
     Returns:
-        GitStatus object with parsed information
+        GitStatus object with paths relative to the top of the repository
+
+    Raises:
+        GitError: If git cannot tell the status
     """
     status = GitStatus()
 
@@ -158,8 +166,7 @@ def get_git_status(repo_path: Optional[Path] = None) -> GitStatus:
         ['-c', 'status.renames=true', 'status', '--porcelain=v1', '-z'], cwd=repo_path)
 
     if result.returncode != 0:
-        logger.warning(f"git status failed: {result.stderr}")
-        return status
+        raise GitError(f"git status failed: {result.stderr.strip()}")
 
     fields = iter(result.stdout.split('\0'))
     for entry in fields:
@@ -173,66 +180,67 @@ def get_git_status(repo_path: Optional[Path] = None) -> GitStatus:
         # The old name of a renamed or copied file follows as a field of its own.
         if index_status in 'RC' or worktree_status in 'RC':
             old_path = next(fields, '')
+            # If the new file is gone, too, the old one is as good as deleted.
             if 'R' in (index_status, worktree_status):
-                status.renames[old_path] = filename
-                logger.debug(f"Detected rename: {old_path} -> {filename}")
-
-        # Track other file states
-        if index_status in ('A', 'M', 'D', 'R', 'C'):
-            status.staged_files.add(filename)
-
-        if worktree_status == 'M':
-            status.modified_files.add(filename)
+                if worktree_status == 'D':
+                    status.deleted.add(old_path)
+                else:
+                    status.renames[old_path] = filename
+                    logger.debug(f"Detected rename: {old_path} -> {filename}")
+        elif 'D' in (index_status, worktree_status):
+            status.deleted.add(filename)
 
     return status
 
 
-def find_ignored_directories(parent: Path, names: List[str]) -> Set[str]:
+def find_repository(path: Path) -> Optional[Path]:
+    """The top directory of the git repository around a directory, even if git refuses to read it."""
+    path = Path(os.path.realpath(path))
+    return next((folder for folder in (path, *path.parents) if (folder / '.git').exists()), None)
+
+
+def get_status_of(folders: Iterable[Path]) -> GitStatus:
     """
-    Find the directories that git ignores.
+    Ask git about all repositories that some directories belong to.
 
     Args:
-        parent: A directory
-        names: Names of directories in it
+        folders: The directories, some of which can be in a submodule
 
     Returns:
-        Those of the names that git ignores, and .git. No others when the
-        directory is in no repository.
+        GitStatus object with full paths, an empty one without a repository
+
+    Raises:
+        GitError: If git cannot tell the status of a repository
     """
-    ignored = {name for name in names if name == '.git'}
-    if names:
-        try:
-            result = run_git_command(['check-ignore', '-z', '--stdin'], cwd=parent,
-                                     text_input='\0'.join(names))
-            ignored.update(result.stdout.split('\0'))
-        except GitError as e:
-            logger.debug(f"Could not ask git about {parent}: {e}")
-    return ignored.intersection(names)
+    status = GitStatus()
+    for repository in sorted({find_repository(folder) for folder in folders} - {None}):
+        top = repository.as_posix().rstrip('/')
+        found = get_git_status(repository)
+        status.renames.update((f"{top}/{old}", f"{top}/{new}") for old, new in found.renames.items())
+        status.deleted.update(f"{top}/{path}" for path in found.deleted)
+    return status
 
 
-def get_file_at_revision(
-    file_path: str,
-    revision: str = 'HEAD',
-    repo_path: Optional[Path] = None
-) -> Optional[str]:
+def find_ignored(directory: Path, paths: List[str]) -> Set[str]:
     """
-    Get the contents of a file at a specific git revision.
+    Find the files and directories that git ignores.
 
     Args:
-        file_path: Path to the file (relative to repo root)
-        revision: Git revision (default: HEAD)
-        repo_path: Path to git repository
+        directory: A directory
+        paths: Paths in the same repository, full or relative to the directory
 
     Returns:
-        File contents, or None if file doesn't exist at revision
+        Those that git ignores, none when the directory is in no repository
     """
-    result = run_git_command(['show', f'{revision}:{file_path}'], cwd=repo_path)
-
-    if result.returncode != 0:
-        logger.debug(f"Could not get {file_path} at {revision}: {result.stderr.strip()}")
-        return None
-
-    return result.stdout
+    if not paths:
+        return set()
+    try:
+        result = run_git_command(['check-ignore', '-z', '--stdin'], cwd=directory,
+                                 text_input='\0'.join(paths))
+    except GitError as e:
+        logger.debug(f"Could not ask git about {directory}: {e}")
+        return set()
+    return set(result.stdout.split('\0')).intersection(paths)
 
 
 # =============================================================================
@@ -243,8 +251,8 @@ def find_cmake_lists(source_dir: Path) -> List[Path]:
     """
     Recursively find all CMakeLists.txt files in a directory.
 
-    Skips directories that git ignores, and build directories, which can hold
-    the sources of other projects.
+    Skips what git ignores, and build directories, which can hold the sources
+    of other projects.
 
     Args:
         source_dir: Directory to search
@@ -258,53 +266,45 @@ def find_cmake_lists(source_dir: Path) -> List[Path]:
         logger.warning(f"Source directory does not exist: {source_dir}")
         return cmake_files
 
-    for root, dirs, files in os.walk(source_dir):
-        root_path = Path(root)
-
-        if 'CMakeCache.txt' in files and root_path != source_dir:
-            dirs.clear()
-            continue
-
-        # Filter out ignored directories (modifying dirs in-place)
-        ignored = find_ignored_directories(root_path, dirs)
-        dirs[:] = [d for d in dirs if d not in ignored]
-
-        if 'CMakeLists.txt' in files:
-            cmake_path = root_path / 'CMakeLists.txt'
-            cmake_files.append(cmake_path)
-            logger.debug(f"Found: {cmake_path}")
+    # Starting git takes a while, so it is asked once for all directories of a level.
+    level = [(source_dir, source_dir)]  # Each with a directory above it in the same repository
+    while level:
+        found: Dict[Path, List[Tuple[Path, bool]]] = {}
+        for folder, top in level:
+            _, folders, files = next(os.walk(folder), ('', [], []))
+            if 'CMakeCache.txt' in files and folder != source_dir:
+                continue
+            if '.git' in folders or '.git' in files:
+                top = folder
+            entries = found.setdefault(top, [])
+            entries += [(folder / name, True) for name in folders
+                        if name != '.git' and not _is_link(folder / name)]
+            if 'CMakeLists.txt' in files:
+                entries.append((folder / 'CMakeLists.txt', False))
+        level = []
+        for top, entries in found.items():
+            names = {path: path.relative_to(top).as_posix() for path, _ in entries}
+            ignored = find_ignored(top, list(names.values()))
+            for path, is_folder in entries:
+                if names[path] in ignored:
+                    logger.debug(f"Ignored: {path}")
+                elif is_folder:
+                    level.append((path, top))
+                else:
+                    cmake_files.append(path)
+                    logger.debug(f"Found: {path}")
 
     return sorted(cmake_files)
+
+
+def _is_link(folder: Path) -> bool:
+    """Whether a directory is really somewhere else."""
+    return os.path.islink(folder) or getattr(os.path, 'isjunction', os.path.islink)(folder)
 
 
 # =============================================================================
 # File Path Utilities
 # =============================================================================
-
-@dataclass
-class FileMapping:
-    """Represents a mapping of files in a target before and after changes."""
-    target_name: str
-    cmake_path: Path
-    source_dir: Optional[str]
-    header_dir: Optional[str]
-    old_sources: List[str] = field(default_factory=list)
-    old_headers: List[str] = field(default_factory=list)
-    new_sources: List[str] = field(default_factory=list)
-    new_headers: List[str] = field(default_factory=list)
-
-    @property
-    def sources_changed(self) -> bool:
-        return set(self.old_sources) != set(self.new_sources)
-
-    @property
-    def headers_changed(self) -> bool:
-        return set(self.old_headers) != set(self.new_headers)
-
-    @property
-    def has_changes(self) -> bool:
-        return self.sources_changed or self.headers_changed
-
 
 def resolve_file_path(filename: str, directory: Path) -> Path:
     """
@@ -337,6 +337,8 @@ def find_rename(
     """
     Find the git rename of the file that an entry names.
 
+    For a folder, that is the one that all files in it have in common.
+
     Args:
         file_path, renames, directory: What apply_rename takes.
 
@@ -344,11 +346,28 @@ def find_rename(
         The old and new path of the rename, with forward slashes, or None.
     """
     path = '/' + _real_path(file_path, directory).lower()
+    renames = {old.replace('\\', '/'): new.replace('\\', '/') for old, new in renames.items()}
     for old_path, new_path in renames.items():
-        old_path = old_path.replace('\\', '/')
         if path.endswith('/' + old_path.lower()):
-            return old_path, new_path.replace('\\', '/')
-    return None
+            return old_path, new_path
+    if not renames or _has_files(resolve_file_path(file_path, directory)):
+        return None
+
+    folders: Set[Tuple[str, str]] = set()
+    for old_path, new_path in renames.items():
+        folder = posixpath.dirname(old_path)
+        while folder.strip('/') and not path.endswith('/' + folder.lower()):
+            folder = posixpath.dirname(folder)
+        if folder.strip('/'):
+            name = old_path[len(folder):]
+            folders.add((folder, new_path[:-len(name)] if new_path.endswith(name) else ''))
+    folder, moved = folders.pop() if len(folders) == 1 else ('', '')
+    return (folder, moved) if moved else None
+
+
+def _has_files(path: Path) -> bool:
+    """Whether a path is a file or a folder with files. Git leaves empty folders where files were."""
+    return path.is_file() or any(files for _, _, files in os.walk(path))
 
 
 def _real_path(file_path: str, directory: Path) -> str:
@@ -383,8 +402,9 @@ def apply_rename(
     old_path, new_path = rename
     if posixpath.dirname(old_path) == posixpath.dirname(new_path):
         # Keep the folder as it is spelled.
-        renamed = file_path[:len(file_path) - len(posixpath.basename(old_path))]
-        renamed += posixpath.basename(new_path)
+        name = file_path.rstrip('/')
+        renamed = name[:len(name) - len(posixpath.basename(old_path))]
+        renamed += posixpath.basename(new_path) + file_path[len(name):]
     else:
         folder = _real_path('.', directory)
         path = _real_path(file_path, directory)
@@ -406,10 +426,11 @@ class MovedEntry:
     renamed: str
     old: Path
     new: Path
+    names: Set[str]  # All entries of its list
 
     def is_gone(self) -> bool:
         """Whether nothing but the renamed file has the old name."""
-        return not self.old.exists() or (self.new.exists() and self.old.samefile(self.new))
+        return not _has_files(self.old) or (self.new.exists() and self.old.samefile(self.new))
 
 
 def find_outdated(moved: List[MovedEntry]) -> List[MovedEntry]:
@@ -434,43 +455,9 @@ def find_outdated(moved: List[MovedEntry]) -> List[MovedEntry]:
 # Filesystem Validation
 # =============================================================================
 
-# File extensions for source and header files
-SOURCE_EXTENSIONS = {'.cpp', '.cc', '.cxx', '.c'}
-HEADER_EXTENSIONS = {'.hpp', '.h', '.hxx', '.hh'}
-SCHEMA_EXTENSIONS = {'.fbs'}
-
-
-def file_exists_case_insensitive(file_path: Path) -> bool:
+def find_on_disk(directory: Path, file_path: str) -> Optional[Path]:
     """
-    Check if a file exists, using case-insensitive matching on Windows.
-
-    Args:
-        file_path: Path to check
-
-    Returns:
-        True if the file exists (case-insensitive on Windows)
-    """
-    if file_path.exists():
-        return True
-
-    # On Windows, try case-insensitive lookup
-    if not file_path.parent.exists():
-        return False
-
-    target_name = file_path.name.lower()
-    try:
-        for item in file_path.parent.iterdir():
-            if item.name.lower() == target_name:
-                return True
-    except (PermissionError, OSError):
-        pass
-
-    return False
-
-
-def check_file_exists(directory: Path, file_path: str) -> bool:
-    """
-    Check if a file referenced in CMakeLists.txt exists on disk.
+    Find a file, whatever the case of its name and of its folders.
 
     Args:
         directory: Directory the entry resolves against, as resolve_file_path
@@ -479,10 +466,23 @@ def check_file_exists(directory: Path, file_path: str) -> bool:
             resolve_file_path takes it
 
     Returns:
-        True if the file exists
+        The path with the names that the disk has, or None without such a file
     """
-    return file_exists_case_insensitive(
-        resolve_file_path(file_path, directory))
+    path = resolve_file_path(file_path, directory)
+    if path.exists():
+        return path
+    path = directory
+    for name in Path(file_path).parts:
+        if not (path / name).exists():
+            try:
+                names = [other for other in sorted(os.listdir(path)) if other.lower() == name.lower()]
+            except OSError:
+                return None
+            if not names:
+                return None
+            name = names[0]
+        path /= name
+    return path
 
 
 @dataclass
@@ -516,7 +516,8 @@ class TargetChanges:
 def compute_target_changes(
     cmake_dir: Path,
     target: Union[CppTarget, FlatbuffersCppTarget],
-    assume_present: Optional[Set[str]] = None
+    assume_present: Optional[Set[str]] = None,
+    git_status: Optional[GitStatus] = None
 ) -> TargetChanges:
     """
     Check which files listed in CMakeLists.txt don't exist on disk.
@@ -535,12 +536,15 @@ def compute_target_changes(
             it is authoritative about what a file is now called; a `git mv`
             whose destination has not landed on disk yet must not read as a
             file to delete.
+        git_status: What git reports, with full paths.
 
     Returns:
         TargetChanges with lists of missing files
     """
     changes = TargetChanges(target_name=target.target)
     exempt = {normalize_path(path) for path in assume_present or ()}
+    git_status = git_status or GitStatus()
+    deleted = {normalize_path(path) for path in git_status.deleted}
 
     def judged(entry: str, directory: Path) -> bool:
         """Whether this tool is in a position to call `entry` missing.
@@ -562,7 +566,7 @@ def compute_target_changes(
     if isinstance(target, FlatbuffersCppTarget):
         # Check schemas
         for schema in target.schemas:
-            if judged(schema, cmake_dir) and not check_file_exists(cmake_dir, schema):
+            if judged(schema, cmake_dir) and not _is_on_disk(target.target, cmake_dir, schema):
                 changes.missing_schemas.append(schema)
 
     elif isinstance(target, (CppBinary, CppLibrary, CppTest)):
@@ -571,19 +575,30 @@ def compute_target_changes(
                  target.sources, changes.missing_sources),
                 ('HEADER_DIR', target.header_directory_in(cmake_dir),
                  target.headers, changes.missing_headers)):
+            has_no_folder = keyword == 'HEADER_DIR' and target.header_dir == NO_HEADER_FOLDER
+            named = cmake_dir / 'Include' if has_no_folder else directory
+            if named is not None and entries and not _has_files(named):
+                folder = normalize_path(_real_path('.', named)) + '/'
+                if any(normalize_path(old).startswith(folder) for old in git_status.renames):
+                    logger.warning(f"  {target.target}: git reports that the files in {named} have moved, "
+                                   f"so its files are left in place. Change {keyword}")
+                    continue
             # A directory only CMake can resolve leaves every entry of its
             # list unjudged, for the reason `judged` gives.
             if directory is None:
-                if entries:
-                    logger.warning(
-                        f"  {target.target}: {keyword} cannot be resolved "
-                        f"without CMake, so its files are not checked")
+                if has_no_folder:
+                    # The folder can also have gone with the last header in it.
+                    missing += [entry for entry in entries if judged(entry, named)
+                                and normalize_path(_real_path(entry, named)) in deleted]
+                reason = target.unknown_directories(cmake_dir).get(keyword)
+                if reason and any(judged(entry, cmake_dir) and entry not in missing for entry in entries):
+                    logger.warning(f"  {target.target}: {reason}, so its files are not checked")
                 continue
             for entry in entries:
-                if not judged(entry, directory) or check_file_exists(directory, entry):
+                if not judged(entry, directory) or _is_on_disk(target.target, directory, entry):
                     continue
                 if (keyword == 'HEADER_DIR' and not target.header_dir
-                        and check_file_exists(cmake_dir, entry)):
+                        and find_on_disk(cmake_dir, entry)):
                     # The project may set HEADER_DIR where this tool does not see it.
                     logger.warning(f"  {target.target}: {entry} is not in {directory}, but beside "
                                    f"the CMakeLists.txt, so it is left in place")
@@ -591,6 +606,36 @@ def compute_target_changes(
                     missing.append(entry)
 
     return changes
+
+
+def _is_on_disk(target_name: str, directory: Path, entry: str) -> bool:
+    """Whether the file of an entry exists, with a warning if the case of its name differs."""
+    path = find_on_disk(directory, entry)
+    if path is not None and not resolve_file_path(entry, directory).exists():
+        logger.warning(f"  {target_name}: {entry} has the name {os.path.relpath(path, directory)} on "
+                       f"disk. This system does not take the two for the same".replace('\\', '/'))
+    return path is not None
+
+
+def keep_ignored(cmake_dir: Path, target: Union[CppTarget, FlatbuffersCppTarget],
+                 changes: TargetChanges) -> None:
+    """Take the files that git ignores out of the missing ones, because a tool can make them."""
+    directories = [cmake_dir, cmake_dir, cmake_dir]
+    if isinstance(target, CppTarget):
+        directories[:2] = [target.source_directory_in(cmake_dir) or cmake_dir,
+                           target.header_directory_in(cmake_dir) or cmake_dir]
+    lists = (changes.missing_sources, changes.missing_headers, changes.missing_schemas)
+    paths = {_real_path(entry, directory) for entries, directory in zip(lists, directories)
+             for entry in entries}
+    repository = find_repository(cmake_dir) if paths else None
+    ignored = find_ignored(cmake_dir, sorted(
+        path for path in paths if path.startswith(repository.as_posix().rstrip('/') + '/'))
+    ) if repository else set()
+    for entries, directory in zip(lists, directories):
+        for entry in [entry for entry in entries if _real_path(entry, directory) in ignored]:
+            entries.remove(entry)
+            logger.warning(f"  {target.target}: {entry} does not exist, but git ignores it, so it is "
+                           f"left in place")
 
 
 # =============================================================================
@@ -603,6 +648,7 @@ class SyncResult:
     cmake_path: Path
     targets_updated: List[str] = field(default_factory=list)
     errors: List[str] = field(default_factory=list)
+    skipped: List[str] = field(default_factory=list)  # Calls that only CMake can read
     original_content: str = ""
     updated_content: str = ""
 
@@ -653,9 +699,12 @@ def replace_tokens_in_content(content: str, edits: List[Tuple[Token, str]]) -> s
     for token, value in edits:
         span = locate_token(content, line_starts, token)
         if span is not None:
+            plain = value
+            for variable in LIST_DIRECTORY_VARIABLES:
+                plain = plain.replace(variable, '', 1) if plain.startswith(variable) else plain
             if strip_quotes(token.value) != token.value:
                 value = token.value.replace(strip_quotes(token.value), value)
-            elif re.search(r'[\s()#";$\\]', value):
+            elif re.search(r'[\s()#";$\\]', plain):
                 value = f'"{value}"'
             spans[span] = value
     for (start, end), value in sorted(spans.items(), reverse=True):
@@ -726,18 +775,42 @@ def remove_tokens_from_content(content: str, tokens: List[Token]) -> str:
     )
 
 
-def read_targets(cmake_dir: Path, content: str) -> List[Union[CppTarget, FlatbuffersCppTarget]]:
-    """Parse the targets of a CMakeLists.txt, with the HEADER_DIR that their project sets."""
-    targets = parse_targets(content, str(cmake_dir))
+def read_targets(cmake_dir: Path, content: str,
+                 result: 'SyncResult') -> List[Union[CppTarget, FlatbuffersCppTarget]]:
+    """Parse the targets of a CMakeLists.txt, with the HEADER_DIR that their project sets.
+
+    Args:
+        cmake_dir: Directory containing CMakeLists.txt
+        content: Its text
+        result: Gets a message for each call that says too little about its target
+
+    Returns:
+        The other targets
+    """
+    unreadable: List[CMakeParseError] = []
+    targets = parse_targets(content, str(cmake_dir), unreadable)
+    result.skipped = [str(error) for error in unreadable]
     add_project_settings(targets, cmake_dir)
     return targets
+
+
+def find_outputs(content: str) -> Set[str]:
+    """The files that the build makes with the rules of a CMakeLists.txt, also in functions."""
+    outputs: Set[str] = set()
+    for statement in parse(content).statements:
+        if statement.command in ("genrule", "targets_codegen"):
+            try:
+                outputs.update(parse_genrule(statement).outputs)
+            except CMakeParseError as error:
+                logger.debug(f"Skipping a rule: {error}")
+    return outputs
 
 
 def sync_cmake_with_filesystem(
     cmake_path: Path,
     content: Optional[str] = None,
     assume_present: Optional[Set[str]] = None,
-    renames: Optional[Dict[str, str]] = None
+    git_status: Optional[GitStatus] = None
 ) -> SyncResult:
     """
     Validate a CMakeLists.txt file against the filesystem.
@@ -755,8 +828,8 @@ def sync_cmake_with_filesystem(
             than the ones on disk.
         assume_present: Files never reported missing, whatever the
             filesystem says. Forwarded to compute_target_changes.
-        renames: The renames that git reports, to tell where a missing file
-            went.
+        git_status: What git reports, with full paths, to tell where a missing
+            file went.
 
     Returns:
         SyncResult with original and updated content
@@ -773,11 +846,9 @@ def sync_cmake_with_filesystem(
             return result
 
     try:
-        targets = read_targets(cmake_path.parent, result.original_content)
+        targets = read_targets(cmake_path.parent, result.original_content, result)
         # The build makes these, so they are in no source directory.
-        made = {output for statement in parse(result.original_content).statements
-                if statement.command in ("genrule", "targets_codegen")
-                for output in parse_genrule(statement).outputs}
+        made = find_outputs(result.original_content)
     except CMakeParseError as e:
         result.errors.append(f"Failed to parse CMake: {e}")
         return result
@@ -795,7 +866,8 @@ def sync_cmake_with_filesystem(
     doomed: List[Token] = []
 
     for target in targets:
-        changes = compute_target_changes(cmake_dir, target, assume_present)
+        changes = compute_target_changes(cmake_dir, target, assume_present, git_status)
+        keep_ignored(cmake_dir, target, changes)
 
         if not changes.has_changes:
             logger.debug(f"  {target.target}: all files exist")
@@ -808,11 +880,11 @@ def sync_cmake_with_filesystem(
                             ('header', changes.missing_headers),
                             ('schema', changes.missing_schemas)):
             for f in files:
-                directory = cmake_dir
+                directory = None
                 if isinstance(target, CppTarget):
                     directory = (target.header_directory_in(cmake_dir) if kind == 'header'
                                  else target.source_directory_in(cmake_dir))
-                rename = find_rename(f, renames or {}, directory)
+                rename = find_rename(f, git_status.renames if git_status else {}, directory or cmake_dir)
                 moved = f", now {rename[1]}" if rename else ""
                 logger.info(f"    - {kind} (missing): {f}{moved}")
 
@@ -864,6 +936,37 @@ def sync_cmake_with_filesystem(
     return result
 
 
+def find_moved(
+    entry: str,
+    renames: Dict[str, str],
+    directories: List[Optional[Path]],
+    cmake_dir: Path
+) -> Optional[Tuple[str, Path, Path]]:
+    """
+    Find out whether git reports that the file of an entry has a new name.
+
+    Args:
+        entry: An entry as the parsed target holds it. It can begin with the
+            variable for the directory of the CMakeLists.txt.
+        renames: What apply_rename takes
+        directories: The directories that it can be relative to, in order, or
+            None for one that only CMake can resolve, which is left to the author
+        cmake_dir: Directory containing CMakeLists.txt
+
+    Returns:
+        The new entry, and the full old and new path, or None
+    """
+    prefix = next((variable + '/' for variable in LIST_DIRECTORY_VARIABLES
+                   if entry.startswith(variable + '/')), '')
+    name = entry[len(prefix):]
+    if read_as_spelled(name) and name[:1] not in ('<', '"'):
+        for directory in filter(None, [cmake_dir] if prefix else directories):
+            renamed = apply_rename(name, renames, directory)
+            if renamed != name:
+                return prefix + renamed, directory / name, directory / renamed
+    return None
+
+
 def update_cmake_content(
     cmake_path: Path,
     renames: Dict[str, str],
@@ -892,7 +995,7 @@ def update_cmake_content(
             return result
 
     try:
-        targets = read_targets(cmake_path.parent, result.original_content)
+        targets = read_targets(cmake_path.parent, result.original_content, result)
     except CMakeParseError as e:
         result.errors.append(f"Failed to parse CMake: {e}")
         return result
@@ -904,27 +1007,47 @@ def update_cmake_content(
 
     cmake_dir = cmake_path.parent
     moved: List[MovedEntry] = []
+    listed: Set[str] = set()  # The full paths of all entries
 
     for target in targets:
         if isinstance(target, FlatbuffersCppTarget):
-            lists = [(target.schemas, ("SCHEMAS",), None, cmake_dir)]
+            lists = [(target.schemas, ("SCHEMAS",), None, [cmake_dir])]
         else:
-            # Renames in a directory that only CMake can resolve are left to the author.
+            source_dir = target.source_directory_in(cmake_dir)
+            header_dir = target.header_directory_in(cmake_dir)
             lists = [
-                (target.sources, ("SOURCES",), 'private', target.source_directory_in(cmake_dir)),
-                (target.headers, ("SOURCES", "HEADERS"), 'public',
-                 target.header_directory_in(cmake_dir)),
+                (target.sources, ("SOURCES",), 'private', [source_dir]),
+                (target.headers, ("SOURCES", "HEADERS"), 'public', [header_dir]),
+                (target.data, ("DATA",), None, [source_dir]),
             ]
-        for entries, keywords, visibility, directory in lists:
-            for entry in entries if directory is not None else []:
-                renamed = apply_rename(entry, renames, directory)
-                if renamed != entry and read_as_spelled(entry):
-                    moved.append(MovedEntry(target, keywords, visibility, entry, renamed,
-                                            directory / entry, directory / renamed))
+            # A header to precompile can also be beside the CMakeLists.txt.
+            lists += [([entry for where, entry in target.precompiled if where == group],
+                       ("PRECOMPILE_HEADERS",), group, [directory, cmake_dir])
+                      for group, directory in (('private', source_dir), ('public', header_dir))]
+        for entries, keywords, visibility, directories in lists:
+            names = {normalize_path(entry) for entry in entries}
+            listed.update(normalize_path(_real_path(entry, directory)) for entry in entries
+                          for directory in directories if directory is not None)
+            for entry in entries:
+                found = find_moved(entry, renames, directories, cmake_dir)
+                if found is not None:
+                    renamed, old, new = found
+                    moved.append(MovedEntry(target, keywords, visibility, entry, renamed, old, new, names))
 
     # Token positions refer to the original text, so all edits are applied together at the end.
     edits: List[Tuple[Token, str]] = []
-    for item in find_outdated(moved):
+    outdated = find_outdated(moved)
+    for item in moved:
+        if item not in outdated and normalize_path(_real_path('.', item.new)) not in listed:
+            logger.warning(f"  {item.target.target}: git reports that {item.entry} is now {item.renamed}, "
+                           f"but there is another file with the old name. Add the new name if the target "
+                           f"needs both")
+    for item in outdated:
+        changed = {normalize_path(other.entry) for other in outdated if other.names is item.names}
+        if normalize_path(item.renamed) in item.names - changed:
+            logger.info(f"  {item.target.target}: {item.entry} is now {item.renamed}, which is listed "
+                        f"already, so the old name can go")
+            continue
         logger.info(f"  {item.target.target}: {item.entry} -> {item.renamed}")
         edits += [(token, item.renamed) for token in find_value_tokens(
                       item.target.statement, item.keywords, {item.entry}, item.visibility)
@@ -981,10 +1104,10 @@ def sync_cmake_file(
                 renamed_content = rename_result.updated_content
                 rename_targets = rename_result.targets_updated
 
-        renames = git_status.renames if git_status else {}
         result = sync_cmake_with_filesystem(
             cmake_path, content=renamed_content,
-            assume_present=set(renames.values()), renames=renames)
+            assume_present=set(git_status.renames.values()) if git_status else None,
+            git_status=git_status)
 
         if renamed_content is not None and result.success:
             # original_content has to stay what is on disk, or has_changes
@@ -993,6 +1116,9 @@ def sync_cmake_file(
             for target in rename_targets:
                 if target not in result.targets_updated:
                     result.targets_updated.append(target)
+
+    for error in result.skipped:
+        logger.warning(f"{cmake_path}: {error}, so this call is left as it is")
 
     if not result.success:
         for error in result.errors:
@@ -1045,7 +1171,7 @@ Examples:
     # Process specific directory only
     python cmake_file_sync.py --source-dir Source/Core
 
-Workflow for renames:
+Workflow for renames, before the commit:
     1. Rename files using 'git mv old_name.cpp new_name.cpp'
     2. Run: python cmake_file_sync.py --renames-only --write
     3. Review changes with 'git diff'
@@ -1150,30 +1276,6 @@ def main() -> int:
             print("DRY RUN: No files will be modified")
         print()
 
-    # Get git status for renames (optional, but nice to have)
-    git_status = None
-    try:
-        git_status = get_git_status(args.source_dir)
-        if git_status.has_renames:
-            top = run_git_command(['rev-parse', '--show-toplevel'], args.source_dir).stdout
-            top = os.path.realpath(top.rstrip('\n')).replace('\\', '/')
-            git_status.renames = {f"{top}/{old}": f"{top}/{new}"
-                                  for old, new in git_status.renames.items()}
-            logger.info(f"Detected {len(git_status.renames)} git rename(s):")
-            for old_path, new_path in git_status.renames.items():
-                logger.info(f"  {old_path} -> {new_path}")
-    except GitError as e:
-        logger.debug(f"Could not get git status: {e}")
-        if args.renames_only:
-            logger.error(f"Git error in renames-only mode: {e}")
-            return 1
-
-    # In renames-only mode, require git renames
-    if args.renames_only and (git_status is None or not git_status.has_renames):
-        logger.info("No file renames detected in git status.")
-        logger.info("Tip: Use 'git mv' to rename files before running with --renames-only.")
-        return 0
-
     # Find CMakeLists.txt files
     logger.info(f"Scanning for CMakeLists.txt files in {args.source_dir}...")
     cmake_files = find_cmake_lists(args.source_dir)
@@ -1183,6 +1285,23 @@ def main() -> int:
         return 0
 
     logger.info(f"Found {len(cmake_files)} CMakeLists.txt file(s)")
+
+    # Get the renames of all repositories
+    try:
+        git_status = get_status_of(path.parent for path in cmake_files)
+    except GitError as e:
+        logger.error(f"{e}. Without git, this tool would take renamed files for deleted ones, so it "
+                     f"changes nothing")
+        return 1
+
+    if git_status.has_renames:
+        logger.info(f"Detected {len(git_status.renames)} git rename(s):")
+        for old_path, new_path in git_status.renames.items():
+            logger.info(f"  {old_path} -> {new_path}")
+    elif args.renames_only:
+        logger.info("No file renames detected in git status.")
+        logger.info("Tip: Use 'git mv' to rename files before running with --renames-only.")
+        return 0
     print()
 
     # Process each file
