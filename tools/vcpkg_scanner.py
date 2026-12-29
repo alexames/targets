@@ -77,8 +77,7 @@ def scan_include_directory(
             private_dependencies=[],
             third_party=True,
             package=package,
-            package_targets=targets or [],
-            guessed=bool(package) and not is_certain(target_name, targets or [], package)
+            package_targets=targets or []
         )
         registry.register_target(target)
         if verbose:
@@ -180,7 +179,7 @@ def parse_cmake_targets_from_file(cmake_file: Path) -> List[str]:
         cmake_file: Path to a CMake file to parse
 
     Returns:
-        List of target names found
+        List of target names found, without those of programs
     """
     targets = []
     try:
@@ -205,6 +204,9 @@ def parse_cmake_targets_from_file(cmake_file: Path) -> List[str]:
         ):
             targets.append(match.group(1))
 
+        programs = re.findall(r'add_executable\s*\(\s*([A-Za-z0-9_:-]+)\s+IMPORTED', content)
+        targets = [target for target in targets if target not in programs]
+
     except (IOError, OSError):
         pass
 
@@ -223,39 +225,52 @@ def _candidates(targets: List[str]) -> List[str]:
     return [t for t in non_header if not t.endswith(('-shared', '-static'))] or non_header
 
 
-def _is_main_target(target: str, package_name: str) -> bool:
-    """Whether a target has the name of its package or namespace, as fmt::fmt does."""
-    def plain(name: str) -> str:
-        return re.sub(r'^lib(?=.)', '', re.sub(r'[^a-z0-9]', '', name.lower()))
+def plain_name(name: str) -> str:
+    """The part of a name that packages, their targets and their headers have in common."""
+    name = re.sub(r'[^a-z0-9]', '', name.lower())
+    return name[3:] if name.startswith('lib') and len(name) > 3 else name
 
-    *namespace, name = target.split('::')
-    return plain(name) in [plain(package_name)] + [plain(part) for part in namespace]
+
+def _named(candidates: List[str], name: str) -> List[str]:
+    """The targets that have a name, whatever their namespace."""
+    return [target for target in candidates if plain_name(target.split('::')[-1]) == plain_name(name)]
 
 
 def _select_best_target(targets: List[str], package_name: str) -> str:
-    """Select the best CMake target from a list of candidates, or make up a name without any."""
+    """Select the most likely target of a package, or make up a name without any."""
     if not targets:
         return f"{package_name}::{package_name}"
     candidates = _candidates(targets)
-    return next((t for t in candidates if _is_main_target(t, package_name)), candidates[0])
+    return (_named(candidates, package_name) or candidates)[0]
 
 
-def is_certain(target: str, targets: List[str], package_name: str) -> bool:
+def target_for_header(header: str, targets: List[str], package_name: str) -> Optional[str]:
     """
-    Whether the target to depend on for the headers of a package is clear.
+    Tell which target of a package a header belongs to.
 
-    It is not if no file of the package names a target, or if there are
-    several and none has the name of the package, as in Abseil.
+    In a package with several targets, that is the one with the name of the
+    header, such as absl::cord for absl/strings/cord.h, or else with the name
+    of its folder or of the package.
+
+    Args:
+        header: The header, as it is included
+        targets: The targets of the package, as far as its files tell them
+        package_name: The package
+
+    Returns:
+        Name of the target, or None when this tells nothing certain
     """
-    return bool(targets) and (len(_candidates(targets)) == 1 or _is_main_target(target, package_name))
-
-
-def get_cmake_target_name(
-    package_name: str,
-    vcpkg_installed_dir: Path
-) -> str:
-    """Determine the CMake target name for a vcpkg package."""
-    return _select_best_target(find_cmake_targets(package_name, vcpkg_installed_dir), package_name)
+    candidates = _candidates(targets) if targets else []
+    if len(candidates) == 1:
+        return candidates[0]
+    *folders, name = header.replace('\\', '/').split('/')
+    for part in [name.rsplit('.', 1)[0], *reversed(folders), package_name]:
+        found = _named(candidates, part)
+        if found:
+            # Two names such as freetype and Freetype::Freetype mean the same target.
+            meanings = {frozenset(map(plain_name, target.split('::'))) for target in found}
+            return max(found, key=lambda target: '::' in target) if len(meanings) == 1 else None
+    return None
 
 
 def find_cmake_targets(
@@ -302,7 +317,7 @@ def find_cmake_targets(
     all_targets = []
     for share_dir in candidate_dirs:
         if share_dir.exists():
-            for cmake_file in share_dir.glob("*.cmake"):
+            for cmake_file in sorted(share_dir.glob("*.cmake")):
                 all_targets.extend(parse_cmake_targets_from_file(cmake_file))
 
     return list(dict.fromkeys(all_targets))
@@ -413,8 +428,7 @@ def scan_vcpkg_installed(
             private_dependencies=[],
             third_party=True,
             package=package_name,
-            package_targets=targets,
-            guessed=not is_certain(target_name, targets, package_name)
+            package_targets=targets
         )
         registry.register_target(target)
         total_headers += len(headers)
@@ -484,8 +498,7 @@ def scan_vcpkg_installed_fallback(
             public_dependencies=[],
             private_dependencies=[],
             third_party=True,
-            package=package_name,
-            guessed=True
+            package=package_name
         )
         registry.register_target(target)
         total_headers += len(headers)

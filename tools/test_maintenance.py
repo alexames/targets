@@ -18,6 +18,9 @@ class MaintenanceTest(unittest.TestCase):
         found = analyze_target_dependencies(target, registry)
         return found.public, found.private, found.unknown
 
+    def target(self, registry, name):
+        return next(target for target in registry.targets if target.target == name)
+
     def test_test_rename_preserves_unknown_block_and_line_endings(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -63,8 +66,9 @@ cpp_library(TARGET Names SOURCES PUBLIC Enums names.h PRIVATE
             registry.register_generated_headers()
             self.assertEqual(registry.rules["Enums"].outputs, ["deep/color.h", "deep/color.cpp"])
             # The program makes version.h itself, and gets color.h from the library.
-            self.assertEqual(self.needs(registry.targets["App"], registry), (set(), {"Names"}, set()))
-            names = registry.targets["Names"]
+            self.assertEqual(self.needs(self.target(registry, "App"), registry),
+                             (set(), {"App::names::Names"}, set()))
+            names = self.target(registry, "Names")
             names.sources.remove("gone.cpp")
             self.assertEqual(self.needs(names, registry), (set(), set(), set()))
 
@@ -98,10 +102,10 @@ cpp_binary(TARGET App SOURCES main.cpp)
             for path in find_cmake_lists(root):
                 parse_cmake_directory(path, root, registry)
             registry.register_generated_headers()
-            self.assertEqual(registry.targets["Color"].unknown_keywords, [])
-            for name, dependencies in (("Player", ({"Color"}, set(), set())),
-                                       ("App", (set(), {"Color"}, set()))):
-                self.assertEqual(self.needs(registry.targets[name], registry), dependencies)
+            self.assertEqual(self.target(registry, "Color").unknown_keywords, [])
+            for name, dependencies in (("Player", ({"App::color::Color"}, set(), set())),
+                                       ("App", (set(), {"App::color::Color"}, set()))):
+                self.assertEqual(self.needs(self.target(registry, name), registry), dependencies)
             path = root / "color/CMakeLists.txt"
             sync_cmake_file(path, GitStatus(renames={}), dry_run=False)
             self.assertEqual(path.read_text(encoding="utf-8"),

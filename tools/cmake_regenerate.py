@@ -5,11 +5,14 @@ CMake Dependency Regenerator
 Scans CMakeLists.txt files, analyzes #include statements in source files,
 and regenerates dependencies based on which targets provide which headers.
 
-It removes a dependency only if it could read all files of the target, and it
-leaves calls in a function or macro alone.
+It adds what is missing, moves dependencies between PUBLIC and PRIVATE, and
+takes out labels whose library is gone. A dependency that no include needs is
+only reported, because there are other reasons for one; --prune removes it.
+Where several targets offer a header, or only CMake can tell what a target
+has, this tool says so and leaves the decision to the author.
 
 Usage:
-    python cmake_regenerate.py --namespace MyProject --source-dir Source --vcpkg-installed build/vcpkg_installed/x64-windows
+    python cmake_regenerate.py --source-dir Source --vcpkg-installed build/vcpkg_installed/x64-windows
 
 It shows what it would change, and changes the files only with --write.
 """
@@ -20,8 +23,9 @@ import re
 import sys
 from dataclasses import dataclass, field, replace
 from pathlib import Path
-from typing import Dict, List, Optional, Set, Tuple, Union
+from typing import Dict, List, NamedTuple, Optional, Set, Tuple, Union
 
+from check_inputs import STANDARD, includes, without_comments
 from cmake_file_sync import find_cmake_lists
 from cmake_parser import (
     ALL_RULE_KEYWORDS,
@@ -29,12 +33,12 @@ from cmake_parser import (
     PLATFORM_SENTINELS,
     VISIBILITY_KEYWORDS,
     CMakeParseError,
+    CMakeScript,
     CppBinary,
     CppTest,
     CppLibrary,
     CppTarget,
     FlatbuffersCppTarget,
-    Statement,
     Token,
     add_project_settings,
     escape_unprintable_output,
@@ -44,54 +48,54 @@ from cmake_parser import (
     GeneratedFiles,
     names_rule,
     parse_genrule,
+    read_as_spelled,
     read_cmake_file,
     resolve_entry,
+    resolve_list_directory,
     strip_quotes,
     write_cmake_file,
 )
 from vcpkg_scanner import (
+    plain_name,
     scan_include_directory,
     scan_vcpkg_packages,
     scan_vcpkg_installed,
+    target_for_header,
 )
+
+Target = Union[CppTarget, FlatbuffersCppTarget]
 
 
 # =============================================================================
 # Include Parsing
 # =============================================================================
 
-C_INCLUDE_RE = re.compile(r'^\s*#\s*(?:include|import)\s*"([^"]+)"')
-C_INCLUDE_ANGLE_RE = re.compile(r'^\s*#\s*(?:include|import)\s*<([^>]+)>')
 # An include that names a macro, and the import of a module. Only a compiler knows what these mean.
 C_OPAQUE_RE = re.compile(r'^\s*#\s*include\s+[A-Za-z_]|^\s*(?:export\s+)?import\b\s*[\w:<"]')
 FBS_INCLUDE_RE = re.compile(r'^\s*include\s*"([^"]+)"\s*;')
 
 
-def parse_c_includes(file_path: Path) -> List[str]:
-    """Parse #include "..." and #include <...> statements from a C/C++ file."""
-    try:
-        return read_c_includes(file_path)[0]
-    except OSError as e:
-        print(f"Warning: Could not read {file_path}: {e}", file=sys.stderr)
-        return []
+class Include(NamedTuple):
+    """A name that a file includes."""
+    file: str
+    name: str
+    quoted: bool = True  # Whether the compiler looks beside the file first
 
 
-def read_c_includes(file_path: Path) -> Tuple[List[str], bool]:
+def read_c_includes(file_path: Path) -> Tuple[List[Include], bool]:
     """Read the names that a C/C++ file includes, and whether these are all.
 
     Raises:
         OSError: when the file cannot be read.
     """
-    includes = []
-    complete = True
     with open(file_path, 'r', encoding='utf-8-sig', errors='ignore') as f:
-        for line in f:
-            match = C_INCLUDE_RE.match(line) or C_INCLUDE_ANGLE_RE.match(line)
-            if match:
-                includes.append(match.group(1))
-            elif C_OPAQUE_RE.match(line):
-                complete = False
-    return includes, complete
+        text = f.read()
+    found = list(includes(text))
+    known = {line for line, _, _ in found}
+    complete = not any(line not in known and C_OPAQUE_RE.match(code)
+                       for line, code in enumerate(without_comments(text).split('\n'), 1))
+    names = dict.fromkeys(Include(str(file_path), name, quoted) for _, quoted, name in found)
+    return list(names), complete
 
 
 def parse_fbs_includes(file_path: Path) -> List[str]:
@@ -100,88 +104,171 @@ def parse_fbs_includes(file_path: Path) -> List[str]:
     One per line, indented or not, with a byte order mark before the first
     allowed for. An include inside a block comment is taken for one.
     """
-    includes = []
+    names = []
     try:
         with open(file_path, 'r', encoding='utf-8-sig', errors='ignore') as f:
             for line in f:
                 match = FBS_INCLUDE_RE.match(line)
                 if match:
-                    includes.append(match.group(1))
+                    names.append(match.group(1))
     except (IOError, OSError) as e:
         print(f"Warning: Could not read {file_path}: {e}", file=sys.stderr)
-    return includes
+    return names
 
 
 # =============================================================================
 # Target Registry
 # =============================================================================
 
+# Headers in these folders come with the system.
+SYSTEM_FOLDERS = frozenset(('arpa', 'linux', 'mach', 'net', 'netinet', 'sys'))
+
+# With only these commands, this tool knows every target that a CMakeLists.txt declares, because
+# the name is in the call. That does not hold for include() and for functions of the project.
+KNOWN_COMMANDS = frozenset("""
+add_compile_definitions add_compile_options add_custom_command add_custom_target add_definitions
+add_dependencies add_executable add_library add_link_options add_subdirectory add_test
+cmake_minimum_required cmake_parse_arguments cmake_path cmake_policy configure_file
+cpp_binary cpp_library cpp_target cpp_test else elseif embed_binary enable_language enable_testing
+endforeach endfunction endif endmacro endwhile execute_process file find_file find_library
+find_package find_path find_program flatbuffer_cpp_library foreach function genrule
+get_directory_property get_filename_component get_property get_target_property grpc_cpp_library if
+import_dependencies include_directories include_guard install link_directories link_libraries list
+macro mark_as_advanced math message option project protobuf_cpp_library return separate_arguments
+set set_directory_properties set_property set_source_files_properties set_target_properties
+set_tests_properties source_group string target_compile_definitions target_compile_features
+target_compile_options target_include_directories target_link_directories target_link_libraries
+target_link_options target_precompile_headers target_sources targets_codegen targets_configure
+targets_deploy_skills targets_distribution targets_import_all targets_package targets_package_files
+targets_resources targets_test unset while""".split())
+# Those among them that declare targets which this tool does not register
+DECLARING_COMMANDS = frozenset(("add_custom_target", "add_executable", "add_library", "embed_binary",
+                                "grpc_cpp_library", "protobuf_cpp_library"))
+# Those that leave variables alone
+READING_COMMANDS = frozenset(("if", "elseif", "else", "endif", "while", "endwhile", "endforeach",
+                              "endfunction", "endmacro", "message", "add_subdirectory"))
+
+
 @dataclass
 class TargetRegistry:
     """
-    Registry that maps header files to their providing targets.
+    Registry of all targets, with the files that they list and the headers that they offer.
     """
-    # Map from header path to target that provides it
-    header_to_target: Dict[str, 'CppTarget'] = field(default_factory=dict)
-    # Map from the full path of a file to the target that lists it, and whether it offers the file
-    path_to_target: Dict[str, Tuple['CppTarget', bool]] = field(default_factory=dict)
-    # Map from target name to target
-    targets: Dict[str, 'CppTarget'] = field(default_factory=dict)
+    # Root source directory, which the paths of the targets are relative to
+    source_root: Path = field(default_factory=lambda: Path("."))
+    # The name that the labels start with if the name of the project is not known
+    namespace: str = ""
+    targets: List[Target] = field(default_factory=list)
+    # Map from a label to its targets. Two calls can have the same one, for two platforms.
+    by_label: Dict[str, List[Target]] = field(default_factory=dict)
+    # Expressions for the labels that only CMake knows, with their targets
+    unclear_labels: List[Tuple[re.Pattern, Target]] = field(default_factory=list)
+    # Map from a plain name to the targets of the project that have it
+    by_name: Dict[str, List[Target]] = field(default_factory=dict)
+    # Map from a header, as others include it, to the targets that offer it
+    by_header: Dict[str, List[Target]] = field(default_factory=dict)
+    # Map from the full path of a file to the targets that list it, and whether they offer it
+    by_path: Dict[str, List[Tuple[Target, bool]]] = field(default_factory=dict)
     # Map from the name of a rule to the files that it makes
     rules: Dict[str, GeneratedFiles] = field(default_factory=dict)
+    # Map from a variable to the words that set() and the like give it anywhere
+    variables: Dict[str, List[str]] = field(default_factory=dict)
+    # Names of variables that other commands can give a value
+    written: Set[str] = field(default_factory=set)
+    # Map from the name of a target to the calls of other commands that can link it to libraries
+    links: Dict[str, List[List[str]]] = field(default_factory=dict)
+    # Names of targets that other commands can give more headers
+    changed: Set[str] = field(default_factory=set)
     # Names that other calls declare, or may declare, as targets
     other_names: Set[str] = field(default_factory=set)
-    # Expressions for the names of targets that a variable is a part of
+    # Expressions for the names of targets in functions that a variable is a part of
     name_patterns: Set[str] = field(default_factory=set)
+    # The CMakeLists.txt files in which no call can declare a target without this tool noticing
+    understood: Set[str] = field(default_factory=set)
     # Files that could not be read, whose targets are therefore not known
     skipped: List[Path] = field(default_factory=list)
-    # Root source directory
-    source_root: Path = field(default_factory=lambda: Path("."))
-    namespace: str = ""
+    # The dependencies that this run has added, under the id() of the target
+    added: Dict[int, Set[str]] = field(default_factory=dict)
 
-    def register_target(self, target: Union[CppTarget, FlatbuffersCppTarget]) -> None:
-        """Register a target and map its headers."""
-        self.targets[target.target] = target
-
-        for header in self._get_target_headers(target):
-            if header not in self.header_to_target:
-                self.header_to_target[header] = target
-            elif self.header_to_target[header].target != target.target:
-                existing = self.header_to_target[header]
-                print(f"Warning: Header '{header}' already registered by '{existing.target}', "
-                      f"ignoring registration from '{target.target}'", file=sys.stderr)
-
+    def register_target(self, target: Target) -> None:
+        """Register a target with its files and headers."""
+        self.targets.append(target)
+        for label in self._labels(target):
+            self.by_label.setdefault(label, []).append(target)
+            if "$" in label:
+                self.unclear_labels.append((re.compile(name_pattern(label)), target))
+        if not target.third_party:
+            self.by_name.setdefault(target.target, []).append(target)
+        for header in dict.fromkeys(self.get_headers(target)):
+            self.by_header.setdefault(header, []).append(target)
         if isinstance(target, CppTarget) and not target.third_party:
-            for path in self.list_files(target, target.sources, target.source_directory):
-                self.path_to_target.setdefault(path, (target, False))
-            for path in self.list_files(target, target.headers, target.header_directory):
-                self.path_to_target[path] = (target, True)
+            here = self.directory(target)
+            for entries, folder, offered in (
+                    (target.sources, target.source_directory_in(here), False),
+                    (target.headers, target.header_directory_in(here), True)):
+                for path in filter(None, (resolve_entry(entry, folder, here) for entry in entries)):
+                    self.by_path.setdefault(full_path(path), []).append((target, offered))
 
-    def list_files(self, target: CppTarget, entries: List[str], directory_of) -> List[str]:
-        """The full paths of those entries of a file list that this tool can resolve."""
-        here = self.source_root / (target.cmake_lists_path or "")
-        paths = [resolve_entry(entry, directory_of(self.source_root), here) for entry in entries]
-        return [full_path(path) for path in paths if path is not None]
+    def directory(self, target: Target) -> Path:
+        """The directory of the CMakeLists.txt that declares a target."""
+        return self.source_root / (target.cmake_lists_path or "")
 
-    def _get_target_headers(self, target: Union[CppTarget, FlatbuffersCppTarget]) -> List[str]:
-        """Get all headers provided by a target."""
+    def label(self, target: Target) -> str:
+        """The name by which other files call a target. It has a $ where only CMake knows a part."""
+        return self._labels(target)[0]
+
+    def _labels(self, target: Target) -> List[str]:
+        """The labels of a target, as the rules make them, with the usual one first."""
+        if target.third_party:
+            return [target.target]
+        here = self.directory(target)
+        project = target.project
+        name = (project.name if project else None) or self.namespace
+        root = self.source_root
+        if project is not None and project.source_root is not None:
+            root = project.source_root
+        roots = [root]
+        if isinstance(target, FlatbuffersCppTarget):
+            roots.append(self.schema_root(target))
+        elif target.namespace_root:
+            roots = [resolve_list_directory(here, target.namespace_root)]
+        labels = []
+        for folder in roots:
+            below = ["$"] if folder is None else folders_below(here, folder)
+            labels.append('::'.join(filter(None, [name, *below, target.target])))
+        return list(dict.fromkeys(labels))
+
+    def schema_root(self, target: FlatbuffersCppTarget) -> Optional[Path]:
+        """The directory that the headers of schemas mirror, or None when only CMake knows it."""
+        here = self.directory(target)
+        if target.schema_root:
+            return resolve_list_directory(here, target.schema_root)
+        root = self.source_root
+        if target.project is not None and target.project.source_root is not None:
+            root = target.project.source_root
+        return root if is_inside(here, root) else here
+
+    def get_headers(self, target: Target) -> List[str]:
+        """All headers that a target offers, by the names that others include."""
         if isinstance(target, FlatbuffersCppTarget):
             # Flatbuffer targets provide both .fbs files and generated _generated.h files
-            headers = []
+            root = self.schema_root(target)
             schemas, made = self.split_generated(target.schemas)
-            schemas += [path for path in made if path.endswith(".fbs")]
-            for schema in schemas:
-                if target.cmake_lists_path:
-                    prefix = target.cmake_lists_path + "/"
-                else:
-                    prefix = ""
-                headers.append(f"{prefix}{schema}")
-                # Generated header has _generated.h suffix
-                base = schema.rsplit('.', 1)[0] if '.' in schema else schema
-                headers.append(f"{prefix}{base}_generated.h")
-            return headers
-        else:
-            return target.headers
+            here = self.directory(target)
+            paths = [resolve_entry(schema, here, here) for schema in schemas]
+            # The build directory has the same folders as the source directory.
+            paths += [here / path for path in made if path.endswith(".fbs")]
+            names = []
+            for path in filter(None, paths):
+                if root is not None and is_inside(path, root):
+                    names.append(os.path.relpath(full_path(path, False), full_path(root, False))
+                                 .replace('\\', '/'))
+            prefix = target.include_prefix.strip('/') + '/' if target.include_prefix else ''
+            return names + [f"{prefix}{name.rpartition('.')[0] or name}_generated.h" for name in names]
+        headers = list(target.headers)
+        if target.export_header:
+            headers.append(f"{target.target.lower()}_export.h")
+        return headers
 
     def rule(self, entry: str) -> Optional[GeneratedFiles]:
         """The rule that an entry of a file list names, if it names one."""
@@ -195,116 +282,202 @@ class TargetRegistry:
 
     def register_generated_headers(self) -> None:
         """Map what rules make to the targets that offer it, once every rule is known."""
-        for target in self.targets.values():
+        for target in self.targets:
             if isinstance(target, CppTarget) and not target.third_party:
                 for header in self.split_generated(target.headers)[1]:
-                    self.header_to_target.setdefault(header, target)
+                    self.by_header.setdefault(header, []).append(target)
 
-    def find_target_for_header(self, header: str) -> Optional[Union[CppTarget, FlatbuffersCppTarget]]:
-        """Find which target provides a given header."""
-        return self.header_to_target.get(header)
+    def meaning(self, dependency: str) -> List[Target]:
+        """The registered targets that a dependency can mean."""
+        if "::" not in dependency:
+            return self.by_name.get(dependency) or self.by_label.get(dependency, [])
+        found = self.by_label.get(dependency)
+        if found is None and "$" not in dependency:
+            found = [target for label, target in self.unclear_labels if label.fullmatch(dependency)]
+        return found or []
 
-    def belongs(self, dependency: str, package_target: CppTarget) -> bool:
-        """Whether a dependency is one of the targets of a package.
+    def canonical(self, dependency: str) -> str:
+        """The label of the target that a dependency means, or the dependency itself."""
+        labels = {self.label(target) for target in self.meaning(dependency)}
+        return labels.pop() if len(labels) == 1 and "$" not in min(labels) else dependency
 
-        Args:
-            dependency: A dependency as a target declares it.
-            package_target: The registered target of the package.
-        """
-        if dependency == package_target.target or dependency in package_target.package_targets:
+    def means(self, dependency: str, target: Target) -> bool:
+        """Whether a dependency means a target, or another target of the same package."""
+        if any(found is target for found in self.meaning(dependency)):
+            return True
+        if not target.third_party or not target.package:
+            return False
+        if dependency == target.target or dependency in target.package_targets:
             return True
         parts = [plain_name(part) for part in dependency.split('::')]
-        package = plain_name(package_target.package)
+        package = plain_name(target.package)
         return bool(package) and len(parts) > 1 and package in parts + [''.join(parts)]
 
-    def may_reach(self, dependency: str, includes: Set[Tuple[str, str]]) -> bool:
-        """Whether includes that no target offers by these names may still need a dependency.
+    def own_paths(self, target: Target, include: Include) -> List[Path]:
+        """Where a compiler looks for a header before it looks at the libraries of a target."""
+        here = self.directory(target)
+        folders = [Path(include.file).parent] if include.quoted else []
+        folders.append(here)
+        if isinstance(target, CppTarget):
+            folders += [target.source_directory_in(here), target.header_directory_in(here)]
+        return [folder / include.name for folder in folders if folder is not None]
 
-        Args:
-            dependency: The dependency of a target.
-            includes: Files of that target, each with the name of a header that it includes.
+    def find_offers(self, target: Target, include: Include) -> List[Target]:
+        """Find the targets that offer a header, as a compiler would look for it.
+
+        Returns:
+            Those targets. Only the target itself if it lists the file, or offers a header of that
+            name.
         """
-        target = self.targets.get(self.resolve(dependency))
-        if target is None:
+        for number, path in enumerate(self.own_paths(target, include)):
+            listed = self.by_path.get(full_path(path), [])
+            if any(lister is target for lister, _ in listed):
+                return [target]
+            if include.quoted and number == 0 and path.is_file():
+                return [lister for lister, offered in listed if offered]
+        offers = self.by_header.get(include.name.replace('\\', '/'), [])
+        return [target] if any(offer is target for offer in offers) else offers
+
+    def offers_more(self, target: Target, seen: Optional[Set[int]] = None) -> bool:
+        """Whether a target can offer headers that this tool does not see."""
+        seen = set() if seen is None else seen
+        if id(target) in seen or target.third_party:
             return False
-        # An include directory can shorten the name, and the folder of the headers can be a part of it.
-        names = ['/' + header.lower() for header in self._get_target_headers(target)]
-        folder = None
-        if isinstance(target, CppTarget) and not target.third_party:
-            folder = target.header_directory(self.source_root)
-            names += [path.lower() for path
-                      in self.list_files(target, target.headers, target.header_directory)]
-        for file, include in includes:
-            lister, _ = self.path_to_target.get(full_path(Path(file).parent / include), (None, False))
-            if lister is target:
+        seen.add(id(target))
+        if target.unknown_keywords or target.target in self.changed:
+            return True
+        if isinstance(target, FlatbuffersCppTarget):
+            entries = target.schemas
+            public = target.dependencies
+            if self.schema_root(target) is None:
                 return True
-            end = '/' + include.replace('\\', '/').lower()
-            if any(name.endswith(end) for name in names):
+        else:
+            entries = target.headers
+            public = target.public_dependencies
+            if target.includes or "HEADER_DIR" in target.unknown_directories(self.directory(target)):
                 return True
-            if folder is not None and (folder / include).is_file():
-                return True  # It is among the headers of the target, which does not list it.
+        if any("$" in entry or names_rule(entry) and not (self.rule(entry) and self.rule(entry).complete)
+               for entry in entries):
+            return True
+        # A library can hand on the headers of a package.
+        return any(not self.meaning(dependency) or any(self.offers_more(other, seen)
+                                                       for other in self.meaning(dependency))
+                   for dependency in public)
+
+    def may_offer(self, dependency: str, unknown: Set[Include]) -> bool:
+        """Whether one of the includes that no target offers can still need a dependency."""
+        for target in self.meaning(dependency):
+            # An include directory can shorten the name, and the folder of the headers can be a part
+            # of it.
+            names = ['/' + header.lower() for header in self.get_headers(target)]
+            folder = None
+            if isinstance(target, CppTarget) and not target.third_party:
+                here = self.directory(target)
+                folder = target.header_directory_in(here)
+                names += [full_path(path).lower() for path in
+                          filter(None, (resolve_entry(entry, folder, here) for entry in target.headers))]
+            for include in unknown:
+                listed = self.by_path.get(full_path(Path(include.file).parent / include.name), [])
+                if any(lister is target for lister, _ in listed):
+                    return True
+                end = '/' + include.name.replace('\\', '/').lower()
+                if any(name.endswith(end) for name in names):
+                    return True
+                if folder is not None and (folder / include.name).is_file():
+                    return True  # It is among the headers of the target, which does not list it.
+            if unknown and self.offers_more(target):
+                return True
         return False
 
-    def resolve(self, dependency: str) -> str:
-        """The name of the registered target that a dependency means, or the dependency itself."""
-        name = dependency.split('::')[-1]
-        target = self.targets.get(name)
-        if target is not None and self.get_dependency_name(target) == dependency:
-            return name
-        return dependency
+    def is_gone(self, dependency: str) -> bool:
+        """Whether a label of the project certainly means nothing any more.
 
-    def judges(self, dependency: str) -> bool:
-        """Whether includes can show that a dependency is needed or not.
-
-        They can for registered targets, and for a label of the project that nothing declares.
-        They cannot for libraries of the system, packages that were not scanned, and targets of
-        rules that this tool does not know.
+        That is so if its folder has no CMakeLists.txt, or one that this tool understands and that
+        declares no such target. A library outside of the source root, such as one in the top
+        directory, has no folder in its label, so nothing tells whether it is still there.
         """
-        if '$' in dependency:
+        name, *folders = dependency.split('::')
+        if (not re.fullmatch(r'[\w.+-]+(?:::[\w.+-]+){2,}', dependency) or self.skipped
+                or self.meaning(dependency)):
             return False
-        if self.resolve(dependency) in self.targets:
-            return True
-        name = dependency.split('::')[-1]
-        return (bool(self.namespace) and dependency.startswith(self.namespace + '::')
-                and not self.skipped and name not in self.other_names
-                and not any(re.fullmatch(pattern, name) for pattern in self.name_patterns))
+        target = folders.pop()
+        if (target in self.other_names or dependency in self.other_names
+                or any("$" in self.label(other) for other in self.by_name.get(target, []))
+                or any(re.fullmatch(pattern, target) for pattern in self.name_patterns)):
+            return False
+        roots = {project.source_root for project in {other.project for other in self.targets
+                                                     if not other.third_party} if project
+                 and project.name == name}
+        if name == self.namespace:
+            roots.add(self.source_root)
+        if not roots or None in roots:
+            return False
+        files = [root.joinpath(*folders, 'CMakeLists.txt') for root in roots]
+        return all(not file.is_file() or full_path(file) in self.understood for file in files)
 
     def rename_target(self, old_name: str, new_name: str) -> bool:
-        """Rename a registered target, updating all header mappings."""
-        if old_name not in self.targets:
-            return False
-        target = self.targets.pop(old_name)
-        target.target = new_name
-        # The author knows the name, which the scan of a package can only guess.
-        target.guessed = False
-        self.targets[new_name] = target
-        # Update header_to_target mappings (they reference the same object, so
-        # the .target field is already updated)
-        return True
+        """Give the target of a package the name that the author knows."""
+        found = [target for target in self.by_label.get(old_name, []) if target.third_party]
+        for target in found:
+            self.by_label[old_name].remove(target)
+            target.target = new_name
+            target.package_targets = [new_name]
+            self.by_label.setdefault(new_name, []).append(target)
+        return bool(found)
 
-    def get_dependency_name(self, target: Union[CppTarget, FlatbuffersCppTarget], namespace: Optional[str] = None) -> str:
-        """Get the fully qualified dependency name for a target."""
-        if target.third_party:
-            return target.target
+    def words_of(self, entry: str, seen: Optional[Set[str]] = None) -> Tuple[List[str], bool]:
+        """The words behind the variables of an entry, and whether these are all known."""
+        seen = set() if seen is None else seen
+        words = [entry]
+        known = not re.search(r'\$(?:ENV|CACHE)\{', entry)
+        for name in re.findall(r'\$\{([^${}]+)\}', entry):
+            if name in seen or name.startswith(('CMAKE_', 'PROJECT_')):
+                continue
+            seen.add(name)
+            known = known and name in self.variables and name not in self.written
+            for value in self.variables.get(name, []):
+                more, sure = self.words_of(value, seen)
+                words += more
+                known = known and sure
+        return words, known
 
-        if not target.cmake_lists_path:
-            return target.target
+    def reaches(self, start: Target, goal: Target) -> bool:
+        """Whether a target depends on another one, directly or not."""
+        seen: Set[int] = set()
+        stack = [start]
+        while stack:
+            target = stack.pop()
+            if target is goal:
+                return True
+            if id(target) not in seen:
+                seen.add(id(target))
+                for name in {*target.get_all_dependencies(), *self.added.get(id(target), ())}:
+                    stack += self.meaning(name)
+        return False
 
-        path_components = target.cmake_lists_path.split('/')
-        components = [namespace or self.namespace] + path_components + [target.target]
-        components = [part for part in components if part and part != "."]
-        return '::'.join(components)
+
+def name_pattern(name: str) -> str:
+    """An expression for the names that one with variables in it can stand for."""
+    return '.+'.join(re.escape(part) for part in re.split(r'\$(?:\{[^{}]*\})?', name))
 
 
-def plain_name(name: str) -> str:
-    """The part of a name that packages and their targets have in common."""
-    name = re.sub(r'[^a-z0-9]', '', name.lower())
-    return name[3:] if name.startswith('lib') and len(name) > 3 else name
+def full_path(path: Path, normcase: bool = True) -> str:
+    """A path to compare with others, or to compute with if the case shall stay."""
+    path = os.path.abspath(path)
+    return (os.path.normcase(path) if normcase else path).replace('\\', '/')
 
 
-def full_path(path: Path) -> str:
-    """A path to compare with others."""
-    return os.path.normcase(os.path.abspath(path)).replace('\\', '/')
+def is_inside(path: Path, folder: Path) -> bool:
+    """Whether a path is a folder or something in it."""
+    return (full_path(path) + '/').startswith(full_path(folder).rstrip('/') + '/')
+
+
+def folders_below(path: Path, root: Path) -> List[str]:
+    """The names of the folders that lead from one to another, or none if it is elsewhere."""
+    if not is_inside(path, root) or not root.is_dir():
+        return []
+    below = full_path(path, False)[len(full_path(root, False).rstrip('/')) + 1:]
+    return below.split('/') if below else []
 
 
 # =============================================================================
@@ -314,39 +487,23 @@ def full_path(path: Path) -> str:
 @dataclass
 class Analysis:
     """What the files of a target tell about its dependencies."""
-    # Names of registered targets, or dependencies as the target declares them
+    # Labels of registered targets, or dependencies as the target declares them
     public: Set[str] = field(default_factory=set)
     private: Set[str] = field(default_factory=set)
     # Declared dependencies that are needed, but which group they belong to cannot be told
     kept: Set[str] = field(default_factory=set)
-    # (file, include) for every include that no target offers
-    unknown: Set[Tuple[str, str]] = field(default_factory=set)
-    # (package, file, include) for those that need a package whose target is a guess
-    unnamed: Set[Tuple[str, str, str]] = field(default_factory=set)
+    # Every include that no target offers
+    unknown: Set[Include] = field(default_factory=set)
+    # (package, its most likely target, include) for those that need a package without telling
+    # which target of it
+    unnamed: Set[Tuple[str, str, Include]] = field(default_factory=set)
+    # What the author has to decide, as (include, reason)
+    open: Set[Tuple[Include, str]] = field(default_factory=set)
     # What can include more than this tool sees
     unread: List[str] = field(default_factory=list)
-
-def unresolved_directories(
-    target: Union[CppTarget, FlatbuffersCppTarget],
-    source_root: Path
-) -> List[str]:
-    """Name the file-list directories of a target that cannot be resolved.
-
-    Args:
-        target: The parsed target.
-        source_root: Directory its cmake_lists_path is relative to.
-
-    Returns:
-        "HEADER_DIR", "SOURCE_DIR", both or neither, for each that
-        CppTarget.header_directory or source_directory returns None for.
-        Always empty for a FlatBuffers target, which has neither.
-    """
-    if not isinstance(target, CppTarget):
-        return []
-    return [keyword for keyword, directory in (
-        ("HEADER_DIR", target.header_directory(source_root)),
-        ("SOURCE_DIR", target.source_directory(source_root)),
-    ) if directory is None]
+    # Declared dependencies whose library is gone, and those that no include needs
+    gone: List[str] = field(default_factory=list)
+    unneeded: List[str] = field(default_factory=list)
 
 
 # Files that a list can hold and that include nothing
@@ -358,7 +515,7 @@ def list_includes(
     directory: Optional[Path],
     here: Path,
     unread: List[str]
-) -> List[Tuple[str, str]]:
+) -> List[Include]:
     """Read the includes of one of a target's file lists.
 
     Args:
@@ -370,24 +527,24 @@ def list_includes(
             can include more than it sees.
 
     Returns:
-        (file, include) pairs, one per include each file holds, with the
-        file spelled as resolved.
+        One per name that each file includes, with the file spelled as
+        resolved.
     """
-    includes: List[Tuple[str, str]] = []
+    found: List[Include] = []
     for entry in entries:
         path = resolve_entry(entry, directory, here)
         try:
-            found, complete = read_c_includes(path) if path is not None else ([], False)
+            names, complete = read_c_includes(path) if path is not None else ([], False)
         except OSError:
-            found, complete = [], False
-        includes.extend((str(path), inc) for inc in found)
+            names, complete = [], False
+        found.extend(names)
         if not complete and os.path.splitext(entry)[1].lower() not in OTHER_EXTENSIONS:
             unread.append(entry)
-    return includes
+    return found
 
 
 def analyze_target_dependencies(
-    target: Union[CppTarget, FlatbuffersCppTarget],
+    target: Target,
     registry: TargetRegistry,
     verbose: bool = False
 ) -> Analysis:
@@ -396,12 +553,12 @@ def analyze_target_dependencies(
     if target.third_party:
         return result
 
-    source_root = registry.source_root
-    here = source_root / (target.cmake_lists_path or "")
+    here = registry.directory(target)
+    result.unread += target.unknown_keywords
 
     # What public files include needs a public dependency, and what others do a private one.
-    header_includes: List[Tuple[str, str]] = []
-    source_includes: List[Tuple[str, str]] = []
+    public: List[Include] = []
+    private: List[Include] = []
     if isinstance(target, FlatbuffersCppTarget):
         schemas, made = registry.split_generated(target.schemas)
         for schema in schemas:
@@ -409,43 +566,41 @@ def analyze_target_dependencies(
             if path is None or not path.is_file():
                 result.unread.append(schema)
             else:
-                header_includes += [(str(path), inc) for inc in parse_fbs_includes(path)]
+                public += [Include(str(path), name) for name in parse_fbs_includes(path)]
     else:
+        source_dir, header_dir = target.source_directory_in(here), target.header_directory_in(here)
         headers, made_headers = registry.split_generated(target.headers)
         sources, made = registry.split_generated(target.sources)
         made += made_headers
-        header_includes = list_includes(headers, target.header_directory(source_root), here,
-                                        result.unread)
-        source_includes = list_includes(sources, target.source_directory(source_root), here,
-                                        result.unread)
+        public = list_includes(headers, header_dir, here, result.unread)
+        private = list_includes(sources, source_dir, here, result.unread)
         for group, entry in target.precompiled:
-            includes = header_includes if group == 'public' else source_includes
+            found = public if group == 'public' else private
             name = entry.strip('<>"')
-            path = resolve_entry(name, here, here)
-            if path is not None and path.is_file():
-                includes += list_includes([name], here, here, result.unread)
-            if path is None:
-                result.unread.append(entry)
+            folders = [folder for folder in (header_dir if group == 'public' else source_dir, here)
+                       if (path := resolve_entry(name, folder, here)) is not None and path.is_file()]
+            if folders and entry[:1] not in '<"':
+                found += list_includes([name], folders[0], here, result.unread)
+            elif read_as_spelled(name):
+                found.append(Include(str(here / "CMakeLists.txt"), name, False))
             else:
-                includes.append((str(here / "CMakeLists.txt"), name))
+                result.unread.append(entry)
     # Nothing tells what the files that rules make include.
     result.unread += made
 
-    target_sources = target.sources if isinstance(target, CppTarget) else []
-    for includes, group in ((header_includes, result.public), (source_includes, result.private)):
-        for src_file, inc in includes:
-            # A header that lies where the name leads from the file comes before others of that name.
-            beside = Path(src_file).parent / inc
-            lister, offered = registry.path_to_target.get(full_path(beside), (None, False))
-            provider = lister if offered else registry.find_target_for_header(inc)
-            if inc in made or target.target in [other.target for other in (lister, provider) if other]:
+    for names, group in ((public, result.public), (private, result.private)):
+        for include in names:
+            if include.name in made:
                 continue
-            if provider is not None:
-                _add_provider(target, provider, (src_file, inc), group, registry, result)
-            elif inc not in target_sources:
-                result.unknown.add((src_file, inc))
-                if lister is None and beside.is_file():
-                    result.unread.append(inc)
+            offers = registry.find_offers(target, include)
+            if offers:
+                _add_provider(target, offers, include, group, registry, result)
+                continue
+            if include.name in STANDARD or include.name.split('/')[0] in SYSTEM_FOLDERS:
+                continue
+            result.unknown.add(include)
+            if any(path.is_file() for path in registry.own_paths(target, include)):
+                result.unread.append(include.name)
     result.private -= result.public
 
     if verbose and (result.public or result.private):
@@ -459,76 +614,129 @@ def analyze_target_dependencies(
 
 
 def _add_provider(
-    target: Union[CppTarget, FlatbuffersCppTarget],
-    provider: Union[CppTarget, FlatbuffersCppTarget],
-    include: Tuple[str, str],
+    target: Target,
+    offers: List[Target],
+    include: Include,
     group: Set[str],
     registry: TargetRegistry,
     result: Analysis
 ) -> None:
-    """Note that an include needs the target that offers the header.
+    """Note that an include needs one of the targets that offer the header.
 
-    A package can have several targets, and the scan does not know which of them has a header, or
-    not even their names. Those that the target already declares are taken to be right.
+    What the target already declares is taken to be right, such as the second of two libraries with
+    the same header. This tool only adds a dependency if there is no doubt about it.
     """
-    if provider.third_party and provider.package:
-        declared = [dependency for dependency in target.get_all_dependencies()
-                    if registry.belongs(dependency, provider)]
-        if len(declared) == 1:
-            group.add(registry.resolve(declared[0]))
+    if any(offer is target for offer in offers):
+        return
+    declared = {registry.canonical(dependency) for dependency in target.get_all_dependencies()
+                if any(registry.means(dependency, offer) for offer in offers)}
+    if declared:
+        (group if len(declared) == 1 else result.kept).update(declared)
+        return
+
+    # A program cannot be linked, and the project's own libraries come before those of packages.
+    libraries = [offer for offer in offers if not isinstance(offer, (CppBinary, CppTest))]
+    if not libraries:
+        program = min(registry.label(offer) for offer in offers)
+        result.open.add((include, f"{program} offers it, which is a program. Move it into a library."))
+        return
+    libraries = [offer for offer in libraries if not offer.third_party] or libraries
+    provider = libraries[0]
+    labels = sorted({registry.label(library) for library in libraries})
+    if len(labels) == 1 and provider.third_party and provider.package:
+        labels = [target_for_header(include.name, provider.package_targets, provider.package)]
+    if isinstance(target, CppTest) and labels[0] in ("GTest::gtest", "GTest::gtest_main"):
+        return  # The rule itself adds it.
+
+    # The call can name it in a way that hides it from the parse, and so can another command.
+    names = {name for library in libraries for name in (
+        registry.label(library), library.target, *getattr(library, "package_targets", ()))}
+    words = [strip_quotes(token.value) for token in _dependency_tokens(target)]
+    words += [word for call in registry.links.get(target.target, []) for word in call]
+    unclear = []
+    for word in words:
+        texts, known = registry.words_of(word)
+        if any(re.search(rf"(?<!\w)(?<!::){re.escape(name)}(?!\w|::)", text)
+               for name in names for text in texts):
             return
-        if declared:
-            result.kept.update(registry.resolve(dependency) for dependency in declared)
-            return
-        if provider.guessed:
-            result.unnamed.add((provider.package, *include))
-            return
-    group.add(provider.target)
+        if not known and ("$<" in word or any(re.fullmatch(name_pattern(word), name) for name in names)):
+            unclear.append(word)
+
+    label = labels[0]
+    if label is None:
+        result.unnamed.add((provider.package, provider.target, include))
+    elif len(labels) > 1:
+        result.open.add((include, f"add one of {', '.join(labels)}"))
+    elif "$" in label:
+        place = (registry.directory(provider) / "CMakeLists.txt").as_posix()
+        result.open.add((include, f"add the target that {place} declares as {provider.target}"))
+    elif unclear:
+        result.open.add((include, f"add {label}, unless {' or '.join(dict.fromkeys(unclear))} names it"))
+    elif registry.reaches(provider, target):
+        result.open.add((include, f"{label} offers it, but depends on this target itself"))
+    else:
+        group.add(label)
 
 
 def regenerate_target(
-    target: Union[CppTarget, FlatbuffersCppTarget],
+    target: Target,
     registry: TargetRegistry,
-    verbose: bool = False
-) -> Tuple[Union[CppTarget, FlatbuffersCppTarget], Analysis]:
+    verbose: bool = False,
+    prune: bool = False
+) -> Tuple[Target, Analysis]:
     """
     Regenerate a target with updated dependencies.
 
     A target whose HEADER_DIR or SOURCE_DIR cannot be read as CMake does --
     one holding a variable only a configure could expand, an escape or a `;`
     -- is returned as it is, with a warning: its files cannot be read, and
-    dependencies computed without them would be wrong. If only some of its
+    dependencies computed without them would be wrong. So is one without any
+    file, because its dependencies have another reason. If only some of its
     files cannot be read, it gets the dependencies that the others need and
     loses none.
+
+    Args:
+        target: The target.
+        registry: Knows all targets.
+        verbose: Print what the files need.
+        prune: Remove the dependencies that no include needs.
 
     Returns:
         Tuple of the new target and what its files told
     """
-    unresolved = unresolved_directories(target, registry.source_root)
-    if unresolved:
-        print(f"Warning: {target.target}: {' and '.join(unresolved)} cannot "
-              f"be resolved without CMake, so its dependencies are "
-              f"left as declared", file=sys.stderr)
-        return target, Analysis()
+    if isinstance(target, CppTarget):
+        unresolved = target.unknown_directories(registry.directory(target))
+        if unresolved:
+            print(f"Warning: {target.target}: {' and '.join(unresolved.values())}, so its "
+                  f"dependencies are left as declared", file=sys.stderr)
+            return target, Analysis()
+        if not (target.sources or target.headers or target.precompiled or target.unknown_keywords):
+            return target, Analysis()
 
     found = analyze_target_dependencies(target, registry, verbose)
     needed = found.public | found.private | found.kept
-    unneeded = [d for d in target.get_all_dependencies()
-                if registry.judges(d) and registry.resolve(d) not in needed
-                and not registry.may_reach(d, found.unknown)]
-    if unneeded and found.unread:
+    declared = target.get_all_dependencies()
+    found.gone = [d for d in declared if registry.is_gone(d)]
+    removed = list(found.gone)
+    unneeded = [d for d in declared
+                if registry.meaning(d) and registry.canonical(d) not in needed
+                and not registry.may_offer(d, found.unknown)]
+    if not found.unread:
+        found.unneeded = unneeded
+        if prune:
+            removed += unneeded
+    elif prune and unneeded:
         some = ', '.join(sorted(set(found.unread))[:3])
         print(f"Warning: {target.target}: No include needs {', '.join(unneeded)}, but this tool "
               f"cannot tell what {some} includes, so nothing is removed", file=sys.stderr)
-        unneeded = []
 
     def regenerated(declared: List[str], added: Set[str], elsewhere: Set[str]) -> List[str]:
         """The declared dependencies in their order, and then the new ones."""
-        kept = [registry.resolve(d) if registry.judges(d) else d
-                for d in declared if d not in unneeded]
-        kept = [d for d in dict.fromkeys(kept) if d not in elsewhere]
+        kept = dict.fromkeys(registry.canonical(d) for d in declared if d not in removed)
+        kept = [d for d in kept if d not in elsewhere]
         return kept + sorted(added.difference(kept))
 
+    registry.added[id(target)] = needed
     if isinstance(target, FlatbuffersCppTarget):
         return replace(target, dependencies=regenerated(
             target.dependencies, found.public | found.private, set())), found
@@ -536,8 +744,8 @@ def regenerate_target(
     # A dependency that only sources seem to need stays public unless every header was read.
     public = found.public
     if found.unread:
-        public = public | {registry.resolve(d) for d in target.public_dependencies
-                           if registry.resolve(d) in found.private}
+        public = public | {registry.canonical(d) for d in target.public_dependencies
+                           if registry.canonical(d) in found.private}
     return replace(
         target,
         public_dependencies=regenerated(target.public_dependencies, public,
@@ -602,6 +810,10 @@ def _find_dependencies_range(
     return None
 
 
+# Words of target_link_libraries() that say something about the library after them
+LINK_KEYWORDS = ("debug", "optimized", "general")
+
+
 def _unrewritable_reason(
     tokens: List[Token],
     start_index: int,
@@ -631,7 +843,7 @@ def _unrewritable_reason(
         last = [token for token in block if not token.value.startswith('#')][-1]
         for token in block:
             value = strip_quotes(token.value)
-            if value in PLATFORM_SENTINELS or value == LITERAL_KEYWORD:
+            if value in PLATFORM_SENTINELS or value in (LITERAL_KEYWORD, *LINK_KEYWORDS):
                 return f"its DEPENDENCIES hold {value}"
             if value.startswith('#') and token.line <= last.line:
                 return "its DEPENDENCIES hold a comment"
@@ -657,9 +869,9 @@ def _written_dependency(
     Args:
         target: The target the block belongs to. Its `statement`, when set,
             is the call the dependencies were read from.
-        dep: The dependency, quotes stripped, as the target lists it, or the
-            name of a registered target.
-        registry: Resolves a target to the name a dependency is written as.
+        dep: The label of the dependency, or the dependency as the target
+            lists it, quotes stripped.
+        registry: Knows what the dependencies of the call mean.
 
     Returns:
         The dependency as the call writes it, quotes included: stripping them
@@ -669,12 +881,12 @@ def _written_dependency(
         bare name in the file that declares it, and otherwise the label.
     """
     for token in _dependency_tokens(target):
-        if registry.resolve(strip_quotes(token.value)) == dep:
+        if registry.canonical(strip_quotes(token.value)) == dep:
             return token.value
-    found = registry.targets.get(dep)
-    if found is None or found.cmake_lists_path == target.cmake_lists_path:
-        return dep
-    return registry.get_dependency_name(found)
+    for found in registry.by_label.get(dep, []):
+        if found.cmake_lists_path == target.cmake_lists_path:
+            return found.target
+    return dep
 
 
 def _dependency_tokens(target: Union[CppTarget, FlatbuffersCppTarget]) -> List[Token]:
@@ -699,7 +911,7 @@ def _is_up_to_date(
 ) -> bool:
     """Whether the call of a target needs no change to get the dependencies of the new one."""
     def names(dependencies: List[str]) -> Set[str]:
-        return {registry.resolve(dependency) for dependency in dependencies}
+        return {registry.canonical(dependency) for dependency in dependencies}
 
     if isinstance(target, FlatbuffersCppTarget):
         return names(target.dependencies) == names(new_target.dependencies)
@@ -719,7 +931,7 @@ def _describe_change(
 ) -> str:
     """What the author has to change in a call that this tool leaves as it is."""
     def names(dependencies: List[str]) -> Set[str]:
-        return {registry.resolve(dependency) for dependency in dependencies}
+        return {registry.canonical(dependency) for dependency in dependencies}
 
     old, new = names(target.get_all_dependencies()), names(new_target.get_all_dependencies())
     changes = [("Add", new - old), ("Remove", old - new)]
@@ -831,6 +1043,9 @@ def _dependencies_edit(
         rest = text[end:].split('\n', 1)
         if indent is not None and not rest[0].strip() and len(rest) > 1:
             return start - len(indent), end + len(rest[0]) + 1, ''
+        # What follows must not become a part of a comment on the line above.
+        if indent is not None and tokens[dep_range[0] - 1].value.startswith('#'):
+            return start - len(indent), end, ''
         return start - (len(text[:start]) - len(text[:start].rstrip())), end, ''
 
     close = _token_char_offset(text, tokens[end_index])
@@ -929,65 +1144,126 @@ def parse_cmake_directory(
         relative_path = str(cmake_dir).replace('\\', '/')
 
     targets = []
-    calls = script.calls()
-    for statement in calls:
+    for statement in script.calls():
         try:
             target = parse_target(relative_path, statement)
             if target is not None:
                 targets.append(target)
-                continue
-            if statement.command in ('genrule', 'targets_codegen'):
+            elif statement.command in ('genrule', 'targets_codegen'):
                 rule = parse_genrule(statement)
                 registry.rules[rule.target] = rule
-                continue
         except CMakeParseError as e:
             print(f"Warning: {cmake_path}: {e}", file=sys.stderr)
             registry.skipped.append(cmake_path)
-        # Any word can be the name of a target, such as one that a function of the project declares.
-        registry.other_names.update(strip_quotes(token.value) for token in statement.arguments)
     add_project_settings(targets, cmake_dir)
     for target in targets:
         registry.register_target(target)
-    _note_name_patterns(script.statements, registry)
+    _note_commands(script, registry)
+    if all(statement.command in KNOWN_COMMANDS for statement in script.statements):
+        registry.understood.add(full_path(cmake_path))
 
     return script.tokens, targets
 
 
-def _note_name_patterns(statements: List[Statement], registry: TargetRegistry) -> None:
-    """Note the names after TARGET that a variable is a part of, as in a function or a loop."""
-    for statement in statements:
+def _note_commands(script: CMakeScript, registry: TargetRegistry) -> None:
+    """Note what the commands of a file say about variables, and about targets beside the rules."""
+    calls = {id(statement) for statement in script.calls()}
+    for statement in script.statements:
         words = [strip_quotes(token.value) for token in statement.arguments]
-        for word, name in zip(words, words[1:]):
-            if word == 'TARGET' and '$' in name:
-                pattern = '.+'.join(re.escape(part) for part in re.split(r'\$\{[^{}]*\}', name))
-                if pattern != '.+':
-                    registry.name_patterns.add(pattern)
+        command = statement.command
+        if command in ('set', 'foreach') and words and 'CACHE' not in words:
+            values = words[1:]
+            if command == 'foreach' and values[:2] == ['IN', 'LISTS']:
+                values = [f"${{{name}}}" for name in values[2:]]
+            registry.variables.setdefault(words[0], []).extend(values)
+        elif command == 'list' and words[:1] in (['APPEND'], ['PREPEND'], ['INSERT']):
+            registry.variables.setdefault(words[1] if len(words) > 1 else "", []).extend(words[2:])
+        elif command not in READING_COMMANDS:
+            registry.written.update(words)
+
+        # Any word of a function of the project can be the name of a target.
+        if command not in KNOWN_COMMANDS or command in DECLARING_COMMANDS:
+            registry.other_names.update(words)
+        if command not in KNOWN_COMMANDS:
+            registry.changed.update(words)
+            for word in words:
+                registry.links.setdefault(word, []).append(words)
+        elif command in ('target_include_directories', 'target_link_libraries', 'target_sources'):
+            registry.changed.update(words[:1])
+            if command == 'target_link_libraries' and words:
+                registry.links.setdefault(words[0], []).append(words[1:])
+        elif command in ('set_property', 'set_target_properties'):
+            if any(word.startswith('INTERFACE_') for word in words):
+                registry.changed.update(words)
+
+        # A rule in a function declares its target wherever that is called.
+        if id(statement) not in calls:
+            for word, name in zip(words, words[1:]):
+                if word == 'TARGET' and '$' not in name:
+                    registry.other_names.add(name)
+                elif word == 'TARGET' and name_pattern(name) != '.+':
+                    registry.name_patterns.add(name_pattern(name))
 
 
 # =============================================================================
 # Main Entry Point
 # =============================================================================
 
-def main():
+def report(title: str, lines: List[str]) -> None:
+    """Print a list with a title, if there is anything in it."""
+    if lines:
+        print()
+        print(title)
+        for line in lines:
+            print(f"  {line}")
+
+
+def report_findings(found: List[Tuple[Target, Analysis]], registry: TargetRegistry,
+                    prune: bool) -> None:
+    """Print what the author has to know or to decide."""
+    def per_target(field: str) -> List[str]:
+        return [f"{registry.label(target)}: {', '.join(getattr(analysis, field))}"
+                for target, analysis in found if getattr(analysis, field)]
+
+    report("Nothing declares these dependencies any more:", per_target("gone"))
+    report("No include needs these dependencies" + (
+        ":" if prune else ". Keep those that have another reason. --prune takes the others out:"),
+           per_target("unneeded"))
+    report("These includes need a decision:",
+           [f"{include.file}: '{include.name}': {reason}"
+            for include, reason in sorted(set().union(*(analysis.open for _, analysis in found)))])
+    report("These includes need a package, but the name of its target is not certain. Add the "
+           "target yourself, or give its name with --target-override:",
+           [f"{include.file}: '{include.name}' of the package {package} ({guess}=...)"
+            for package, guess, include in sorted(set().union(*(analysis.unnamed
+                                                                for _, analysis in found)))])
+    report("No target offers these headers. List them in one, or name their folder with "
+           "--include-dir:",
+           [f"{file}: '{name}'" for file, name in
+            sorted({(include.file, include.name) for _, analysis in found
+                    for include in analysis.unknown})])
+
+
+def main() -> int:
     parser = argparse.ArgumentParser(
         description='Regenerate CMake dependencies based on #include analysis',
         formatter_class=argparse.RawDescriptionHelpFormatter,
         epilog="""
 Examples:
-    # Basic usage - scan Source directory
-    python cmake_regenerate.py --namespace MyProject --source-dir Source
+    # Show what is missing in the directory Source
+    python cmake_regenerate.py
 
     # With vcpkg_installed directory (most common for CMake projects)
-    python cmake_regenerate.py --namespace MyProject --source-dir Source --vcpkg-installed build/vcpkg_installed/x64-windows
+    python cmake_regenerate.py --vcpkg-installed build/vcpkg_installed/x64-windows
 
     # With vcpkg packages directory (alternative layout)
-    python cmake_regenerate.py --namespace MyProject --source-dir Source --vcpkg-dir build/_deps/vcpkg-src/packages
+    python cmake_regenerate.py --vcpkg-dir build/_deps/vcpkg-src/packages
 
     # With additional include directories
-    python cmake_regenerate.py --namespace MyProject --source-dir Source --include-dir /path/to/includes=mylib::mylib
+    python cmake_regenerate.py --include-dir /path/to/includes=mylib::mylib
 
     # Change the files
-    python cmake_regenerate.py --namespace MyProject --source-dir Source --write
+    python cmake_regenerate.py --write
         """
     )
 
@@ -1020,14 +1296,20 @@ Examples:
 
     parser.add_argument(
         '--namespace', '-n',
-        required=True,
-        help='Namespace prefix for internal targets'
+        default='',
+        help='The name of the project, if its CMakeLists.txt does not give it as plain text'
     )
 
     parser.add_argument(
         '--dry-run', '-d',
         action='store_true',
         help='Show what would be changed without writing files (default)'
+    )
+
+    parser.add_argument(
+        '--prune', '-p',
+        action='store_true',
+        help='Also take out the dependencies that no include needs'
     )
 
     parser.add_argument(
@@ -1112,52 +1394,46 @@ Examples:
             cmake_data[cmake_path] = (tokens, targets)
     registry.register_generated_headers()
 
+    projects = {target.project.name if target.project else None
+                for target in registry.targets if not target.third_party}
+    if None in projects and not args.namespace:
+        print("Error: The CMakeLists.txt files do not give the name of the project as plain text. "
+              "Name it with --namespace.", file=sys.stderr)
+        return 1
+    if args.namespace and projects and not projects & {None, args.namespace}:
+        print(f"Warning: The labels begin with the name of the project, which is "
+              f"{' or '.join(sorted(projects))} and not {args.namespace}", file=sys.stderr)
+
     print(f"Parsed {len(registry.targets)} targets")
-    print(f"Registered {len(registry.header_to_target)} header mappings")
+    print(f"Registered {len(registry.by_header)} header mappings")
     print()
 
     # Regenerate dependencies
     print("Analyzing dependencies...")
-    all_unknown: Set[Tuple[str, str]] = set()
-    all_unnamed: Set[Tuple[str, str, str]] = set()
-    changes: Dict[Path, List] = {}
-
+    found: List[Tuple[Target, Analysis]] = []
+    changes: Dict[Path, List[Tuple[Target, Target]]] = {}
     for cmake_path, (_, targets) in cmake_data.items():
         changes[cmake_path] = []
         for target in targets:
-            new_target, found = regenerate_target(target, registry, args.verbose)
+            new_target, analysis = regenerate_target(target, registry, args.verbose, args.prune)
             changes[cmake_path].append((target, new_target))
-            all_unknown.update(found.unknown)
-            all_unnamed.update(found.unnamed)
-
-    # Report packages whose targets are not certain
-    if all_unnamed:
-        print()
-        print("These includes need a package, but the name of its target is not certain. Add the "
-              "target yourself, or give its name with --target-override:")
-        for package, src, inc in sorted(all_unnamed):
-            guess = next(target.target for target in registry.targets.values()
-                         if isinstance(target, CppTarget) and target.package == package)
-            print(f"  {src}: '{inc}' of the package {package} ({guess}=...)")
-
-    # Report unknown includes
-    if all_unknown:
-        print()
-        print(f"Warning: Found {len(all_unknown)} unknown includes:")
-        for src, inc in sorted(all_unknown):
-            print(f"  {src}: includes unknown header '{inc}'")
-        if not args.dry_run:
-            print()
-            print("Continuing anyway. Add the missing headers to a target or include directory.")
+            found.append((target, analysis))
+    report_findings(found, registry, args.prune)
 
     # Write updated CMakeLists.txt files
     print()
+    failed = False
     for cmake_path, (tokens, _) in cmake_data.items():
-        write_cmake_lists(cmake_path, tokens, changes[cmake_path], registry, dry_run=args.dry_run)
+        try:
+            write_cmake_lists(cmake_path, tokens, changes[cmake_path], registry, dry_run=args.dry_run)
+        except OSError as e:
+            print(f"Error: Could not write {cmake_path}: {e}", file=sys.stderr)
+            failed = True
 
     print()
     print("Done!")
+    return 1 if failed else 0
 
 
 if __name__ == '__main__':
-    main()
+    sys.exit(main())

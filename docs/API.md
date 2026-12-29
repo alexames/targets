@@ -1264,26 +1264,29 @@ project does this. In a read-only checkout, an outdated skill is a warning.
 ### Scripts
 
 Two scripts keep `CMakeLists.txt` files up to date. They need Python 3.10. `targets_tools_dir(<variable>)`
-tells where they are.
+tells where they are. They show what they would change, and change the files only with `--write`.
 
 ```sh
-python "$tools/cmake_file_sync.py" --source-dir Source --dry-run
-python "$tools/cmake_regenerate.py" --source-dir Source --namespace MyProject --dry-run
+python "$tools/cmake_file_sync.py" --source-dir Source
+python "$tools/cmake_regenerate.py" --source-dir Source --vcpkg-installed build/vcpkg_installed/x64-linux
 ```
 
-- `cmake_file_sync.py` follows files that you moved with `git mv` below the same directory, and takes
-  out entries whose file is gone. It does not add new files, because it cannot know which target they
-  belong to.
-- `cmake_regenerate.py` derives `DEPENDENCIES` from the `#include` lines. It knows the headers of
-  packages with `--vcpkg-installed <folder of the triplet>`. If it cannot tell which target of a package
-  has a header, it says so, and `--target-override <guess>=<target>` tells it. It keeps what it cannot
-  judge: packages that it does not know, targets of other rules, and lists with platform keywords or
-  comments. If it cannot read all files of a target, it adds dependencies and removes none. Check the
-  result for libraries that are linked but never included.
+- `cmake_file_sync.py` follows files and folders that you moved with `git mv` below the same directory,
+  and takes out entries of `SOURCES` and `SCHEMAS` whose file is gone. Run it before you commit, because
+  git tells it only about changes since the last commit. It does not add new files, because it cannot
+  know which target they belong to.
+- `cmake_regenerate.py` compares `DEPENDENCIES` with the `#include` lines. It adds a library if no other
+  one offers a header that the target includes, moves libraries between `PUBLIC` and `PRIVATE`, and takes
+  out labels whose library no longer exists. Everything else is up to you: it lists headers that several
+  targets or no target offers, and dependencies that no include needs. A library can be needed without
+  an include, so only `--prune` takes these out.
 
-Replace `--dry-run` with `--write` to change the files. Both know the C++ rules and
-`flatbuffer_cpp_library()`. They leave other calls alone, calls in a function of the project, and files
-that git ignores.
+`cmake_regenerate.py` knows the headers of packages with `--vcpkg-installed <folder of the triplet>`. If
+it takes the wrong target of a package, `--target-override <guess>=<target>` corrects that. It needs
+`--namespace <name>` only if the name of the project is not written out in `project()`.
+
+Both know the C++ rules and `flatbuffer_cpp_library()`. They leave alone what only CMake can read, calls in
+a function of the project, and files that git ignores.
 
 ## Requirements
 

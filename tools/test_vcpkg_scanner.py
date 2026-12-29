@@ -17,14 +17,14 @@ from vcpkg_scanner import (
     _select_best_target,
     extract_package_name,
     extract_package_name_from_list_file,
-    get_cmake_target_name,
-    is_certain,
+    find_cmake_targets,
     parse_cmake_targets_from_file,
     parse_vcpkg_list_file,
     scan_include_directory,
     scan_vcpkg_installed,
     scan_vcpkg_installed_fallback,
     scan_vcpkg_packages,
+    target_for_header,
 )
 
 
@@ -211,21 +211,38 @@ class TestSelectBestTarget(unittest.TestCase):
         self.assertEqual(result, "spdlog::spdlog")
 
 
-class TestIsCertain(unittest.TestCase):
-    """Tests for is_certain function."""
+class TestTargetForHeader(unittest.TestCase):
+    """Tests for target_for_header function."""
 
-    def test_the_name_of_the_package_decides(self):
-        for targets, package, certain in (
-                (["fmt::fmt", "fmt::fmt-header-only"], "fmt", True),
-                (["GTest::gtest", "GTest::gtest_main"], "gtest", True),
-                (["protobuf::protoc", "protobuf::libprotobuf"], "protobuf", True),
-                (["CLI11::CLI11"], "cli11", True),
-                (["Single::other"], "single", True),
-                (["absl::strings", "absl::status"], "abseil", False),
-                ([], "zlib", False)):
-            with self.subTest(package=package):
-                best = _select_best_target(targets, package)
-                self.assertEqual(is_certain(best, targets, package), certain)
+    def test_the_names_of_header_folder_and_package_decide(self):
+        rmlui = ["Lua::Lua", "RmlUi::Core", "RmlUi::Debugger", "RmlUi::RmlUi"]
+        absl = ["absl::strings", "absl::cord", "absl::status", "absl::base"]
+        gtest = ["GTest::gtest", "GTest::gtest_main", "GTest::gmock", "GTest::gmock_main"]
+        for header, package, targets, expected in (
+                ("some/header.h", "single", ["Single::other"], "Single::other"),
+                ("SDL3/SDL.h", "sdl3", ["SDL3::Headers", "SDL3::SDL3-shared", "SDL3::SDL3"], "SDL3::SDL3"),
+                ("RmlUi/Core.h", "rmlui", rmlui, "RmlUi::Core"),
+                ("RmlUi/Core/Element.h", "rmlui", rmlui, "RmlUi::Core"),
+                ("RmlUi/Config/Config.h", "rmlui", rmlui, "RmlUi::RmlUi"),
+                ("gtest/gtest.h", "gtest", gtest, "GTest::gtest"),
+                ("gmock/gmock-matchers.h", "gtest", gtest, "GTest::gmock"),
+                ("vorbis/vorbisfile.h", "libvorbis", ["Vorbis::vorbis", "Vorbis::vorbisfile"],
+                 "Vorbis::vorbisfile"),
+                ("absl/strings/str_cat.h", "abseil", absl, "absl::strings"),
+                ("absl/strings/cord.h", "abseil", absl, "absl::cord"),
+                ("absl/random/random.h", "abseil", absl, None),
+                ("google/protobuf/message.h", "protobuf", ["protobuf::protoc", "protobuf::libprotobuf"],
+                 "protobuf::libprotobuf"),
+                ("fmt/format.h", "fmt", ["fmt::fmt", "fmt::fmt-header-only"], "fmt::fmt"),
+                ("lua.hpp", "lua", ["First::lua", "Second::lua"], None),
+                ("ft2build.h", "freetype", ["freetype", "Freetype::Freetype"], "Freetype::Freetype"),
+                ("lz4.h", "lz4", ["lz4::lz4", "LZ4::lz4_shared", "LZ4::lz4"], "lz4::lz4"),
+                ("zlib.h", "zlib", [], None)):
+            with self.subTest(header=header):
+                self.assertEqual(target_for_header(header, targets, package), expected)
+
+    def test_the_most_likely_target_of_a_package(self):
+        self.assertEqual(_select_best_target(["absl::strings", "absl::status"], "abseil"), "absl::strings")
         self.assertEqual(_select_best_target(["protobuf::protoc", "protobuf::libprotobuf"], "protobuf"),
                          "protobuf::libprotobuf")
 
@@ -309,43 +326,37 @@ x64-windows/include/lib/config.inl
         self.assertEqual(result, [])
 
 
-class TestGetCmakeTargetName(unittest.TestCase):
-    """Tests for get_cmake_target_name function."""
+class TestFindCmakeTargets(unittest.TestCase):
+    """Tests for find_cmake_targets function."""
 
-    def test_finds_target_from_cmake_file(self):
-        """Should find target name from CMake config files."""
+    def find(self, files):
+        """The targets that these files below share tell of the package mypackage."""
         with tempfile.TemporaryDirectory() as tmpdir:
-            share_dir = Path(tmpdir) / "share" / "mypackage"
-            share_dir.mkdir(parents=True)
+            for name, text in files.items():
+                path = Path(tmpdir) / "share" / name
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text(text)
+            return find_cmake_targets("mypackage", Path(tmpdir))
 
-            config_file = share_dir / "mypackageConfig.cmake"
-            config_file.write_text('''
-foreach(_cmake_expected_target IN ITEMS MyPackage::Core)
-endforeach()
-''')
+    def test_finds_targets_in_cmake_files(self):
+        """Should find the names in the CMake files of the package only."""
+        self.assertEqual(self.find({
+            "mypackage/mypackageConfig.cmake": 'foreach(_cmake_expected_target IN ITEMS MyPackage::Core)',
+            "MyPackage/other.cmake": 'add_library(MyPackage::Extra STATIC IMPORTED)',
+            "other/otherConfig.cmake": 'add_library(Other::Other STATIC IMPORTED)',
+        }), ["MyPackage::Core", "MyPackage::Extra"])
 
-            result = get_cmake_target_name("mypackage", Path(tmpdir))
-            self.assertEqual(result, "MyPackage::Core")
+    def test_leaves_out_programs(self):
+        """Should not take a program for a library."""
+        self.assertEqual(self.find({
+            "mypackage/tools.cmake": 'foreach(_cmake_expected_target IN ITEMS MyPackage::tool)\n'
+                                     'add_executable(MyPackage::tool IMPORTED)\n'
+                                     'add_library(MyPackage::Core STATIC IMPORTED)\n'}), ["MyPackage::Core"])
 
-    def test_default_when_no_cmake_files(self):
-        """Should return default package::package when no CMake files."""
-        with tempfile.TemporaryDirectory() as tmpdir:
-            result = get_cmake_target_name("mypackage", Path(tmpdir))
-            self.assertEqual(result, "mypackage::mypackage")
-
-    def test_default_when_no_target_in_cmake(self):
-        """Should return default when CMake files don't contain target."""
-        with tempfile.TemporaryDirectory() as tmpdir:
-            share_dir = Path(tmpdir) / "share" / "mypackage"
-            share_dir.mkdir(parents=True)
-
-            config_file = share_dir / "mypackageConfig.cmake"
-            config_file.write_text('''
-cmake_minimum_required(VERSION 3.0)
-''')
-
-            result = get_cmake_target_name("mypackage", Path(tmpdir))
-            self.assertEqual(result, "mypackage::mypackage")
+    def test_without_any_target(self):
+        """Should return nothing if no file names a target."""
+        self.assertEqual(self.find({}), [])
+        self.assertEqual(self.find({"mypackage/mypackageConfig.cmake": 'cmake_minimum_required(VERSION 3.0)'}), [])
 
 
 class TestScanIncludeDirectory(unittest.TestCase):

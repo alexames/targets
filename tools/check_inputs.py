@@ -378,8 +378,8 @@ TOKENS = re.compile(
     r"|(?:(?<![0-9A-Fa-f])|(?<=u8))'(?:\\.|[^'\\\n])+'", re.S)
 
 
-def includes(text):
-    """Yield (line, quoted, name) for each include line outside of comments and raw strings."""
+def without_comments(text):
+    """The code without comments and raw strings, and with each directive on one line."""
     def join(match):
         lines = match.group()
         return lines.replace("\\\n", "") + "\n" * lines.count("\\\n")
@@ -388,9 +388,13 @@ def includes(text):
         token = match.group()
         return token if token[0] in "\"'" else " " + "\n" * token.count("\n")
 
-    text = TOKENS.sub(clean, CONTINUED.sub(join, text))
+    return TOKENS.sub(clean, CONTINUED.sub(join, text))
+
+
+def includes(text):
+    """Yield (line, quoted, name) for each include line outside of comments and raw strings."""
     definitions = {}
-    for line, directive in enumerate(text.split("\n"), 1):
+    for line, directive in enumerate(without_comments(text).split("\n"), 1):
         if "#" not in directive:
             continue
         definition = DEFINE.match(directive)

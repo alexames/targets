@@ -121,6 +121,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `WARNINGS` and `WERROR` of an `INTERFACE` library, which have no effect, give a warning.
 - `targets_import_all()` leaves out build directories, directories that the project adds by itself, and what
   a project in a folder of its own has not added.
+- `cmake_regenerate.py` lists the dependencies that no include needs instead of taking them out. `--prune`
+  takes them out. `--namespace` is optional.
 - `cpp_test` warns if two programs have a Google Test case of the same name, because CTest gives both the
   settings of one.
 - `embed_binary` reads the files during the build instead of when CMake runs, so it notices edits.
@@ -200,14 +202,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   knows the libraries that another directory has found with `find_package()`.
 - `add_subdirectory()` and FetchContent no longer add the examples, tests and installation of Targets
   to the project, and `include(Targets)` works afterwards (#172).
-- `cmake_file_sync.py` follows `git mv` for entries without quotes, into subfolders, and for names with
-  letters such as é. It used to remove them.
+- `cmake_file_sync.py` follows `git mv` for entries without quotes, into subfolders, for names with letters
+  such as é, in submodules, and under `DATA` and `PRECOMPILE_HEADERS`. It used to remove them or to leave
+  the old name. It changes nothing if git does not work, because it would take renamed files for deleted ones.
 - `cmake_regenerate.py` keeps dependencies that it cannot judge, such as targets of other rules, lists with
   platform keywords, and all of a target that it cannot read completely. It leaves calls alone that need no
   change, keeps comments and the order, and no longer breaks calls on one line. It does not guess the
-  targets of a package any more.
+  targets of a package any more, reports headers that several targets offer, and finds the labels of
+  libraries with `NAMESPACE_ROOT` and in embedded projects.
 - Both scripts know `targets_configure(HEADER_DIR ...)`, and leave alone what only CMake can tell, calls in
-  a function of the project, and files that git ignores.
+  a function of the project, and files that git ignores. They are also much faster.
 - `targets_import_all()` and `find_targets()` find the directories of a project whose path contains
   brackets, such as `app [v2]`.
 - Platform keywords such as `WINDOWS` work in every directory that loads Targets by itself, not only
