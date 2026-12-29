@@ -5,7 +5,9 @@ Unit tests for cmake_regenerate.py
 
 import contextlib
 import copy
+import functools
 import io
+import os
 import shutil
 import subprocess
 import tempfile
@@ -962,20 +964,23 @@ class TestWholeRuns(unittest.TestCase):
         self.write('cmake/vendored.cmake', 'add_vendored(Zip)\n')
         for name in ('Old', 'Zip'):
             self.write(f'Source/{name}/CMakeLists.txt', f'cpp_library(TARGET {name} SOURCES PUBLIC a.h)\n')
-        self.write('Source/Core/CMakeLists.txt', 'cpp_library(TARGET Renamed SOURCES PUBLIC core/core.h)\n')
+        self.write('Source/Old/CMakeLists.txt', '# Never\ncpp_library(TARGET Old SOURCES PUBLIC a.h)\n')
+        self.write('Source/Core/CMakeLists.txt', 'cpp_library(TARGET First SOURCES PUBLIC core/core.h)\n')
+        self.write('Source/Former/CMakeLists.txt', 'cpp_library(TARGET Core SOURCES PUBLIC a.h)\n')
         self.commit()
+        self.write('Source/Core/CMakeLists.txt', 'cpp_library(TARGET Renamed SOURCES PUBLIC core/core.h)\n')
+        self.git('rm', '-q', 'Source/Former/CMakeLists.txt')
+        self.git('commit', '-q', '-a', '-m', 'Another name, and one library less')
         for name in ('Old', 'Zip'):
             shutil.rmtree(self.root / 'Source' / name)
         self.write('Source/Core/CMakeLists.txt', 'cpp_library(TARGET Core SOURCES PUBLIC core/core.h)\n')
-        for declared in ('App::Old::Old', 'App::Core::Renamed',
-                         # There is a library of that name in another folder.
-                         'App::Former::Core'):
+        for declared in ('App::Old::Old', 'App::Core::Renamed', 'App::Core::First', 'App::Former::Core'):
             with self.subTest(declared=declared):
                 self.check(f' DEPENDENCIES {declared}', ' DEPENDENCIES App::Core::Core',
                            says=self.GONE + declared)
-        # Nothing ever declared this one, another command can declare the second, and there is only a
-        # program with the name of the third.
-        for declared in ('App::Old::Never', 'App::Zip::Zip', 'App::Former::Player'):
+        # Nothing ever declared these, although a library or a program of the name is elsewhere. Another
+        # command can declare the last one.
+        for declared in ('App::Old::Never', 'App::Vendored::Core', 'App::Former::Player', 'App::Zip::Zip'):
             with self.subTest(declared=declared):
                 self.check(f' DEPENDENCIES {declared}', f' DEPENDENCIES {declared} App::Core::Core',
                            says=self.UNDECLARED + declared)
@@ -984,6 +989,27 @@ class TestWholeRuns(unittest.TestCase):
         for declared in ('App::Old::Old', 'App::Former::Core'):
             self.check(f' DEPENDENCIES {declared}', f' DEPENDENCIES {declared} App::Core::Core',
                        says=self.UNDECLARED + declared)
+        # There can be a repository, but no program that reads it.
+        (self.root / '.git').mkdir()
+        with mock.patch.dict(os.environ, PATH=''):
+            self.check(' DEPENDENCIES App::Old::Old', ' DEPENDENCIES App::Old::Old App::Core::Core',
+                       says=self.UNDECLARED + 'App::Old::Old')
+
+    @unittest.skipIf(os.name == 'nt', 'needs symbolic links')
+    @unittest.skipUnless(shutil.which('git'), 'needs git')
+    def test_a_checkout_can_be_reached_through_a_link(self):
+        project = self.root / 'real'
+        (self.root / 'link').symlink_to('real')
+        self.root = project
+        self.setup_project()
+        self.write('Source/Json/CMakeLists.txt', 'cpp_library(TARGET Json SOURCES PUBLIC json.h)\n')
+        self.write('Source/Json/Include/json.h')
+        self.write('Source/Old/CMakeLists.txt', 'cpp_library(TARGET Json SOURCES PUBLIC json.h)\n')
+        self.commit()
+        self.git('rm', '-q', 'Source/Old/CMakeLists.txt')
+        self.root = project.parent / 'link'
+        self.check(' DEPENDENCIES App::Old::Json App::Core::Core', ' DEPENDENCIES App::Core::Core',
+                   says=self.GONE + 'App::Old::Json')
 
     @unittest.skipUnless(shutil.which('git'), 'needs git')
     def test_a_label_that_another_file_declares_stays(self):
@@ -1000,6 +1026,18 @@ class TestWholeRuns(unittest.TestCase):
             with self.subTest(declared=declared):
                 output = self.check(f' DEPENDENCIES {declared} App::Core::Core')
                 self.assertNotIn('declares these dependencies', output)
+        # A library that a commit had can live on in a file that this tool does not follow, or not read.
+        self.write('Source/Zip/CMakeLists.txt', 'cpp_library(TARGET Zip SOURCES PUBLIC zip.h)\n')
+        self.git('add', '-A')
+        self.git('commit', '-q', '-m', 'Zip')
+        (self.root / 'Source/Zip/CMakeLists.txt').unlink()
+        for text in ('cpp_library(TARGET Zip SOURCES PUBLIC zip.h)\n', 'my_library(Zip)\n', 'add_library(\n'):
+            with self.subTest(text=text):
+                self.write('cmake/zip.cmake', text)
+                self.check(' DEPENDENCIES App::Zip::Zip App::Core::Core', says=self.UNDECLARED + 'App::Zip::Zip')
+        self.write('cmake/zip.cmake', '')
+        self.check(' DEPENDENCIES App::Zip::Zip App::Core::Core', ' DEPENDENCIES App::Core::Core',
+                   says=self.GONE + 'App::Zip::Zip')
         # There is another library of that name, but not one that this tool can judge.
         self.write('Source/Json/CMakeLists.txt', 'cpp_library(TARGET Json SOURCES PUBLIC json.h)\n')
         self.write('Source/Json/Include/json.h')
@@ -1223,6 +1261,84 @@ class TestWholeRuns(unittest.TestCase):
                    '--vcpkg-dir', str(packages), main='#include <curl/curl.h>\n',
                    says='No include needs these dependencies')
 
+    def test_what_may_hand_on_a_package_is_a_question(self):
+        packages = self.root / 'packages'
+        for name, header, target in (('curl', 'curl/curl.h', 'CURL::libcurl'), ('fmt', 'fmt/format.h', 'fmt::fmt')):
+            self.write(f'packages/{name}_x64-linux/include/{header}')
+            self.write(f'packages/{name}_x64-linux/share/{name}/{name}Targets.cmake',
+                       f'add_library({target} STATIC IMPORTED)\n')
+        self.write('Source/Net/Include/net/net.h')
+        library = 'cpp_library(TARGET Net SOURCES PUBLIC net/net.h{})\n'
+        links = library.format('') + 'target_link_libraries(Net {})\n'
+        arguments = ('--vcpkg-dir', str(packages))
+        before, after = ' DEPENDENCIES App::Net::Net', ' DEPENDENCIES App::Net::Net CURL::libcurl'
+        for text, says in (
+                # These hand it on.
+                ('set(libraries CURL::libcurl)\n' + library.format(' DEPENDENCIES PUBLIC ${libraries}'), None),
+                (library.format(' DEPENDENCIES PUBLIC "$<$<CONFIG:Debug>:fmt::fmt;CURL::libcurl>"'), None),
+                (links.format('PUBLIC CURL::libcurl'), None), (links.format('CURL::libcurl'), None),
+                (links.format('PRIVATE z INTERFACE CURL::libcurl'), None),
+                # These may do so, because one package can bring another one.
+                (library.format(' DEPENDENCIES PUBLIC fmt::fmt'), 'App::Net::Net'),
+                (library.format(' DEPENDENCIES PUBLIC Other::Library'), 'App::Net::Net'),
+                (library.format(' DEPENDENCIES PUBLIC ${libraries}'), 'App::Net::Net'),
+                # These do not.
+                (library.format(' DEPENDENCIES PUBLIC Threads::Threads ws2_32 PRIVATE fmt::fmt'), ''),
+                (links.format('PRIVATE CURL::libcurl'), '')):
+            with self.subTest(text=text):
+                self.write('Source/Net/CMakeLists.txt', text)
+                says = says and f"'curl/curl.h': add CURL::libcurl, unless {says} hands it on"
+                self.check(before, after if says == '' else None, *arguments, main='#include <curl/curl.h>\n',
+                           says=says or 'Done!')
+        self.check(' DEPENDENCIES fmt::fmt', ' DEPENDENCIES fmt::fmt CURL::libcurl', *arguments,
+                   main='#include <curl/curl.h>\n', says='No include needs')
+
+    def test_a_library_that_a_condition_can_leave_out(self):
+        text = 'cpp_library(TARGET Core SOURCES PUBLIC core/core.h)\n'
+        needed = ' DEPENDENCIES App::Core::Core'
+        says = "'core/core.h': add App::Core::Core. Mind that {} can leave it out"
+        for before, after, condition in (
+                ('if(WIN32 AND (A OR B))\n', 'endif()\n', 'if(WIN32 AND (A OR B))'),
+                ('if(WIN32)\nelseif(APPLE)\n', 'endif()\n', 'elseif(APPLE)'),
+                ('if(A)\n  if(WIN32 AND (B OR C))\n  else()\n  endif()\nelse()\n', 'endif()\n',
+                 'the else() of if(A)'),
+                ('if(EMSCRIPTEN)\n  return()\nendif()\n', '', 'the return() in if(EMSCRIPTEN)')):
+            with self.subTest(before=before):
+                self.write('Source/Core/CMakeLists.txt', before + text + after)
+                self.check('', says=says.format(condition))
+                program = f'{before}cpp_binary(TARGET Player SOURCES main.cpp{{}})\n{after}'
+                self.check(program.format(''), program.format(needed))
+        for core in ('if(NOT TARGET Core)\n' + text + 'endif()\n', 'if(A)\n  set(a b)\nendif()\n' + text,
+                     'if(WIN32)\n' + text + 'else()\n' + text + 'endif()\n',
+                     'function(name)\n  if(A)\n    return()\n  endif()\nendfunction()\n' + text):
+            with self.subTest(core=core):
+                self.write('Source/Core/CMakeLists.txt', core)
+                self.check('', needed)
+        self.write('Source/Core/CMakeLists.txt', 'if(BUILD_TESTING)\n' + text + 'endif()\n')
+        self.check('', says=says.format('if(BUILD_TESTING)'))
+        test = 'cpp_test(TARGET Player SOURCES main.cpp{})\n'
+        self.check(test.format(''), test.format(needed))
+
+    def test_a_header_of_the_target_behind_a_variable(self):
+        self.write('Source/Net/CMakeLists.txt', 'cpp_library(TARGET Net SOURCES PUBLIC config.h net/net.h)\n')
+        self.write('Source/Net/Include/config.h')
+        self.write('Source/Net/Include/net/net.h')
+        program = 'cpp_binary(TARGET Player SOURCES main.cpp{})\n'
+        for text in (program.format(' ${CMAKE_CURRENT_BINARY_DIR}/config.h INCLUDES ${CMAKE_CURRENT_BINARY_DIR}'),
+                     'set(files detail/config.h)\n' + program.format(' ${files} INCLUDES detail')):
+            self.check(text, main='#include "config.h"\n')
+        says = "'config.h': add App::Net::Net, unless {} has such a file"
+        rule = 'genrule(TARGET Config TOOL make.py OUTPUTS ${prefix}config.h)\n'
+        for text, place in ((program.format(' ${files}'), '${files}'), (program.format(' Config'), 'Config'),
+                            (rule + program.format(' Config'), 'Config'),
+                            (program.format(' INCLUDES . ${folder}'), '${folder}')):
+            with self.subTest(text=text):
+                self.check(text, main='#include "config.h"\n', says=says.format(place))
+                # The name of another header tells whose it is.
+                changed = text.replace(')\n', ' DEPENDENCIES App::Net::Net)\n').replace(
+                    'config.h DEPENDENCIES App::Net::Net', 'config.h')
+                self.check(text, changed, main='#include <net/net.h>\n', says='Done!')
+
     def test_a_dependency_of_some_platforms(self):
         self.write('Source/Player/registry.cpp', '#include "core/core.h"\n')
         program = 'cpp_binary(TARGET Player SOURCES main.cpp WINDOWS registry.cpp MACOS registry.cpp{})\n'
@@ -1307,6 +1423,11 @@ class TestWholeRuns(unittest.TestCase):
                 self.check(text % '', None if known else text % ' App::Core::Core')
                 (self.root / folder / 'CMakeLists.txt').unlink()
 
+    def test_an_expression_that_blanks_cut_into_pieces(self):
+        self.check(' DEPENDENCIES $<$<CONFIG:Debug>:a::a b::b> $<$<CONFIG:Release>:c::c b::b>', says=(
+            'Player: its DEPENDENCIES hold a generator expression with blanks, so its dependencies are left as '
+            'declared. Add App::Core::Core.'))
+
     def test_words_of_target_link_libraries(self):
         self.check(' DEPENDENCIES debug fmt::fmtd optimized fmt::fmt', says=(
             'Player: its DEPENDENCIES hold debug, so its dependencies are left as declared. '
@@ -1380,6 +1501,26 @@ class TestWholeRuns(unittest.TestCase):
             with self.subTest(start=start):
                 text = start + 'cpp_binary(TARGET Player SOURCES main.cpp{})\n'
                 self.check(text.format(''), text.format(' DEPENDENCIES App::Core::Core'))
+
+    def test_a_folder_that_windows_refuses_to_read(self):
+        stat, realpath = os.stat, os.path.realpath
+
+        def refuse(function, path, *arguments, **options):
+            if 'sdk' in os.fsdecode(path):
+                raise OSError('The referenced account is currently locked out')
+            return function(path, *arguments, **options)
+
+        with mock.patch('os.stat', functools.partial(refuse, stat)), \
+                mock.patch('os.path.realpath', functools.partial(refuse, realpath)):
+            self.check('cpp_binary(TARGET Player SOURCE_DIR ../../../sdk SOURCES main.cpp INCLUDES ../../../sdk '
+                       'DEPENDENCIES App::Core::Core)\n', None, '--prune', says='No include needs')
+            program = 'cpp_binary(TARGET Player SOURCES main.cpp INCLUDES ../../../sdk{})\n'
+            self.check(program.format(''), program.format(' DEPENDENCIES App::Core::Core'),
+                       main='#include "core/core.h"\n#include <other.h>\n', says="main.cpp: 'other.h'")
+
+    def test_a_conflict_is_left_to_the_author(self):
+        self.check('cpp_binary(TARGET Player SOURCES main.cpp\n<<<<<<< HEAD\n  DEPENDENCIES App::Old::Old\n'
+                   '=======\n>>>>>>> two\n)\n', says='Player/CMakeLists.txt: Unresolved merge conflict at line 2')
 
     def test_a_file_that_cannot_be_written(self):
         self.write('Source/Zoo/CMakeLists.txt', 'cpp_binary(TARGET Zoo SOURCES main.cpp)\n')

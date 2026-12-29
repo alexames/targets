@@ -33,6 +33,8 @@ from cmake_file_sync import (
     GitError,
     find_cmake_lists,
     find_repository,
+    locate_in_git,
+    real_path,
     run_git_command,
     why_not_checked_out,
 )
@@ -357,7 +359,7 @@ class TargetRegistry:
             listed = self.by_path.get(full_path(path), [])
             if any(lister is target for lister, _ in listed):
                 return [target]
-            if include.quoted and number == 0 and path.is_file():
+            if include.quoted and number == 0 and os.path.isfile(path):
                 return [lister for lister, offered in listed if offered]
         offers = self.by_header.get(include.name.replace('\\', '/'), [])
         if any(offer is target for offer in offers):
@@ -372,35 +374,97 @@ class TargetRegistry:
         return offers
 
     def _lists(self, target: Target, header: str) -> bool:
-        """Whether a target lists a header that a folder under its INCLUDES can give this name."""
-        if not isinstance(target, CppTarget) or not target.includes:
+        """Whether a target lists a header that a folder under its INCLUDES can give this name.
+
+        A variable can also stand for that folder, or for the header.
+        """
+        if not isinstance(target, CppTarget):
             return False
         here = self.directory(target)
-        paths = [resolve_entry(entry, folder, here)
-                 for entries, folder in ((target.sources, target.source_directory_in(here)),
-                                         (target.headers, target.header_directory_in(here)))
-                 for entry in entries]
         end = '/' + header.replace('\\', '/')
-        return any(path is not None and full_path(path, False).endswith(end) for path in paths)
+        for entries, folder in ((target.sources, target.source_directory_in(here)),
+                                (target.headers, target.header_directory_in(here))):
+            for entry in entries:
+                path = resolve_entry(entry, folder, here) if target.includes else None
+                words = self.words_of(entry, here)[0] if '$' in entry else []
+                if any(f'/{word}'.endswith(end) for word in [path and full_path(path, False), *words]):
+                    return True
+        return False
 
-    def handed_on(self, target: Target, offers: List[Target]) -> Set[str]:
-        """The dependencies of a target that hand on one of the packages that offer a header."""
+    def hidden_places(self, target: Target, header: str) -> List[str]:
+        """What can give a target a header of its own without this tool seeing it.
+
+        That only matters for a name such as config.h. One with a folder tells whose header it is.
+        """
+        if not isinstance(target, CppTarget) or '/' in header:
+            return []
+        here = self.directory(target)
+
+        def hides(entry: str) -> bool:
+            if '$' in entry:
+                return not self.words_of(entry, here)[1]
+            rule = self.rule(entry)
+            return names_rule(entry) and not (rule and rule.complete)
+
+        return [*filter(hides, target.headers + target.sources),
+                *(folder for folder in target.includes if resolve_list_directory(here, folder) is None)]
+
+    def _hands_on(self, library: Target) -> List[str]:
+        """What a library hands on to its users, as its call and target_link_libraries() name it."""
+        if isinstance(library, FlatbuffersCppTarget):
+            names = list(library.dependencies)
+        else:
+            names = list(library.public_dependencies)
+        for call in self.links.get(library.target, []):
+            public = True
+            for word in call:
+                if word in LINK_GROUPS:
+                    public = LINK_GROUPS[word]
+                elif public:
+                    names.append(word)
+        return names
+
+    def handed_on(self, target: Target, offers: List[Target]) -> Tuple[Set[str], Set[str]]:
+        """The dependencies of a target that hand on a package that offers a header.
+
+        Returns:
+            Those that do so, and those that may do so. A package can bring others with it.
+        """
         packages = [offer for offer in offers if offer.third_party]
 
-        def has(dependency: str, seen: Set[int]) -> bool:
+        def look(dependency: str, seen: Set[int]) -> Tuple[bool, bool]:
+            does = may = False
             for library in self.meaning(dependency):
                 if library.third_party or id(library) in seen:
                     continue
                 seen.add(id(library))
-                further = (library.dependencies if isinstance(library, FlatbuffersCppTarget)
-                           else library.public_dependencies)
-                if any(self.means(name, offer) for name in further for offer in packages) or any(
-                        has(name, seen) for name in further):
-                    return True
-            return False
+                here = self.directory(library)
+                for entry in self._hands_on(library):
+                    texts, known = self.words_of(entry, here)
+                    may = may or not known
+                    for name in set(re.findall(r'[\w.+-]+(?:::[\w.+-]+)*', ' '.join(texts))):
+                        if any(self.means(name, offer) for offer in packages):
+                            does = True
+                        elif any(not other.third_party for other in self.meaning(name)):
+                            more = look(name, seen)
+                            does, may = does or more[0], may or more[1]
+                        elif '::' in name and name != 'Threads::Threads':
+                            may = True
+            return does, may
 
-        return {self.canonical(dependency) for dependency in target.get_all_dependencies()
-                if packages and has(dependency, set())}
+        found: Tuple[Set[str], Set[str]] = (set(), set())
+        for dependency in target.get_all_dependencies() if packages else []:
+            for names, holds in zip(found, look(dependency, set())):
+                if holds:
+                    names.add(self.canonical(dependency))
+        return found
+
+    def condition_of(self, library: Target, target: Target) -> str:
+        """What can leave out a library but not its user, or an empty string."""
+        if len(self.by_label.get(self.label(library), [])) > 1:
+            return ''  # As a rule, one of the calls is in if() and the other one in else().
+        known = target.conditions + (('if(BUILD_TESTING)',) if isinstance(target, CppTest) else ())
+        return next((condition for condition in library.conditions if condition not in known), '')
 
     def offers_more(self, target: Target, seen: Optional[Set[int]] = None) -> bool:
         """Whether a target can offer headers that this tool does not see."""
@@ -447,7 +511,7 @@ class TargetRegistry:
                 end = '/' + include.name.replace('\\', '/').lower()
                 if any(name.endswith(end) for name in names):
                     return True
-                if folder is not None and (folder / include.name).is_file():
+                if folder is not None and os.path.isfile(folder / include.name):
                     return True  # It is among the headers of the target, which does not list it.
             if unknown and self.offers_more(target):
                 return True
@@ -482,8 +546,11 @@ class TargetRegistry:
             if not listed:
                 self.rest.skipped.append(self.source_root)
                 return self.rest
+            # What this run has read can have been reached through a link.
+            files = {full_path(Path(real_path(file))) for file in self.files}
+            repository = Path(real_path(repository))
             for path in sorted(repository / name for name in set(listed.split('\0')) - {''}):
-                if path.is_file() and full_path(path) not in self.files:
+                if path.is_file() and full_path(path) not in files:
                     with contextlib.redirect_stderr(io.StringIO()):
                         parse_cmake_directory(path, self.source_root, self.rest)
         return self.rest
@@ -502,7 +569,7 @@ class TargetRegistry:
             return False
         places = self.places_of(dependency)
         return bool(places) and all(
-            not file.is_file() or full_path(file) in self.understood for file in places
+            not os.path.isfile(file) or full_path(file) in self.understood for file in places
         ) and not self.elsewhere()._can_declare(dependency)
 
     def _can_declare(self, label: str) -> bool:
@@ -517,30 +584,40 @@ class TargetRegistry:
     def is_gone(self, label: str) -> bool:
         """Whether a label that nothing declares certainly meant a library that is gone.
 
-        That is so if the last commit has it, or if there is another library of that name now, but not
-        without git, nor if a part of the repository is not checked out.
+        That is so if a commit had it, but not without git, nor if a part of the repository is not
+        checked out.
         """
         name = label.split('::')[-1]
         rest = self.elsewhere()
         if rest.skipped or name in rest.by_name or name in rest.other_names or self.why_unread(label):
             return False
-        for file in self.places_of(label):
-            repository = find_repository(file.parent)
-            path = repository and os.path.relpath(os.path.realpath(file), repository).replace('\\', '/')
-            former = ask_git(repository, 'show', f'HEAD:{path}') if repository else ''
+        return any(self._was_declared(file, name) for file in self.places_of(label))
+
+    def _was_declared(self, file: Path, name: str) -> bool:
+        """Whether a commit has had a CMakeLists.txt that declares a target."""
+        repository, path = locate_in_git(str(file))
+        if repository is None:
+            return False
+        path = path[len(repository.as_posix().rstrip('/')) + 1:]
+
+        def had(commit: str) -> bool:
+            text = ask_git(repository, 'show', f'{commit}:{path}')
             try:
-                if any(target.target == name for target in parse_targets(former, unreadable=[])):
-                    return True
+                return any(target.target == name for target in parse_targets(text, unreadable=[]))
             except CMakeParseError:
-                pass
-        return any(not isinstance(other, (CppBinary, CppTest)) for other in self.by_name.get(name, []))
+                return False
+
+        # The last commits that have changed how often the file has the name
+        return any(map(had, ask_git(
+            repository, '-c', 'log.showSignature=false', 'log', '-3', '--format=%H', '--full-history',
+            f'-S{name}', '--', f':(top,literal){path}').split()))
 
     def why_unread(self, label: str) -> str:
         """Why the CMakeLists.txt of a label is not here although git has it, or an empty string."""
         for file in self.places_of(label):
             repository = find_repository(file.parent)
-            reason = repository and not file.is_file() and why_not_checked_out(
-                os.path.realpath(file).replace('\\', '/'), repository)
+            reason = repository and not os.path.isfile(file) and why_not_checked_out(
+                locate_in_git(str(file))[1], repository)
             if reason:
                 return reason
         return ''
@@ -615,7 +692,7 @@ def is_inside(path: Path, folder: Path) -> bool:
 
 def folders_below(path: Path, root: Path) -> List[str]:
     """The names of the folders that lead from one to another, or none if it is elsewhere."""
-    if not is_inside(path, root) or not root.is_dir():
+    if not is_inside(path, root) or not os.path.isdir(root):
         return []
     below = full_path(path, False)[len(full_path(root, False).rstrip('/')) + 1:]
     return below.split('/') if below else []
@@ -709,7 +786,7 @@ def analyze_target_dependencies(
         schemas, made = registry.split_generated(target.schemas)
         for schema in schemas:
             path = resolve_entry(schema, here, here)
-            if path is None or not path.is_file():
+            if path is None or not os.path.isfile(path):
                 result.unread.append(schema)
             else:
                 public += [Include(str(path), name) for name in parse_fbs_includes(path)]
@@ -727,7 +804,7 @@ def analyze_target_dependencies(
             found = public if group == 'public' else private
             name = entry.strip('<>"')
             folders = [folder for folder in (header_dir if group == 'public' else source_dir, here)
-                       if (path := resolve_entry(name, folder, here)) is not None and path.is_file()]
+                       if (path := resolve_entry(name, folder, here)) is not None and os.path.isfile(path)]
             if folders and entry[:1] not in '<"':
                 found += list_includes([name], folders[0], here, result.unread)
             elif read_as_spelled(name):
@@ -748,7 +825,7 @@ def analyze_target_dependencies(
         if include.name in STANDARD or include.name.split('/')[0] in SYSTEM_FOLDERS:
             continue
         result.unknown.add(include)
-        if any(path.is_file() for path in registry.own_paths(target, include)):
+        if any(map(os.path.isfile, registry.own_paths(target, include))):
             result.unread.append(include.name)
     result.private -= result.public
 
@@ -775,14 +852,15 @@ def _add_provider(
 
     What the target already declares is taken to be right, such as the second of two libraries with
     the same header. This tool only adds a dependency if there is no doubt about it, so not if the
-    file that needs it is only for some platforms.
+    file that needs it is only for some platforms, or if a condition can leave out the library.
     """
     if any(offer is target for offer in offers):
         return
     declared = {registry.canonical(dependency) for dependency in target.get_all_dependencies()
                 if any(registry.means(dependency, offer) for offer in offers)}
+    doubtful: Set[str] = set()
     if not declared:
-        declared = registry.handed_on(target, offers)
+        declared, doubtful = registry.handed_on(target, offers)
     if declared:
         (group if len(declared) == 1 else result.kept).update(declared)
         return
@@ -825,6 +903,8 @@ def _add_provider(
                      for library in libraries)]
 
     label = labels[0]
+    hidden = registry.hidden_places(target, include.name)
+    condition = registry.condition_of(provider, target)
     if label is None:
         result.unnamed.add((provider.package, provider.target, include))
     elif len(labels) > 1:
@@ -836,6 +916,11 @@ def _add_provider(
         result.open.add((include, f"add {label}, unless {' or '.join(dict.fromkeys(unclear))} names it"))
     elif calls:
         result.open.add((include, f"add {label}, unless {' or '.join(dict.fromkeys(calls))}() does"))
+    elif doubtful and provider.third_party:
+        result.open.add((include, f"add {label}, unless {' or '.join(sorted(doubtful))} hands it on"))
+    elif hidden:
+        result.open.add((include, f"add {label}, unless {' or '.join(dict.fromkeys(hidden))} has such a "
+                                  f"file"))
     elif registry.reaches(provider, target):
         result.open.add((include, f"{label} offers it, but depends on this target itself"))
     elif twins:
@@ -843,6 +928,8 @@ def _add_provider(
                                   f"{registry.label(target)} does"))
     elif platforms and label not in result.public | result.private:
         result.open.add((include, f"add {label} for {' and '.join(sorted(platforms))}"))
+    elif condition:
+        result.open.add((include, f"add {label}. Mind that {condition} can leave it out"))
     else:
         group.add(label)
 
@@ -986,6 +1073,9 @@ def _find_dependencies_range(
 
 # Words of target_link_libraries() that say something about the library after them
 LINK_KEYWORDS = ("debug", "optimized", "general")
+# Those that say whether the libraries after them count for the users of a library, too
+LINK_GROUPS = {"PUBLIC": True, "INTERFACE": True, "LINK_PUBLIC": True, "LINK_INTERFACE_LIBRARIES": True,
+               "PRIVATE": False, "LINK_PRIVATE": False}
 
 
 def _unrewritable_reason(
@@ -1019,6 +1109,8 @@ def _unrewritable_reason(
             value = strip_quotes(token.value)
             if value in PLATFORM_SENTINELS or value in (LITERAL_KEYWORD, *LINK_KEYWORDS):
                 return f"its DEPENDENCIES hold {value}"
+            if value.count('<') != value.count('>'):
+                return "its DEPENDENCIES hold a generator expression with blanks"
             if value.startswith('#') and token.line <= last.line:
                 return "its DEPENDENCIES hold a comment"
     blocks = sum(1 for token in tokens[start_index + 1:end_index]
@@ -1333,7 +1425,9 @@ def parse_cmake_directory(
             print(f"Warning: {cmake_path}: {e}", file=sys.stderr)
             registry.skipped.append(cmake_path)
     add_project_settings(targets, cmake_dir)
+    conditions = script.conditions()
     for target in targets:
+        target.conditions = conditions[id(target.statement)]
         registry.register_target(target)
     _note_commands(script, cmake_dir, registry)
     registry.files.add(full_path(cmake_path))

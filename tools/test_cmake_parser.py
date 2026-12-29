@@ -1001,10 +1001,10 @@ class TestReadAsSpelled(unittest.TestCase):
             with self.subTest(value=value):
                 self.assertTrue(read_as_spelled(value))
 
-    def test_a_reference_an_escape_or_a_list_is_not(self):
+    def test_a_reference_an_escape_a_list_or_a_piece_is_not(self):
         for value in ("${X}", "$ENV{HOME}", "$<CONFIG>", "a$b",
                       r"Gen\ Src", r"a\;b", r"a\tb", "\\",
-                      "A.cpp;B.cpp", ";"):
+                      "A.cpp;B.cpp", ";", "last.cpp>"):
             with self.subTest(value=value):
                 self.assertFalse(read_as_spelled(value))
 

@@ -214,18 +214,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `add_subdirectory()` and FetchContent no longer add the examples, tests and installation of Targets
   to the project, and `include(Targets)` works afterwards (#172).
 - `cmake_file_sync.py` follows `git mv` for entries without quotes, into subfolders, for names with letters
-  such as é, in submodules, and under `DATA` and `PRECOMPILE_HEADERS`. It used to remove them or to leave
-  the old name. It changes nothing if git does not work, because it would take renamed files for deleted ones.
+  such as é, in submodules, in large changes, and under `DATA` and `PRECOMPILE_HEADERS`. It used to remove
+  them or to leave the old name. It takes out an entry only if git shows that its file is gone, not if the
+  file was never there. It changes nothing if git does not work, because it would take renamed files for
+  deleted ones.
 - `cmake_regenerate.py` keeps dependencies that it cannot judge, such as targets of other rules, lists with
   platform keywords, and all of a target that it cannot read completely. It leaves calls alone that need no
   change, keeps comments and the order, and no longer breaks calls on one line. It does not guess the
   targets of a package any more, reports headers that several targets offer, and finds the labels of
   libraries with `NAMESPACE_ROOT` and in embedded projects. It takes out a label only if git shows that its
-  library is gone, and does not add a library to all platforms if only the files for some need it. Its
+  library is gone, and only asks whether to add a library that some platforms or an `if()` leave out. Its
   `--include-dir <folder>` needs `=<target>` now. It used to take the name of the folder for the target.
 - Both scripts know `targets_configure(HEADER_DIR ...)`, and leave alone what only CMake can tell, calls in
-  a function of the project, and files that git ignores or has not checked out, such as those of a
-  submodule. They are also much faster.
+  a function of the project, files that git ignores or has not checked out, such as those of a submodule,
+  and a `CMakeLists.txt` with conflict marks. They are also much faster.
 - `targets_import_all()` and `find_targets()` find the directories of a project whose path contains
   brackets, such as `app [v2]`.
 - Platform keywords such as `WINDOWS` work in every directory that loads Targets by itself, not only

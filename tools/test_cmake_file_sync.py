@@ -2,6 +2,7 @@
 Unit tests for the CMake file synchronizer module.
 """
 
+import functools
 import os
 import re
 import shutil
@@ -491,9 +492,9 @@ class TestGitMove(unittest.TestCase):
 
     def test_a_name_can_have_any_character(self):
         with tempfile.TemporaryDirectory() as tmpdir:
-            self.start(tmpdir, ['gr\u00f6\u00dfe.cpp', 'a -> b.cpp' if os.name != 'nt' else 'a b.cpp'])
+            self.start(tmpdir, ['gr\u00f6\u00dfe.cpp', 'a b.cpp'])
             self.git('mv', 'gr\u00f6\u00dfe.cpp', 'ma\u00df.cpp')
-            self.git('mv', 'a -> b.cpp' if os.name != 'nt' else 'a b.cpp', 'c d.cpp')
+            self.git('mv', 'a b.cpp', 'c d.cpp')
             self.assertEqual(self.entries(), ['ma\u00df.cpp', 'c d.cpp'])
 
     def test_a_new_file_can_have_the_old_name(self):
@@ -688,48 +689,155 @@ class TestWholeRuns(unittest.TestCase):
                    before.replace('lib.h other.h', ' other.h'), before=before,
                    says='Lib: there is no folder .*Include, so its files are not checked')
 
+    def test_only_what_git_once_had_is_gone(self):
+        before = LIBRARY.replace(
+            'old.cpp\n', 'old.cpp\n      older.cpp first.cpp renamed.cpp branch.cpp\n      new.cpp\n')
+
+        def change():
+            self.git('checkout', '-q', '-b', 'branch')
+            self.write({'branch.cpp': 'int branch;\n'})
+            self.git('add', '-A')
+            self.git('commit', '-q', '-m', 'One file more')
+            self.git('rm', '-q', 'Source/Lib/branch.cpp')
+            self.git('commit', '-q', '-m', 'One file less')
+            self.git('checkout', '-q', '-')
+            self.git('merge', '-q', '--no-ff', '-m', 'Branch', 'branch')
+            self.move('first.cpp', 'renamed.cpp')
+            self.git('commit', '-q', '-m', 'Another name')
+            self.git('rm', '-q', 'Source/Lib/older.cpp', 'Source/Lib/renamed.cpp')
+            self.git('commit', '-q', '-m', 'Two files less')
+            (self.root / 'Source/Lib/old.cpp').unlink()
+
+        self.check(change, LIBRARY.replace('old.cpp', 'new.cpp'), before=before,
+                   files={'older.cpp': OLD, 'first.cpp': 'int first;\n'},
+                   says='Lib: These missing files stay listed, because git has never had them: new.cpp')
+
+    def test_a_folder_outside_of_git_is_left_alone(self):
+        before = LIBRARY.replace('  SOURCES', '  SOURCE_DIR ../../../sdk/src\n  SOURCES')
+        with tempfile.TemporaryDirectory() as tmpdir:
+            self.start(Path(tmpdir) / 'project', {'CMakeLists.txt': before})
+            for folder in ('sdk/src', 'sdk'):
+                self.assertRegex(self.sync(), 'Lib: These missing files stay listed, because they are in no '
+                                              'repository: lib.cpp, old.cpp')
+                self.assertEqual(self.text(), before)
+                if folder == 'sdk/src':
+                    (Path(tmpdir) / folder).mkdir(parents=True)
+            # Windows can also refuse to tell anything about a drive.
+            stat, realpath = os.stat, os.path.realpath
+
+            def refuse(function, path, *arguments, **options):
+                if 'sdk' in os.fsdecode(path):
+                    raise OSError('The referenced account is currently locked out')
+                return function(path, *arguments, **options)
+
+            with patch('os.stat', functools.partial(refuse, stat)), \
+                    patch('os.path.realpath', functools.partial(refuse, realpath)), \
+                    self.assertLogs('cmake_file_sync', 'WARNING') as logs:
+                result = sync_cmake_file(self.root / 'Source/Lib/CMakeLists.txt', GitStatus())
+            self.assertFalse(result.has_changes)
+            self.assertIn('they are in no repository: lib.cpp, old.cpp', logs.output[0])
+
+    def test_without_git_the_folder_has_to_exist(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            self.root = Path(tmpdir)
+            before = LIBRARY + 'cpp_library(TARGET Kit SOURCE_DIR kit SOURCES PRIVATE kit.cpp)\n'
+            self.write({'CMakeLists.txt': before, 'Include/lib.h': '', 'lib.cpp': ''})
+            self.assertRegex(self.sync(), 'Kit: These missing files stay listed, because there is no folder '
+                                          'Source/Lib/kit: kit.cpp')
+            self.assertEqual(self.text(), before.replace('      old.cpp\n', ''))
+
     def test_what_git_ignores_is_left_alone(self):
         before = LIBRARY.replace('old.cpp\n', 'old.cpp\n      version.cpp\n      gone.cpp\n')
         mine = 'cpp_binary(TARGET Mine SOURCES gone.cpp)\n'
         with tempfile.TemporaryDirectory() as tmpdir:
-            self.start(Path(tmpdir), {'CMakeLists.txt': before})
+            self.start(Path(tmpdir), {'CMakeLists.txt': before, 'gone.cpp': OLD, '../Mine/gone.cpp': OLD})
             self.write({'../../.gitignore': 'version.cpp\n**/Mine/CMakeLists.txt\n',
                         '../Mine/CMakeLists.txt': mine})
+            for folder in ('Lib', 'Mine'):
+                (self.root / 'Source' / folder / 'gone.cpp').unlink()
             self.assertRegex(self.sync(), 'Lib: These missing files stay listed, because git ignores them: '
                                           'version.cpp')
             self.assertEqual(self.text(), before.replace('      gone.cpp\n', ''))
             self.assertEqual(self.text('../Mine/CMakeLists.txt'), mine)
 
-    def test_what_is_not_checked_out_is_left_alone(self):
-        before = LIBRARY.replace('old.cpp\n', 'old.cpp\n      vendor/lapi.c vendor/ldo.c\n      gone.cpp\n')
+    def test_a_submodule_tells_about_its_own_files(self):
+        """What a repository says does not count for the files of another one."""
+        allow = ('-c', 'protocol.file.allow=always')
+        before = LIBRARY.replace('old.cpp\n', 'old.cpp kept.cpp\n      vendor/lapi.c vendor/ldo.c\n'
+                                 '      vendor/config.c vendor/deep/zlib.c\n      gone.cpp\n'
+                                 '      version.cpp\n')
         with tempfile.TemporaryDirectory() as tmpdir:
+            deep = Path(tmpdir) / 'deep'
+            self.start(deep, {'../../zlib.c': OLD})
             module = Path(tmpdir) / 'module'
-            module.mkdir()
-            self.start(module, {})
-            self.start(Path(tmpdir) / 'project', {'CMakeLists.txt': before})
-            self.git('-c', 'protocol.file.allow=always', 'submodule', 'add', '-q', '../module',
-                     'Source/Lib/vendor')
-            self.sync()
-            self.assertEqual(self.text(), LIBRARY)  # The submodule is there, and has no such files.
-            self.write({'CMakeLists.txt': before})
-            self.git('submodule', 'deinit', '-q', '-f', '--all')
+            self.start(module, {'../../lapi.c': OLD, '../../ldo.c': OLD, '../../.gitignore': 'config.c\n'})
+            self.git(*allow, 'submodule', 'add', '-q', '../deep', 'deep')
+            self.git('commit', '-q', '-m', 'Deep')
+            self.start(Path(tmpdir) / 'project', {
+                'CMakeLists.txt': before, 'gone.cpp': OLD, 'kept.cpp': OLD, '../../.gitignore': 'version.cpp\n'})
+            self.git(*allow, 'submodule', 'add', '-q', '../module', 'Source/Lib/vendor')
+            self.git('commit', '-q', '-m', 'Module')
+            project, self.root = self.root, self.root / 'Source/Lib/vendor'
+            self.git('rm', '-q', 'lapi.c')
+            self.git('commit', '-q', '-m', 'One file less')
+            (self.root / 'ldo.c').unlink()
+            self.root = project
+            for name in ('gone.cpp', 'old.cpp', 'kept.cpp'):
+                (self.root / 'Source/Lib' / name).unlink()
             self.git('update-index', '--skip-worktree', 'Source/Lib/old.cpp')
-            (self.root / 'Source/Lib/old.cpp').unlink()
+            self.git('update-index', '--assume-unchanged', 'Source/Lib/kept.cpp')
+            output = self.sync()
+            after = before.replace('      vendor/lapi.c vendor/ldo.c\n', '').replace('      gone.cpp\n', '')
+            self.assertEqual(self.text(), after, output)
+            for says in ('git ignores them: vendor/config.c, version.cpp|git ignores them: version.cpp, vendor/config.c',
+                         'the submodule .*/Source/Lib/vendor/deep is not checked out: vendor/deep/zlib.c',
+                         'this is a sparse checkout: old.cpp',
+                         'git is told to assume that they have not changed: kept.cpp'):
+                self.assertRegex(output, 'Lib: These missing files stay listed, because (?:' + says + ')\n')
+            self.git('submodule', 'deinit', '-q', '-f', '--all')
             output = self.sync()
             self.assertRegex(output, 'because the submodule .*/Source/Lib/vendor is not checked out: '
-                                     'vendor/lapi.c, vendor/ldo.c')
-            self.assertRegex(output, 'because this is a sparse checkout: old.cpp')
-            self.assertEqual(self.text(), before.replace('      gone.cpp\n', ''))
+                                     'vendor/config.c, vendor/deep/zlib.c')
+            self.assertRegex(output, 'because git ignores them: version.cpp\n')
+            self.assertEqual(self.text(), after)
 
     def test_a_variable_can_give_the_folder(self):
-        before = 'set(layout SOURCE_DIR code)\n' + LIBRARY.replace('TARGET Lib\n', 'TARGET Lib ${layout}\n')
-        parts = {'code/part.cpp': OLD}
-        self.check(lambda: None, before=before.replace('old.cpp', 'part.cpp'), files=parts,
-                   says=r'Lib: \$\{layout\} can hold the SOURCE_DIR, so its files are not checked')
-        self.check(lambda: self.assertNotIn('can hold', self.sync()), before=before)
-        known = before.replace('${layout}', '${options} SOURCE_DIR code').replace('      lib.cpp\n', '')
-        self.check(lambda: None, known.replace('      old.cpp\n', '      part.cpp\n'), files=parts,
-                   before=known.replace('old.cpp\n', 'part.cpp\n      gone.cpp\n'))
+        layout = 'set(layout SOURCE_DIR code)\n'
+        parts = {'code/part.cpp': OLD, 'code/more.cpp': OLD}
+        says = r'Lib: \$\{layout\} can hold the SOURCE_DIR, so its files are not checked'
+        library = LIBRARY.replace('      lib.cpp\n      old.cpp\n', '      part.cpp\n      more.cpp\n')
+
+        def move():
+            for name in ('part.cpp', 'more.cpp'):
+                self.move(name, 'code/' + name)
+
+        for before in (layout + library.replace('TARGET Lib\n', 'TARGET Lib ${layout}\n'),
+                       layout + library.replace('\n)', '\n  ${layout}\n)'),
+                       layout + library.replace('\n)', '\n  COPTS -g\n  ${layout}\n)')):
+            self.check(lambda: None, before=before, files=parts, says=says)
+            for arguments in (), ('--renames-only',):
+                self.check(move, None, *arguments, before=before, files={'part.cpp': OLD, 'more.cpp': OLD + OLD},
+                           says=r'part.cpp is now code/part.cpp, but \$\{layout\} can hold the SOURCE_DIR')
+        # One file in the usual folder tells that the variable holds something else, such as more files.
+        before = library.replace('TARGET Lib\n', 'TARGET Lib ${options}\n')
+
+        def move_one():
+            self.move('part.cpp', 'code/part.cpp')
+            self.move('more.cpp', 'most.cpp')
+
+        self.check(move_one, before.replace('part.cpp', 'code/part.cpp').replace('more.cpp', 'most.cpp'),
+                   before=before, files={'part.cpp': OLD, 'more.cpp': OLD + OLD})
+        before = LIBRARY.replace('old.cpp\n', 'old.cpp\n      ${more}\n')
+        self.check(lambda: (self.root / 'Source/Lib/old.cpp').unlink(), before.replace('      old.cpp\n', ''),
+                   before=before)
+        for new in 'new.cpp', 'code/old.cpp':
+            self.check(lambda: self.move('old.cpp', new), before.replace('old.cpp', new), before=before)
+        for name in ('NAMESPACE_ROOT ${layout}', 'SOURCE_DIR code\n  COPTS ${layout}'):
+            before = library.replace('TARGET Lib\n', f'TARGET Lib\n  {name}\n')
+            files = parts if 'code' in name else {'part.cpp': OLD, 'more.cpp': OLD}
+            folder = 'Source/Lib/code' if 'code' in name else 'Source/Lib'
+            self.check(lambda: [(self.root / folder / other).unlink() for other in ('part.cpp', 'more.cpp')],
+                       before.replace('      part.cpp\n      more.cpp\n', ''), before=before, files=files)
 
     def test_what_git_takes_for_a_rename_can_be_another_file(self):
         before = LIBRARY + 'cpp_library(TARGET Text SOURCES PRIVATE text.cpp)\n'
@@ -737,19 +845,83 @@ class TestWholeRuns(unittest.TestCase):
         def change():
             self.move('old.cpp', 'text.cpp')
 
-        self.check(change, before=before,
-                   says='Lib: git reports that old.cpp is now text.cpp, but another list has that file')
+        says = 'Lib: git reports that old.cpp is now text.cpp, but another list has that file'
+        self.check(change, before=before, says=says)
+        # The other list can be in another file.
+        test = 'cpp_test(TARGET Test SOURCES text.cpp)\n'
+        self.check(lambda: self.move('old.cpp', 'Tests/text.cpp'), files={'Tests/CMakeLists.txt': test},
+                   says=says.replace('text.cpp', 'Tests/text.cpp'))
 
     def test_a_moved_folder_leaves_files_behind(self):
-        before = LIBRARY.replace('old.cpp\n', '../Shared/shared.cpp\n      gone.cpp\n')
+        before = LIBRARY.replace(
+            'old.cpp\n', '../Shared/shared.cpp\n      gone.cpp lost.cpp\n      new.cpp\n      kept.cpp\n')
         with tempfile.TemporaryDirectory() as tmpdir:
-            self.start(Path(tmpdir), {'CMakeLists.txt': before, '../Shared/shared.cpp': 'int shared;\n'})
+            self.start(Path(tmpdir), {'CMakeLists.txt': before, '../Shared/shared.cpp': 'int shared;\n',
+                                      'gone.cpp': 'int gone;\n', 'lost.cpp': 'int lost;\n',
+                                      'kept.cpp': 'int kept;\n' + OLD})
+            (self.root / 'Source/Core').mkdir()
+            self.git('rm', '-q', 'Source/Lib/lost.cpp')
+            self.git('mv', 'Source/Lib', 'Source/Core/Lib')
+            (self.root / 'Source/Core/Lib/gone.cpp').unlink()
+            self.git('mv', 'Source/Core/Lib/kept.cpp', 'Source/Core/Lib/other.cpp')
+            (self.root / 'Source/Core/Lib/kept.cpp').write_text('int another;\n')
+            output = self.sync()
+            self.assertIn('git reports that kept.cpp is now other.cpp, but there is another file with the old '
+                          'name', output)
+            self.assertRegex(output, 'because git has moved the CMakeLists.txt away from .*/Source/Lib, where '
+                                     'they still exist: ../Shared/shared.cpp')
+            self.assertRegex(output, 'because git has never had them: new.cpp')
+            self.assertEqual((self.root / 'Source/Core/Lib/CMakeLists.txt').read_text(),
+                             before.replace('      gone.cpp lost.cpp\n', ''))
+
+    def test_files_of_a_moved_folder_can_have_new_names(self):
+        before = (LIBRARY.replace('old.cpp\n', 'old.cpp\n      parts/part.cpp\n').replace(
+            '\n)', '\n  PRECOMPILE_HEADERS PUBLIC lib.h\n  DATA ${CMAKE_CURRENT_SOURCE_DIR}/images old.cpp\n)')
+            + 'flatbuffer_cpp_library(TARGET Schemas SCHEMAS old.fbs)\n')
+        with tempfile.TemporaryDirectory() as tmpdir:
+            self.start(Path(tmpdir), {'CMakeLists.txt': before, **{
+                name: f'// {name}\n' + OLD for name in ('parts/part.cpp', 'images/a.png', 'images/b.png', 'old.fbs')}})
             (self.root / 'Source/Core').mkdir()
             self.git('mv', 'Source/Lib', 'Source/Core/Lib')
-            self.assertRegex(self.sync(), 'because git has moved the CMakeLists.txt away from .*/Source/Lib, '
-                                          'where they still exist: ../Shared/shared.cpp')
-            self.assertEqual((self.root / 'Source/Core/Lib/CMakeLists.txt').read_text(),
-                             before.replace('      gone.cpp\n', ''))
+            for old, new in (('Include/lib.h', 'Include/all.h'), ('old.cpp', 'new.cpp'), ('images', 'icons'),
+                             ('parts/part.cpp', 'other/part.cpp'), ('old.fbs', 'new.fbs')):
+                (self.root / 'Source/Core/Lib' / new).parent.mkdir(exist_ok=True)
+                self.git('mv', 'Source/Core/Lib/' + old, 'Source/Core/Lib/' + new)
+            for _ in range(2):
+                self.sync()
+                self.assertEqual((self.root / 'Source/Core/Lib/CMakeLists.txt').read_text(),
+                                 before.replace('lib.h', 'all.h').replace('old.', 'new.').replace(
+                                     'images', 'icons').replace('parts/', 'other/'))
+
+    def test_a_large_change_has_renames_too(self):
+        def change():
+            self.git('config', 'status.renameLimit', '1')
+            for name in names:
+                self.move(name + '.cpp', name + '2.cpp')
+                with open(self.root / 'Source/Lib' / (name + '2.cpp'), 'a') as file:
+                    file.write('// More\n')
+            self.git('add', '-A')
+
+        names = ('old', 'one', 'two')
+        before = LIBRARY.replace('old.cpp', 'old.cpp one.cpp two.cpp')
+        self.check(change, before.replace('old', 'old2').replace('one', 'one2').replace('two', 'two2'),
+                   before=before, files={name + '.cpp': f'// {name}\n' + OLD for name in names})
+
+    def test_a_piece_of_an_expression_is_no_file(self):
+        before = LIBRARY.replace('old.cpp\n', '$<$<CONFIG:Debug>:old.cpp\n      part.cpp\n      more.cpp>\n')
+
+        def change():
+            self.move('more.cpp', 'most.cpp')
+            (self.root / 'Source/Lib/part.cpp').unlink()
+
+        self.check(change, before.replace('      part.cpp\n', ''), before=before,
+                   files={'part.cpp': OLD, 'more.cpp': OLD + OLD})
+
+    def test_a_conflict_is_left_to_the_author(self):
+        lines = '      old.cpp\n'
+        before = LIBRARY.replace(lines, f'<<<<<<< HEAD\n      gone.cpp\n=======\n{lines}>>>>>>> two\n')
+        self.check(lambda: (self.root / 'Source/Lib/old.cpp').unlink(), before=before, code=1,
+                   says='Unresolved merge conflict at line 7')
 
     def test_nothing_changes_when_git_fails(self):
         def change():

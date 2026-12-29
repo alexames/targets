@@ -109,6 +109,8 @@ class CppTarget:
     # that its files tell. `target` is the most likely one of them.
     package: str = ""
     package_targets: List[str] = dataclasses.field(default_factory=list)
+    # What CMakeScript.conditions tells about the call.
+    conditions: "tuple[str, ...]" = ()
 
     def get_all_dependencies(self) -> List[str]:
         """Return all dependencies (public and private)."""
@@ -245,8 +247,9 @@ class FlatbuffersCppTarget:
     # SCHEMA_ROOT_DIR and INCLUDE_PREFIX as the call gives them.
     schema_root: Optional[str] = None
     include_prefix: str = ""
-    # The project that the call belongs to. See CppTarget.
+    # The project that the call belongs to, and its conditions. See CppTarget.
     project: Optional[Project] = None
+    conditions: "tuple[str, ...]" = ()
 
     @property
     def third_party(self) -> bool:
@@ -286,6 +289,30 @@ class CMakeScript:
                 depth = max(depth - 1, 0)
             elif not depth:
                 result.append(statement)
+        return result
+
+    def conditions(self) -> "Dict[int, tuple[str, ...]]":
+        """What can leave out each of the calls(), by the id() of the statement.
+
+        These are the if() blocks around it, and those before it with a return(). A check such as
+        if(NOT TARGET Core) is none, because it only leaves out what is there already.
+        """
+        result = {}
+        blocks: List[str] = []
+        returns: List[str] = []
+        for statement in self.calls():
+            text = " ".join(token.value for token in statement.arguments)
+            text = f"{statement.command}({text})".replace("( ", "(").replace(" )", ")")
+            if statement.command == "if":
+                blocks.append(text)
+            elif statement.command in ("elseif", "else") and blocks:
+                blocks[-1] = text if statement.command == "elseif" else f"the else() of {blocks[-1]}"
+            elif statement.command == "endif" and blocks:
+                blocks.pop()
+            elif statement.command == "return" and blocks:
+                returns.append(f"the return() in {blocks[-1]}")
+            result[id(statement)] = tuple(condition for condition in blocks + returns
+                                          if not re.fullmatch(r"if\(NOT TARGET \S+\)", condition))
         return result
 
 
@@ -877,23 +904,24 @@ def strip_quotes(s: str) -> str:
 def read_as_spelled(value: str) -> bool:
     """Whether a tool may take an argument's value to mean its spelling.
 
-    A value holding none of `$`, a backslash or `;` means its spelling to
-    CMake, however it was quoted. One holding any of them may not: a `$` may
-    open a reference only CMake can expand, a backslash an escape CMake
-    decodes in a quoted or unquoted argument (`Gen\\ Src` is `Gen Src`), and
-    a `;` separates the elements of a list. A bracket argument takes its `$`
-    and backslashes literally, but the quoting is gone by the time a value is
-    read, so it is declined all the same. A tool declines to judge a value
-    this returns False for rather than reading its spelling.
+    A value holding none of `$`, a backslash, `;`, `<` or `>` means its
+    spelling to CMake, however it was quoted. One holding any of them may not:
+    a `$` may open a reference only CMake can expand, a backslash an escape
+    CMake decodes in a quoted or unquoted argument (`Gen\\ Src` is `Gen Src`),
+    a `;` separates the elements of a list, and a `>` can end a generator
+    expression that blanks split into several arguments. A bracket argument
+    takes its `$` and backslashes literally, but the quoting is gone by the
+    time a value is read, so it is declined all the same. A tool declines to
+    judge a value this returns False for rather than reading its spelling.
 
     Args:
         value: One argument's value, its quoting already removed, as
             strip_quotes returns it.
 
     Returns:
-        True when `value` holds none of `$`, a backslash or `;`.
+        True when `value` holds none of these characters.
     """
-    return not any(character in value for character in '$\\;')
+    return not any(character in value for character in '$\\;<>')
 
 
 def names_rule(entry: str) -> bool:
@@ -977,7 +1005,7 @@ def _statements_with_includes(path: Path, directory: Path,
         if statement.command == "include" and statement.arguments:
             value = strip_quotes(statement.arguments[0].value)
             other = _known_path(value, directory, path)
-            if other is not None and other.is_file() and other not in seen:
+            if other is not None and os.path.isfile(other) and other not in seen:
                 result += _statements_with_includes(other, directory, seen)
     return result
 
@@ -1490,6 +1518,10 @@ def escape_unprintable_output() -> None:
 # High-Level API
 # =============================================================================
 
+# What git writes into a file that two branches have changed at the same place
+CONFLICT_RE = re.compile(r'^<{7} .*?^={7}\r?$.*?^>{7} ', re.MULTILINE | re.DOTALL)
+
+
 def tokenize(contents: str) -> List[Token]:
     """Tokenize a CMake script string.
 
@@ -1501,8 +1533,13 @@ def tokenize(contents: str) -> List[Token]:
 
     Raises:
         CMakeParseError: on text CMake's lexer rejects, as CMakeTokenizer
-            lists it.
+            lists it, and on a merge conflict, whose marks can look like
+            arguments.
     """
+    conflict = CONFLICT_RE.search(contents)
+    if conflict:
+        line = contents.count('\n', 0, conflict.start()) + 1
+        raise CMakeParseError(f"Unresolved merge conflict at line {line}")
     return CMakeTokenizer(contents).tokenize()
 
 

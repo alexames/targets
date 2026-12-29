@@ -1283,15 +1283,17 @@ python "$tools/cmake_regenerate.py" --source-dir Source --vcpkg-installed build/
 ```
 
 - `cmake_file_sync.py` follows files and folders that you moved with `git mv` below the same directory,
-  and takes out entries of `SOURCES` and `SCHEMAS` whose file is gone. Run it before you commit, because
-  git tells it only about changes since the last commit. It does not add new files, because it cannot
-  know which target they belong to.
+  and takes out entries of `SOURCES` and `SCHEMAS` if a commit had their file and it is gone now. Other
+  missing files stay listed, and it says why. Run it before you commit, because git tells it only about
+  changes since the last commit. It does not add new files, because it cannot know which target they
+  belong to.
 - `cmake_regenerate.py` compares `DEPENDENCIES` with the `#include` lines. It adds a library if no other
   one offers a header that the target includes, moves libraries between `PUBLIC` and `PRIVATE`, and takes
-  out labels whose library is gone, which it asks git. Everything else is up to you: it lists headers that
-  several targets or no target offers, libraries that only the files for some platforms need, and labels
-  that nothing seems to declare. It also lists dependencies that no include needs. A library can be needed
-  without an include, so only `--prune` takes these out, and then all of them.
+  out labels whose library a commit had and that is gone now. Everything else is up to you: it lists
+  headers that several targets or no target offers, libraries that only the files for some platforms need
+  or that an `if()` can leave out, packages that a library of yours may hand on, and labels that nothing
+  seems to declare. It also lists dependencies that no include needs. A library can be needed without an
+  include, so only `--prune` takes these out, and then all of them.
 
 `cmake_regenerate.py` knows the headers of packages with `--vcpkg-installed <folder of the triplet>`, and
 those of other libraries with `--include-dir <folder>=<target>`. If it takes the wrong target of a package,
