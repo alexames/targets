@@ -1100,8 +1100,8 @@ if(TARGETS_TEST_NINJA)
   endif()
 
   # The two ways a cache can be wired in and still never hit, which the rule warns about
-  # rather than leaving silent: a BASE_DIR the sources are not under, and sccache, which
-  # ignores CCACHE_BASEDIR altogether. Both keep the launcher -- the cost is hits, not
+  # rather than leaving silent: a BASE_DIR the sources are not under, and an older sccache, which
+  # cannot share entries. Both keep the launcher -- the cost is hits, not
   # correctness -- so the PASS expression proves the warning fired and the FAIL expression
   # keeps a tripped assertion from hiding behind it.
   add_test(
@@ -1140,10 +1140,10 @@ if(TARGETS_TEST_NINJA)
       -B "${CMAKE_CURRENT_BINARY_DIR}/integration/compiler_cache_sccache_warning"
   )
   set_tests_properties(compiler_cache_sccache_warning PROPERTIES
-    PASS_REGULAR_EXPRESSION "has[ \t\r\n]+no[ \t\r\n]+base[ \t\r\n]+directory[ \t\r\n]+setting"
+    PASS_REGULAR_EXPRESSION "share[ \t\r\n]+no[ \t\r\n]+entries[ \t\r\n]+of[ \t\r\n]+sccache"
     FAIL_REGULAR_EXPRESSION "CMake[ \t\r\n]+Error")
 
-  foreach(scenario versions namespace layouts modes embedded former default_base_dir)
+  foreach(scenario versions sccache namespace layouts modes embedded former default_base_dir)
     add_test(NAME compiler_cache_${scenario} COMMAND "${CMAKE_COMMAND}"
       -G Ninja "-DCMAKE_MAKE_PROGRAM=${TARGETS_TEST_NINJA}" -DSCENARIO=${scenario}
       -S "${CMAKE_CURRENT_LIST_DIR}/integration/compiler_cache"
@@ -1183,11 +1183,14 @@ foreach(variant "inside inside Debug OFF" "beside beside RelWithDebInfo OFF"
     SKIP_REGULAR_EXPRESSION "TARGETS_TEST_SKIP")
 endforeach()
 
-add_test(NAME compiler_cache_edits COMMAND "${CMAKE_COMMAND}" "-Drepo=${PROJECT_SOURCE_DIR}"
-  "-DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/compiler_cache_edits"
-  -DTEST_GENERATOR=Ninja "-DTEST_MAKE_PROGRAM=${TARGETS_TEST_NINJA}"
-  -P "${CMAKE_CURRENT_LIST_DIR}/integration/cache_edits/run.cmake")
-set_tests_properties(compiler_cache_edits PROPERTIES SKIP_REGULAR_EXPRESSION "TARGETS_TEST_SKIP")
+foreach(cache ccache sccache)
+  add_test(NAME compiler_cache_edits_${cache} COMMAND "${CMAKE_COMMAND}" "-Drepo=${PROJECT_SOURCE_DIR}"
+    "-DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/edits_${cache}" -DCACHE=${cache}
+    -DTEST_GENERATOR=Ninja "-DTEST_MAKE_PROGRAM=${TARGETS_TEST_NINJA}"
+    -P "${CMAKE_CURRENT_LIST_DIR}/integration/cache_edits/run.cmake")
+  set_tests_properties(compiler_cache_edits_${cache} PROPERTIES
+    SKIP_REGULAR_EXPRESSION "TARGETS_TEST_SKIP")
+endforeach()
 
 # The guard itself, against a real Visual Studio generator rather than a simulated one. The
 # outer generator is reused because it is the Visual Studio known to be installed.

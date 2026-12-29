@@ -37,7 +37,7 @@ foreach(argument
 endforeach()
 
 include("${CMAKE_CURRENT_LIST_DIR}/../cache_environment.cmake")
-prepare_cache_test()
+prepare_cache_test(ccache)
 
 # Pinned against a system-wide ccache.conf, which clearing the environment does not reach.
 # Statistics off would strand the comparison at zero; direct mode off would leave the

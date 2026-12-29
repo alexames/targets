@@ -1,4 +1,4 @@
-# What the tests share that compile with a real ccache.
+# What the tests share that compile with a real ccache or sccache.
 
 # CTest turns this marker into a skipped result through SKIP_REGULAR_EXPRESSION. A missing
 # prerequisite must not report a pass, which would claim a property that nothing checked.
@@ -10,24 +10,22 @@ macro(skip_test REASON)
   return()
 endmacro()
 
-# Find what such a test needs, or skip it: a build tool, ccache with a cache of its own in WORK_DIR,
-# and a compiler. This erases WORK_DIR. It is a macro for the same reason.
-macro(prepare_cache_test)
+# Find what such a test needs, or skip it: a build tool, the program NAME with a cache of its own in
+# WORK_DIR, and a compiler. This erases WORK_DIR. It is a macro for the same reason.
+macro(prepare_cache_test NAME)
   # Only Makefiles and Ninja run a compiler launcher, so the harness passes the build tool for
   # one of them; with none installed there is nothing such a test can measure.
   if(NOT EXISTS "${TEST_MAKE_PROGRAM}")
     skip_test("no build tool for the '${TEST_GENERATOR}' generator")
   endif()
 
-  # sccache is deliberately not accepted: it implements no CCACHE_BASEDIR, so the path rewriting
-  # that the tests measure does not happen under it.
-  find_program(cache_program NAMES ccache)
+  find_program(cache_program NAMES ${NAME})
   if(NOT cache_program)
-    skip_test("no ccache on PATH; nothing here can observe a cache hit")
+    skip_test("no ${NAME} on PATH; nothing here can observe a cache hit")
   endif()
 
   # The counters that a test compares are global to a CCACHE_DIR, so it uses one of its own and
-  # starts it empty. Every inherited CCACHE_* setting goes first: the launcher
+  # starts it empty. Every inherited setting goes first: the launcher
   # targets_enable_compiler_cache() writes has to be the only thing configuring the cache, or a
   # developer who exports CCACHE_BASEDIR gets a verdict the build rules did not earn. The whole
   # namespace is cleared rather than a list of names, because the settings that would quietly
@@ -36,7 +34,7 @@ macro(prepare_cache_test)
     COMMAND "${CMAKE_COMMAND}" -E environment
     OUTPUT_VARIABLE ambient_environment
     OUTPUT_STRIP_TRAILING_WHITESPACE)
-  string(REGEX MATCHALL "(^|\n)CCACHE_[A-Za-z0-9_]+=" inherited_settings "${ambient_environment}")
+  string(REGEX MATCHALL "(^|\n)S?CCACHE_[A-Za-z0-9_]+=" inherited_settings "${ambient_environment}")
   foreach(setting IN LISTS inherited_settings)
     string(REGEX REPLACE "^\n" "" setting "${setting}")
     string(REGEX REPLACE "=$" "" setting "${setting}")
@@ -45,6 +43,11 @@ macro(prepare_cache_test)
 
   set(cache_dir "${WORK_DIR}/ccache")
   set(ENV{CCACHE_DIR} "${cache_dir}")
+  # sccache has a server, which runs until it gets no more requests. This test has one for itself.
+  string(RANDOM LENGTH 4 ALPHABET 0123456789 port)
+  set(ENV{SCCACHE_DIR} "${cache_dir}")
+  set(ENV{SCCACHE_SERVER_PORT} "4${port}")
+  set(ENV{SCCACHE_IDLE_TIMEOUT} 60)
   file(REMOVE_RECURSE "${WORK_DIR}")
   file(MAKE_DIRECTORY "${cache_dir}")
 

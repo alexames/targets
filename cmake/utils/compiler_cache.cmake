@@ -33,7 +33,7 @@ function(_targets_owns_launcher out launcher)
   _targets_property(programs GLOBAL PROPERTY _targets_cache_programs)
   foreach(program IN LISTS programs _targets_cache_program ITEMS "$CACHE{TARGETS_COMPILER_CACHE}")
     if(program AND program IN_LIST launcher
-       AND launcher MATCHES "(CCACHE_NOHASHDIR=1|hash_dir=false)")
+       AND launcher MATCHES "(CCACHE_NOHASHDIR=1|hash_dir=false|SCCACHE_BASEDIRS=)")
       set(${out} TRUE PARENT_SCOPE)
     endif()
   endforeach()
@@ -161,7 +161,8 @@ endfunction()
 # Keep the objects of a REPRODUCIBLE target apart from those of checkouts with another layout. The
 # options that map paths name the directories that they take out of the result, so they must not tell
 # two checkouts apart. ccache never looks at those of GCC and Clang, and has to be told for MSVC. An
-# option of the project itself is spelled /pathmap: and counts.
+# option of the project itself is spelled /pathmap: and counts. sccache leaves its base directory out
+# of all options and compares the rest, which needs no help.
 #
 # But the names that the options give do count. They depend on where the build tree is, seen from the
 # sources: a library can be built by itself and as a part of something bigger.
@@ -169,7 +170,7 @@ function(_targets_separate_cache_entries TARGET)
   foreach(language C CXX)
     _targets_property(launcher TARGET ${TARGET} PROPERTY ${language}_COMPILER_LAUNCHER)
     _targets_owns_launcher(ours "${launcher}")
-    if(NOT ours)
+    if(NOT ours OR launcher MATCHES "SCCACHE_BASEDIRS=")
       continue()
     endif()
     set(settings "")
@@ -193,15 +194,33 @@ endfunction()
 # of the build, because a target gets its modules after the call that makes it.
 function(_targets_compile_modules_directly)
   _targets_property(offering GLOBAL PROPERTY _targets_imported_modules)
+  _targets_compile_directly(CXX CXX_MODULE_SETS INTERFACE_CXX_MODULE_SETS
+    "are not cached, because they use C++ modules" ${offering})
+endfunction()
+
+# The same for precompiled headers with GCC and sccache. It looks at the text behind the preprocessor,
+# which does not show an edit of a macro, and so it gives the older header.
+function(_targets_compile_precompiled_directly)
+  _targets_compile_directly("C;CXX" "PRECOMPILE_HEADERS;PRECOMPILE_HEADERS_REUSE_FROM"
+    INTERFACE_PRECOMPILE_HEADERS
+    "are not cached, because sccache misses changes of their precompiled headers")
+endfunction()
+
+# Compile targets without the cache that have one of the properties OWN, or get the property OFFERED
+# from what they link, and say so. More arguments are imported targets that offer it.
+function(_targets_compile_directly LANGUAGES OWN OFFERED MESSAGE)
+  set(offering "${ARGN}")
   set(using "")
   _targets_all_targets(items)
   foreach(item IN LISTS items)
-    _targets_property(own TARGET "${item}" PROPERTY CXX_MODULE_SETS)
-    _targets_property(offered TARGET "${item}" PROPERTY INTERFACE_CXX_MODULE_SETS)
-    if(own)
-      list(APPEND using "${item}")
-    endif()
-    if(offered)
+    foreach(property IN LISTS OWN)
+      _targets_property(own TARGET "${item}" PROPERTY ${property})
+      if(NOT "${own}" STREQUAL "")
+        list(APPEND using "${item}")
+      endif()
+    endforeach()
+    _targets_property(offered TARGET "${item}" PROPERTY ${OFFERED})
+    if(NOT "${offered}" STREQUAL "")
       list(APPEND offering "${item}")
     endif()
   endforeach()
@@ -216,7 +235,7 @@ function(_targets_compile_modules_directly)
     endforeach()
   endforeach()
 
-  # A library hands on the modules of what it links publicly.
+  # A library hands on what it gets from public dependencies.
   list(LENGTH offering count)
   set(previous 0)
   while(NOT count EQUAL previous)
@@ -242,21 +261,27 @@ function(_targets_compile_modules_directly)
         set(uses TRUE)
       endif()
     endforeach()
-    _targets_property(launcher TARGET "${item}" PROPERTY CXX_COMPILER_LAUNCHER)
-    _targets_owns_launcher(ours "${launcher}")
-    if(uses AND ours)
-      # Whatever is in front, such as the include checks, stays.
-      string(REGEX REPLACE "(^|;)[^;]*;-E;env;CCACHE_BASEDIR=.*" "" launcher "${launcher}")
-      string(REGEX REPLACE "(^|;)[^;]*;(base_dir=[^;]*;)?hash_dir=false(;.*|$)" "" launcher
-        "${launcher}")
-      set_property(TARGET "${item}" PROPERTY CXX_COMPILER_LAUNCHER "${launcher}")
-      list(APPEND names "${item}")
+    if(NOT uses)
+      continue()
     endif()
+    foreach(language IN LISTS LANGUAGES)
+      _targets_property(launcher TARGET "${item}" PROPERTY ${language}_COMPILER_LAUNCHER)
+      _targets_owns_launcher(ours "${launcher}")
+      if(ours)
+        # Whatever is in front, such as the include checks, stays.
+        string(REGEX REPLACE "(^|;)[^;]*;-E;env;(CCACHE_BASEDIR|SCCACHE_BASEDIRS)=.*" "" launcher
+          "${launcher}")
+        string(REGEX REPLACE "(^|;)[^;]*;(base_dir=[^;]*;)?hash_dir=false(;.*|$)" "" launcher
+          "${launcher}")
+        set_property(TARGET "${item}" PROPERTY ${language}_COMPILER_LAUNCHER "${launcher}")
+        list(APPEND names "${item}")
+      endif()
+    endforeach()
   endforeach()
   if(names)
+    list(REMOVE_DUPLICATES names)
     list(JOIN names ", " names)
-    message(STATUS "targets_enable_compiler_cache: compiles of ${names} are not cached, because "
-      "they use C++ modules")
+    message(STATUS "targets_enable_compiler_cache: compiles of ${names} ${MESSAGE}")
   endif()
 endfunction()
 
@@ -269,7 +294,7 @@ endfunction()
 #
 # Arguments:
 #   PROGRAM: Name or absolute path of the cache program (default: ccache, then sccache).
-#   BASE_DIR: Directory below which ccache treats paths as relative, which is what lets two
+#   BASE_DIR: Directory below which the cache treats paths as relative, which is what lets two
 #             checkouts share entries (default: the closest directory that holds both the
 #             source and the build tree). A relative path starts at CMAKE_CURRENT_SOURCE_DIR.
 #   REQUIRED: Fail when no cache program is found, instead of warning.
@@ -392,14 +417,35 @@ function(targets_enable_compiler_cache)
   if(version_text MATCHES "^ccache version ([0-9]+([.][0-9]+)*)")
     set(version "${CMAKE_MATCH_1}")
   endif()
+  set(compilers "${CMAKE_C_COMPILER_ID}" "${CMAKE_CXX_COMPILER_ID}")
+
+  # sccache and ccache before 4.8 take settings from the environment only.
+  set(environment "CCACHE_BASEDIR=${base_dir}" "CCACHE_NOHASHDIR=1")
   get_filename_component(program_name "${program}" NAME_WE)
   if(program_name MATCHES "^sccache")
-    message(WARNING
-      "targets_enable_compiler_cache: ${program} has no base directory setting, so checkouts do "
-      "not share cache entries. Pass PROGRAM ccache to share them.")
+    set(sccache_version 0)
+    if(version_text MATCHES "^sccache ([0-9]+([.][0-9]+)*)")
+      set(sccache_version "${CMAKE_MATCH_1}")
+    endif()
+    if(sccache_version VERSION_GREATER_EQUAL 0.22)
+      set(environment "SCCACHE_BASEDIRS=${base_dir}")
+    else()
+      # An entry of another checkout would come with a dependency file that names the headers there, so
+      # that later edits go unnoticed.
+      message(WARNING
+        "targets_enable_compiler_cache: "
+        "checkouts share no entries of sccache before version 0.22. Install a newer one, or ccache, "
+        "to share them.")
+    endif()
+    if("MSVC" IN_LIST compilers)
+      # Its direct mode, which exists for MSVC since 0.20, misses headers whose #include stands behind
+      # blanks, as ccache does below.
+      list(APPEND environment "SCCACHE_DIRECT=false")
+    endif()
+    if("GNU" IN_LIST compilers)
+      cmake_language(DEFER DIRECTORY "${CMAKE_SOURCE_DIR}" CALL _targets_compile_precompiled_directly)
+    endif()
   endif()
-
-  set(compilers "${CMAKE_C_COMPILER_ID}" "${CMAKE_CXX_COMPILER_ID}")
 
   # Up to 4.14.3, ccache asks the preprocessor of MSVC for the headers. It misses each one whose
   # #include stands behind blanks, and gives an old object after an edit of that header, or of one in
@@ -437,9 +483,7 @@ function(targets_enable_compiler_cache)
   elseif(version VERSION_GREATER_EQUAL 4.8)
     set(launcher "${program}" "base_dir=${base_dir}" "hash_dir=false")
   else()
-    # Older versions and other programs take settings from the environment only.
-    set(launcher "${CMAKE_COMMAND}" -E env "CCACHE_BASEDIR=${base_dir}" "CCACHE_NOHASHDIR=1"
-      "${program}")
+    set(launcher "${CMAKE_COMMAND}" -E env ${environment} "${program}")
   endif()
   _targets_add_cache_settings(launcher ${depend})
 

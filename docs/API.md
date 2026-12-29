@@ -601,22 +601,22 @@ targets_enable_compiler_cache(
 | Argument | |
 | --- | --- |
 | `PROGRAM` | Name or path of the program. Default: `ccache`, then `sccache`. |
-| `BASE_DIR` | Directory below which ccache treats paths as relative. Default: the closest directory that holds both the source and the build directory. |
+| `BASE_DIR` | Directory below which the cache treats paths as relative. Default: the closest directory that holds both the source and the build directory. |
 | `REQUIRED` | Fail when no program is found. Otherwise a warning says that the build is not cached. |
 
 It fills `CMAKE_C_COMPILER_LAUNCHER` and `CMAKE_CXX_COMPILER_LAUNCHER`, which CMake copies to a
 target when the target is created. So call it **before** the rules, in the top-level `CMakeLists.txt`.
 
 **Sharing between checkouts.** The launcher carries the settings, so a fresh checkout needs no
-setup: `ccache base_dir=<dir> hash_dir=false`, or the same through `cmake -E env` for ccache
-before 4.8. Two checkouts share entries when each has its build directory in the same place relative
+setup: `ccache base_dir=<dir> hash_dir=false`, or the same through `cmake -E env` for sccache and for
+ccache before 4.8. Two checkouts share entries when each has its build directory in the same place relative
 to its sources, such as `build/` inside each. A debug build served from the cache can name the
-directory of the compile that filled it. Your own configuration of ccache counts for everything else,
-such as the size of the cache or a namespace.
+directory of the compile that filled it. Your own configuration of the cache counts for everything else,
+such as its size or a namespace.
 
-With MSVC, the launcher also has `depend_mode=true` for ccache before 4.14.4. Without it, these versions
-give an old object after some edits of a header: one with an indented `#include`, or one that is
-precompiled.
+With MSVC, the launcher also has `depend_mode=true` for ccache before 4.14.4, and `SCCACHE_DIRECT=false`
+for sccache. Without that, they give an old object after some edits of a header: one with an indented
+`#include`, or, with ccache, one that is precompiled.
 
 **When compiles are not cached**, a warning says so, and the variable `TARGETS_COMPILER_CACHE` is empty.
 Otherwise it holds the path of the program. This happens when no program is found, and with Visual
@@ -624,14 +624,15 @@ Studio and Xcode, which ignore compiler launchers. Use Ninja there. It also happ
 4.14.4 if the messages of cl have letters beyond ASCII, as in Japanese.
 
 Files of a target that uses [C++ modules](#c-modules) are never cached, because ccache does not notice a
-change of the modules that they import. A message lists these targets.
+change of the modules that they import. With GCC and sccache, the same goes for targets with precompiled
+headers. A message lists these targets.
 
 `cmake -DTARGETS_COMPILER_CACHE=OFF` compiles without the cache in one build directory, whatever the
 project asks for. `AUTO` and `REQUIRED` turn it on.
 
 **When entries are not shared**, another warning says why:
 
-- sccache has no base directory setting.
+- sccache is older than version 0.22.
 - `BASE_DIR` does not hold the source tree.
 - ccache 4.12.2 up to 4.14 can give a checkout an object that was compiled from the headers of
   another, under MSVC. Each build directory then keeps its entries to itself.

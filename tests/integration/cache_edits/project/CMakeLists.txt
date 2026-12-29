@@ -2,12 +2,14 @@
 cmake_minimum_required(VERSION 3.20)
 project(Edits LANGUAGES CXX)
 include("${repo}/cmake/Targets.cmake")
-targets_configure(COMPILER_CACHE REQUIRED CXX_STANDARD 20 REPRODUCIBLE)
+targets_configure(CXX_STANDARD 20 REPRODUCIBLE)
+targets_enable_compiler_cache(PROGRAM "${program}" REQUIRED)
 
 cpp_binary(TARGET Indented SOURCES indented.cpp indented.h)
+cpp_binary(TARGET Plain SOURCES plain.cpp common.h)
 cpp_binary(TARGET Precompiled SOURCES precompiled.cpp PRECOMPILE_HEADERS common.h)
 
-set(programs Indented Precompiled)
+set(programs Indented Plain Precompiled)
 if(CMAKE_VERSION VERSION_GREATER_EQUAL 3.28 AND CMAKE_CXX_SCANDEP_SOURCE)
   cpp_library(TARGET Numbers SOURCES PRIVATE numbers.cpp)
   target_sources(Numbers PUBLIC FILE_SET CXX_MODULES FILES numbers.cppm)

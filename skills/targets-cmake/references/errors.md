@@ -72,5 +72,7 @@ The build checks each `#include` of a project file, see `INCLUDE_CHECKS` in
 | `generator ignores compiler launchers` | Visual Studio and Xcode cannot use ccache. Configure with `-G Ninja`. |
 | `no compiler cache was found on PATH` | Install ccache or sccache, and configure again. |
 | `are not cached, because they use C++ modules` | ccache does not notice a change of an imported module. Keep the modules in a target of their own that few others link. |
+| `are not cached, because sccache misses changes of their precompiled headers` | This concerns GCC only. ccache or Clang can be used instead, or the target can do without `PRECOMPILE_HEADERS`. |
+| `checkouts share no entries of sccache before version 0.22` | Install a newer sccache, or ccache, if checkouts should share entries. |
 | ccache reports misses in a second checkout | Its build directory has to be in the same place relative to the sources, such as `build` in both. |
 | A `genrule()` runs in each new checkout | Add `CACHEABLE` if its result depends only on its inputs. |

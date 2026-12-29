@@ -35,6 +35,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `BINARIES` also takes plugins and programs of other packages. A call can add to the package that the
   rules with `INSTALL` make (#166).
 - `targets_distribution(CONTACT)`, which `DEB` packages need.
+- Checkouts share the entries of sccache, from version 0.22 on.
 - `DATA` and `targets_resources` take `$<TARGET_FILE:...>`, for plugins and for programs that another one
   starts. The shared libraries that these need come along, in the build and in packages.
 - A skill for coding agents, [`targets-cmake`](skills/targets-cmake/SKILL.md), which covers rules,
@@ -142,6 +143,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   tree no longer shares its cache entries (#161).
 - With MSVC and ccache before 4.14.4, builds no longer get old objects after an edit of a header that is
   precompiled or behind an indented `#include`.
+- Builds with sccache no longer get old objects either: with MSVC after an edit of a header behind an
+  indented `#include`, and with GCC after an edit of a precompiled header.
 - Targets that use C++ modules compile without the compiler cache, which used to give them objects for
   an older module.
 - `COPTS` can make exceptions from `WARNINGS`, `WERROR` and `SANITIZERS`, such as

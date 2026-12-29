@@ -1,18 +1,12 @@
-# An edit has to reach the program with ccache in between. These are the ones that ccache does not see
-# by itself, depending on its version: of a header whose #include stands behind blanks, of a header in
-# a precompiled header, and of a C++ module that another file imports.
+# An edit has to reach the program with a compiler cache in between, whether the object before it came
+# from this checkout or from another one. These are the edits that ccache or sccache does not see by
+# itself, depending on the version: of a header whose #include stands behind blanks, of a header in a
+# precompiled header, and of a C++ module that another file imports.
+#
+# CACHE is the program to use, ccache or sccache.
 cmake_minimum_required(VERSION 3.20)
 include("${CMAKE_CURRENT_LIST_DIR}/../cache_environment.cmake")
-prepare_cache_test()
-set(source "${WORK_DIR}/source")
-set(build "${WORK_DIR}/build")
-file(COPY "${CMAKE_CURRENT_LIST_DIR}/project/" DESTINATION "${source}")
-file(WRITE "${source}/indented.cpp"
-  "#if 1\n  #include \"indented.h\"\n#endif\nint main() { return INDENTED; }\n")
-file(WRITE "${source}/precompiled.cpp" "int main() { return COMMON; }\n")
-file(WRITE "${source}/numbers.cpp" "module numbers;\n")
-file(WRITE "${source}/math.cpp" "int add(int a, int b) { return a + b; }\n")
-file(WRITE "${source}/imported.cpp" "import numbers;\nint main() { return number; }\n")
+prepare_cache_test(${CACHE})
 
 function(run)
   execute_process(COMMAND ${ARGV} RESULT_VARIABLE result OUTPUT_VARIABLE output ERROR_VARIABLE output)
@@ -23,14 +17,42 @@ function(run)
   set(output "${output}" PARENT_SCOPE)
 endfunction()
 
-foreach(number 1 2 3)
+function(count_hits out)
+  if(CACHE STREQUAL "ccache")
+    run("${cache_program}" --print-stats)
+    string(REGEX MATCHALL "(direct|preprocessed)_cache_hit[ \t]+[0-9]+" numbers "${output}")
+  else()
+    run("${cache_program}" --show-stats)
+    string(REGEX MATCH "Cache hits  +[0-9]+" numbers "${output}")
+  endif()
+  string(REGEX REPLACE "[^0-9;]" "" numbers "${numbers}")
+  string(REPLACE ";" "+" numbers "${numbers}")
+  math(EXPR hits "${numbers}")
+  set(${out} "${hits}" PARENT_SCOPE)
+endfunction()
+
+# Build a checkout in which every header has NUMBER, and see what the programs say.
+function(build checkout number)
+  set(source "${WORK_DIR}/${checkout}/source")
+  set(build "${WORK_DIR}/${checkout}/build")
+  if(NOT EXISTS "${source}")
+    file(COPY "${CMAKE_CURRENT_LIST_DIR}/project/" DESTINATION "${source}")
+    file(WRITE "${source}/indented.cpp"
+      "#if 1\n  #include \"indented.h\"\n#endif\nint main() { return INDENTED; }\n")
+    file(WRITE "${source}/precompiled.cpp" "int main() { return COMMON; }\n")
+    file(WRITE "${source}/plain.cpp" "#include \"common.h\"\nint main() { return COMMON; }\n")
+    file(WRITE "${source}/numbers.cpp" "module numbers;\n")
+    file(WRITE "${source}/math.cpp" "int add(int a, int b) { return a + b; }\n")
+    file(WRITE "${source}/imported.cpp" "import numbers;\nint main() { return number; }\n")
+  endif()
   file(WRITE "${source}/indented.h" "#pragma once\n#define INDENTED ${number}\n")
   file(WRITE "${source}/common.h" "#pragma once\n#define COMMON ${number}\n")
   file(WRITE "${source}/numbers.cppm"
     "export module numbers;\nexport inline constexpr int number = ${number};\n")
-  if(number EQUAL 1)
+  if(NOT EXISTS "${build}")
     run("${CMAKE_COMMAND}" -G "${TEST_GENERATOR}" "-DCMAKE_MAKE_PROGRAM=${TEST_MAKE_PROGRAM}"
-      -DCMAKE_BUILD_TYPE=Release "-Drepo=${repo}" -S "${source}" -B "${build}")
+      -DCMAKE_BUILD_TYPE=Release "-Drepo=${repo}" "-Dprogram=${cache_program}" -S "${source}"
+      -B "${build}")
     message(STATUS "${output}")
   endif()
   run("${CMAKE_COMMAND}" --build "${build}")
@@ -39,13 +61,28 @@ foreach(number 1 2 3)
     file(GLOB path "${build}/${program}" "${build}/${program}.exe")
     execute_process(COMMAND "${path}" RESULT_VARIABLE result)
     if(NOT result EQUAL number)
-      message(SEND_ERROR "${program} exits with ${result}. Its sources say ${number}.")
+      message(SEND_ERROR "${program} of checkout ${checkout} exits with ${result}. Its sources say "
+        "${number}.")
     endif()
   endforeach()
-endforeach()
+  set(output "${output}" PARENT_SCOPE)
+endfunction()
 
-# Everything else still goes through the cache.
-run("${cache_program}" --print-stats)
-if(NOT output MATCHES "cache_miss[ \t]+[1-9]")
-  message(FATAL_ERROR "ccache has no part in this build: ${output}")
+build(one 1)
+build(one 2)
+count_hits(before)
+build(two 2)  # from the entries of the first
+count_hits(after)
+build(two 3)
+build(one 4)
+
+# Checkouts share entries, unless this version cannot do that.
+run("${cache_program}" --version)
+if(output MATCHES "ccache version 4[.]1(2[.][2-9]|3)|sccache 0[.](1?[0-9]|2[01])[.]")
+  message(STATUS "This version shares nothing between checkouts.")
+elseif(NOT after GREATER before)
+  message(FATAL_ERROR "The second checkout got nothing from the cache.")
+endif()
+if(CACHE STREQUAL "sccache")
+  run("${cache_program}" --stop-server)
 endif()
