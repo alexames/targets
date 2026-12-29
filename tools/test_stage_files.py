@@ -456,6 +456,12 @@ class StageFiles(unittest.TestCase):
             "source/data/with\\ space\\ \\#1.txt", "source/one.txt",
             "bin/data/a.txt", "bin/data/deep/b.txt", "bin/data/with\\ space\\ \\#1.txt", "bin/one.txt"})
 
+    def test_depfile_without_files(self):
+        self.entries = []
+        self.stage()
+        text = (self.root / "lists/main.d").read_text(encoding="utf-8")
+        self.assertRegex(text, r"main\.staged: \n$")  # CMake 3.20 needs the space.
+
     def test_depfile_names_the_folder_of_a_file(self):
         # Something older can take its place, which the time of the file does not tell. The build gives
         # each file that it makes a new time, and changes its folders whenever it runs.

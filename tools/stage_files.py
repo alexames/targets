@@ -351,7 +351,8 @@ def write_depfile(path, output, inputs):
     def escape(name):
         name = unix(name).replace("$", "$$")
         return name.replace("#", "\\#").replace(" ", "\\ ")
-    write_text(path, "".join([f"{escape(output)}:", *(f" \\\n  {escape(name)}" for name in inputs), "\n"]))
+    # CMake 3.20 cannot read a list without a file if nothing follows the colon.
+    write_text(path, "".join([f"{escape(output)}: ", *(f"\\\n  {escape(name)} " for name in inputs), "\n"]))
 
 
 def main(*arguments):
