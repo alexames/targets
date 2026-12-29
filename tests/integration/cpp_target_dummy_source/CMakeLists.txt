@@ -7,8 +7,9 @@
 # custom commands (no files at all). Both are asserted here, because each reaches the
 # placeholder by a different route through the file lists.
 #
-# The placeholder is resolved from the shipped cmake/dummy.cpp; a checkout or package that
-# failed to ship it fails loudly rather than producing a library with no translation unit.
+# The placeholder is a copy of the shipped cmake/dummy.cpp; a checkout or package that
+# failed to ship it fails loudly rather than producing a library with no translation unit. The copy
+# lies in the build tree, so that the path of its object is short.
 #
 # A FATAL_ERROR in any assertion makes configuration exit non-zero and fails the CTest.
 
@@ -31,7 +32,7 @@ if(NOT _ho_type STREQUAL "STATIC_LIBRARY")
 endif()
 
 get_target_property(_ho_sources HeaderOnlyLib SOURCES)
-if(NOT _ho_sources MATCHES "dummy\\.cpp")
+if(NOT "${CMAKE_BINARY_DIR}/_targets/dummy.cpp" IN_LIST _ho_sources)
   message(FATAL_ERROR
     "header-only library must carry the dummy.cpp placeholder TU, got: '${_ho_sources}'")
 endif()
@@ -53,7 +54,7 @@ if(NOT _gen_type STREQUAL "STATIC_LIBRARY")
 endif()
 
 get_target_property(_gen_sources GeneratedLib SOURCES)
-if(NOT _gen_sources MATCHES "dummy\\.cpp")
+if(NOT "${CMAKE_BINARY_DIR}/_targets/dummy.cpp" IN_LIST _gen_sources)
   message(FATAL_ERROR
     "source-less STATIC library must carry the dummy.cpp placeholder TU, got: "
     "'${_gen_sources}'")

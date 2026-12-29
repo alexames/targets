@@ -148,6 +148,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Builds with Make and Visual Studio no longer copy the `DATA` of a target twice at the same time.
 - Cache variables with common names, such as `name`, no longer get into the results of the rules.
 - A library whose only `PRIVATE` files are not for the compiler, such as a `.natvis` file, configures.
+- Libraries with nothing to compile build in deep folders on Windows. The path of their object used to
+  repeat the one where Targets is installed, which could make it too long.
 - `SOURCES` accepts `$<TARGET_OBJECTS:...>`, and conditions around relative paths and around several files.
 - `PRECOMPILE_HEADERS_REUSE_FROM` works in Debug builds with MSVC. The rules used to fail there.
 - Builds keep working after an update has replaced the Python interpreter, for example with Homebrew.

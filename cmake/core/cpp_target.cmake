@@ -253,6 +253,9 @@ endfunction()
 # and nowhere else, so a sibling directory that includes Targets for itself sees no such
 # variable.
 #
+# Targets compile a copy in the build tree. The path of an object repeats that of a source which lies
+# outside the project, and Windows does not open files whose path has more than 260 characters.
+#
 # A missing file means a broken checkout or a package that failed to ship it, which would
 # otherwise surface as a confusing "No SOURCES given to target" or an empty archive, so it is
 # a hard error rather than a silent skip.
@@ -264,7 +267,9 @@ function(_targets_dummy_source OUT_VAR)
       "Targets: placeholder translation unit not found at '${dummy_file}'. The "
       "Targets package is incomplete -- dummy.cpp must ship beside the CMake modules.")
   endif()
-  set(${OUT_VAR} "${dummy_file}" PARENT_SCOPE)
+  file(READ "${dummy_file}" text)
+  _targets_write_if_different("${CMAKE_BINARY_DIR}/_targets/dummy.cpp" "${text}")
+  set(${OUT_VAR} "${CMAKE_BINARY_DIR}/_targets/dummy.cpp" PARENT_SCOPE)
 endfunction()
 
 # Stage a target's runtime DATA next to its built artifact so the program (or test) finds it at
