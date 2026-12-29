@@ -722,26 +722,33 @@ def run_in_place(step, folder):
         step.make_folder(os.path.dirname(path), path)
     for path in (step.directory, *step.folders):
         step.make_folder(path)
-    step.find_foreign()
+    notes = [step.note(root, "foreign") for root in step.folders]
+    notes = [note for note in notes if not os.path.exists(note)]
     previous = {}
 
     def give_back(path):
-        with contextlib.suppress(PermissionError):  # Those after this one go back, too.
-            if os.path.lexists(previous.get(path, "")):
-                os.makedirs(os.path.dirname(path), exist_ok=True)
-                move(previous[path], path)
-                step.foreign[fold(path)] = identity(path)
+        if os.path.lexists(previous.get(path, "")):
+            if os.path.isdir(path):  # The tool can have made an empty folder of that name.
+                step.make_way(path, path)
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            move(previous[path], path)
+            step.foreign[fold(path)] = identity(path)
+
+    def give_back_all(paths):
+        for path in paths:
+            with contextlib.suppress(OSError, Failure):  # Those after this one go back, too.
+                give_back(path)
     try:
+        step.find_foreign()
         for index, path in enumerate(step.results()):
             if os.path.lexists(path):
                 previous[path] = f"{folder}/{index}"
                 move(path, previous[path])
     except BaseException:
         # Another program can have one open. The tool has not run, so everything stays as it was.
-        for path in previous:
-            if not os.path.lexists(path):
-                give_back(path)
-        step.forget_foreign()
+        give_back_all([path for path in previous if not os.path.lexists(path)])
+        for note in notes:  # A former one says that something ended the last run.
+            remove(note)
         raise
     try:
         for root in step.folders:
@@ -765,6 +772,16 @@ def run_in_place(step, folder):
             for result in results if path in previous else ():
                 if below(result, path) or below(path, result):
                     raise Failure(in_the_way(path, result))
+        # What something else has written since the rule made it stays, unless the tool made it again.
+        again = set(map(fold, results))
+        for path in step.rewritten:
+            if fold(path) not in again:
+                give_back(path)
+        for path in results:
+            if (path in previous and os.path.islink(path) == os.path.islink(previous[path])
+                    and same(path, previous[path])):
+                remove(path)
+                move(previous[path], path)
     except BaseException:
         # Half a result must not pass for one in the next build.
         try:
@@ -775,20 +792,9 @@ def run_in_place(step, folder):
                 with contextlib.suppress(PermissionError):  # Another program has it open.
                     discard(path, step.folders)
         finally:
-            for path in step.rewritten:
-                give_back(path)
+            give_back_all(step.rewritten)
             remove(step.stamp)
         raise
-    # What something else has written since the rule made it stays, unless the tool made it again.
-    again = set(map(fold, results))
-    for path in step.rewritten:
-        if fold(path) not in again:
-            give_back(path)
-    for path in results:
-        if (path in previous and os.path.islink(path) == os.path.islink(previous[path])
-                and same(path, previous[path])):
-            remove(path)
-            move(previous[path], path)
     return {path: path for path in results}
 
 

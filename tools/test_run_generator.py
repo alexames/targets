@@ -750,6 +750,10 @@ class Local(Base):
                 "if sys.argv[1] == 'half': os.symlink('..', 'all/link'); os.kill(os.getppid(), 9)")
         fields = ["local=1", "folder=all"]
         self.generate(code, *fields, arguments=["half"], status=-9, interrupted=True)
+        parameters = self.parameters(code, *fields, arguments=["whole"])
+        with mock.patch.multiple(run_generator, move=mock.Mock(side_effect=PermissionError), report=mock.DEFAULT):
+            self.assertEqual(run_generator.main(parameters.as_posix()), 1)  # Another program has one open.
+        self.assertEqual(sorted(self.made()), ["all/half", "all/theirs"])
         self.generate(code, *fields, arguments=["whole"])
         self.assertEqual(sorted(self.made()), ["all/theirs", "all/whole"])
 
@@ -757,11 +761,11 @@ class Local(Base):
         code = "import sys; [open('all/' + name, 'w').write(name) for name in sys.argv[1]]; sys.exit(len(sys.argv) - 2)"
         fields = ["folder=all", "local=1"]
 
-        def fail(busy, *arguments):
-            """Another program opens a file before the tool runs, or while it runs if that fails by itself."""
+        def fail(busy, *arguments, place=0):
+            """Another program has a file open that has to go, or one where another has to come (-1)."""
             def refuse(action):
                 def act(*paths, **options):
-                    if paths[len(arguments[1:]) and -1] == f"{self.here.as_posix()}/all/{busy}":
+                    if paths[place] == f"{self.here.as_posix()}/all/{busy}":
                         raise PermissionError(errno.EACCES, "Access is denied", busy)
                     return action(*paths, **options)
                 return act
@@ -777,12 +781,26 @@ class Local(Base):
         for name in "abcd":
             self.assertIn("Access is denied", fail(name, "ae"))
             self.assertEqual(self.made(), former)
-        fail("a", "abe", "failure")
+        fail("a", "abe", "failure", place=-1)
         self.assertEqual(self.made(), {"all/a": "a", "all/b": "edited", "all/c": "edited"})
-        fail("b", "abe", "failure")
+        fail("b", "abe", "failure", place=-1)
         self.assertEqual(self.made()["all/c"], "edited")
         self.generate(code, *fields, arguments=["be"])
         self.assertEqual(self.made(), {"all/b": "b", "all/c": "edited", "all/e": "e"})
+        for name in "be":
+            self.write(self.here / "all" / name, "edited")
+        self.assertIn("Access is denied", fail("b", "a", place=-1))
+        self.assertEqual(self.made(), {"all/c": "edited", "all/e": "edited"})
+
+    def test_a_folder_with_the_name_of_an_edited_result(self):
+        fields = ["folder=all", "local=1"]
+        for status in (0, 1):
+            self.generate("[open('all/' + name, 'w') for name in 'abc']", *fields)
+            for name in "abc":
+                self.write(self.here / "all" / name, "edited")
+            former = self.made()
+            self.generate(f"import os, sys; os.makedirs('all/a/empty'); sys.exit({status})", *fields, status=status)
+            self.assertEqual(self.made(), former)
 
     def test_a_folder_that_is_in_use(self):
         fields = ["folder=all", "local=1"]
