@@ -6,10 +6,11 @@ Scans CMakeLists.txt files, analyzes #include statements in source files,
 and regenerates dependencies based on which targets provide which headers.
 
 It adds what is missing, moves dependencies between PUBLIC and PRIVATE, and
-takes out labels whose library is gone. A dependency that no include needs is
-only reported, because there are other reasons for one; --prune removes it.
-Where several targets offer a header, or only CMake can tell what a target
-has, this tool says so and leaves the decision to the author.
+takes out labels whose library is certainly gone, as far as git can tell. A
+dependency that no include needs is only reported, because there are other
+reasons for one; --prune removes it. Where several targets offer a header, only
+some platforms need it, or only CMake can tell what a target has, this tool says
+so and leaves the decision to the author.
 
 Usage:
     python cmake_regenerate.py --source-dir Source --vcpkg-installed build/vcpkg_installed/x64-windows
@@ -18,6 +19,8 @@ It shows what it would change, and changes the files only with --write.
 """
 
 import argparse
+import contextlib
+import io
 import os
 import re
 import sys
@@ -26,7 +29,13 @@ from pathlib import Path
 from typing import Dict, List, NamedTuple, Optional, Set, Tuple, Union
 
 from check_inputs import STANDARD, includes, without_comments
-from cmake_file_sync import find_cmake_lists
+from cmake_file_sync import (
+    GitError,
+    find_cmake_lists,
+    find_repository,
+    run_git_command,
+    why_not_checked_out,
+)
 from cmake_parser import (
     ALL_RULE_KEYWORDS,
     LITERAL_KEYWORD,
@@ -48,6 +57,7 @@ from cmake_parser import (
     GeneratedFiles,
     names_rule,
     parse_genrule,
+    parse_targets,
     read_as_spelled,
     read_cmake_file,
     resolve_entry,
@@ -171,24 +181,33 @@ class TargetRegistry:
     by_path: Dict[str, List[Tuple[Target, bool]]] = field(default_factory=dict)
     # Map from the name of a rule to the files that it makes
     rules: Dict[str, GeneratedFiles] = field(default_factory=dict)
-    # Map from a variable to the words that set() and the like give it anywhere
-    variables: Dict[str, List[str]] = field(default_factory=dict)
+    # Map from a variable to the words that set() and the like give it, each with the folder below
+    # which they count
+    variables: Dict[str, List[Tuple[Path, str]]] = field(default_factory=dict)
     # Names of variables that other commands can give a value
     written: Set[str] = field(default_factory=set)
-    # Map from the name of a target to the calls of other commands that can link it to libraries
+    # Map from the name of a target to the calls of target_link_libraries() for it
     links: Dict[str, List[List[str]]] = field(default_factory=dict)
+    # Map from a word to the calls of functions of the project that have it, each with its name
+    others: Dict[str, List[Tuple[str, List[str]]]] = field(default_factory=dict)
     # Names of targets that other commands can give more headers
     changed: Set[str] = field(default_factory=set)
+    # Map from the name of a target to the commands that can give it more files
+    extended: Dict[str, List[str]] = field(default_factory=dict)
     # Names that other calls declare, or may declare, as targets
     other_names: Set[str] = field(default_factory=set)
     # Expressions for the names of targets in functions that a variable is a part of
     name_patterns: Set[str] = field(default_factory=set)
     # The CMakeLists.txt files in which no call can declare a target without this tool noticing
     understood: Set[str] = field(default_factory=set)
+    # The full paths of the files that were read
+    files: Set[str] = field(default_factory=set)
     # Files that could not be read, whose targets are therefore not known
     skipped: List[Path] = field(default_factory=list)
     # The dependencies that this run has added, under the id() of the target
     added: Dict[int, Set[str]] = field(default_factory=dict)
+    # What the other files of the repository declare, once elsewhere() has read them
+    rest: Optional["TargetRegistry"] = None
 
     def register_target(self, target: Target) -> None:
         """Register a target with its files and headers."""
@@ -208,6 +227,10 @@ class TargetRegistry:
                     (target.headers, target.header_directory_in(here), True)):
                 for path in filter(None, (resolve_entry(entry, folder, here) for entry in entries)):
                     self.by_path.setdefault(full_path(path), []).append((target, offered))
+        elif isinstance(target, FlatbuffersCppTarget):
+            here = self.directory(target)
+            for path in filter(None, (resolve_entry(entry, here, here) for entry in target.schemas)):
+                self.by_path.setdefault(full_path(path), []).append((target, True))
 
     def directory(self, target: Target) -> Path:
         """The directory of the CMakeLists.txt that declares a target."""
@@ -320,6 +343,7 @@ class TargetRegistry:
         folders.append(here)
         if isinstance(target, CppTarget):
             folders += [target.source_directory_in(here), target.header_directory_in(here)]
+            folders += [resolve_list_directory(here, folder) for folder in target.includes]
         return [folder / include.name for folder in folders if folder is not None]
 
     def find_offers(self, target: Target, include: Include) -> List[Target]:
@@ -336,7 +360,47 @@ class TargetRegistry:
             if include.quoted and number == 0 and path.is_file():
                 return [lister for lister, offered in listed if offered]
         offers = self.by_header.get(include.name.replace('\\', '/'), [])
-        return [target] if any(offer is target for offer in offers) else offers
+        if any(offer is target for offer in offers):
+            return [target]
+        declared = [offer for offer in offers if any(self.means(dependency, offer)
+                                                     for dependency in target.get_all_dependencies())]
+        if not declared and self._lists(target, include.name):
+            return [target]
+        if not include.quoted and include.name in STANDARD:
+            # The system has this header, too. A library only hides that from those that use it.
+            return [offer for offer in offers if offer.third_party or offer in declared]
+        return offers
+
+    def _lists(self, target: Target, header: str) -> bool:
+        """Whether a target lists a header that a folder under its INCLUDES can give this name."""
+        if not isinstance(target, CppTarget) or not target.includes:
+            return False
+        here = self.directory(target)
+        paths = [resolve_entry(entry, folder, here)
+                 for entries, folder in ((target.sources, target.source_directory_in(here)),
+                                         (target.headers, target.header_directory_in(here)))
+                 for entry in entries]
+        end = '/' + header.replace('\\', '/')
+        return any(path is not None and full_path(path, False).endswith(end) for path in paths)
+
+    def handed_on(self, target: Target, offers: List[Target]) -> Set[str]:
+        """The dependencies of a target that hand on one of the packages that offer a header."""
+        packages = [offer for offer in offers if offer.third_party]
+
+        def has(dependency: str, seen: Set[int]) -> bool:
+            for library in self.meaning(dependency):
+                if library.third_party or id(library) in seen:
+                    continue
+                seen.add(id(library))
+                further = (library.dependencies if isinstance(library, FlatbuffersCppTarget)
+                           else library.public_dependencies)
+                if any(self.means(name, offer) for name in further for offer in packages) or any(
+                        has(name, seen) for name in further):
+                    return True
+            return False
+
+        return {self.canonical(dependency) for dependency in target.get_all_dependencies()
+                if packages and has(dependency, set())}
 
     def offers_more(self, target: Target, seen: Optional[Set[int]] = None) -> bool:
         """Whether a target can offer headers that this tool does not see."""
@@ -389,31 +453,97 @@ class TargetRegistry:
                 return True
         return False
 
-    def is_gone(self, dependency: str) -> bool:
-        """Whether a label of the project certainly means nothing any more.
+    def places_of(self, label: str) -> List[Path]:
+        """The CMakeLists.txt files that a label of the project can come from.
 
-        That is so if its folder has no CMakeLists.txt, or one that this tool understands and that
-        declares no such target. A library outside of the source root, such as one in the top
-        directory, has no folder in its label, so nothing tells whether it is still there.
+        A library outside of the source root, such as one in the top directory, has no folder in its
+        label, so nothing tells where it is.
         """
-        name, *folders = dependency.split('::')
-        if (not re.fullmatch(r'[\w.+-]+(?:::[\w.+-]+){2,}', dependency) or self.skipped
-                or self.meaning(dependency)):
-            return False
-        target = folders.pop()
-        if (target in self.other_names or dependency in self.other_names
-                or any("$" in self.label(other) for other in self.by_name.get(target, []))
-                or any(re.fullmatch(pattern, target) for pattern in self.name_patterns)):
-            return False
+        name, *folders = label.split('::')
         roots = {project.source_root for project in {other.project for other in self.targets
                                                      if not other.third_party} if project
                  and project.name == name}
         if name == self.namespace:
             roots.add(self.source_root)
-        if not roots or None in roots:
+        if len(folders) < 2 or None in roots:
+            return []
+        return sorted(root.joinpath(*folders[:-1], 'CMakeLists.txt') for root in roots)
+
+    def elsewhere(self) -> "TargetRegistry":
+        """What those CMake files of the repository declare that this run does not read otherwise.
+
+        If git cannot list them, the result has a path under `skipped`.
+        """
+        if self.rest is None:
+            self.rest = TargetRegistry(source_root=self.source_root, namespace=self.namespace)
+            repository = find_repository(self.source_root)
+            listed = repository and ask_git(repository, 'ls-files', '-z', '--cached', '--others',
+                                            '--exclude-standard', '--', '*.cmake', '*CMakeLists.txt')
+            if not listed:
+                self.rest.skipped.append(self.source_root)
+                return self.rest
+            for path in sorted(repository / name for name in set(listed.split('\0')) - {''}):
+                if path.is_file() and full_path(path) not in self.files:
+                    with contextlib.redirect_stderr(io.StringIO()):
+                        parse_cmake_directory(path, self.source_root, self.rest)
+        return self.rest
+
+    def is_undeclared(self, dependency: str) -> bool:
+        """Whether nothing declares a label of the project, as far as this tool can tell.
+
+        Its folder has no CMakeLists.txt then, or one that this tool understands and that declares no
+        such target, and neither does any other file of the repository.
+        """
+        target = dependency.split('::')[-1]
+        if (not re.fullmatch(r'[\w.+-]+(?:::[\w.+-]+){2,}', dependency) or self.skipped
+                or self._can_declare(dependency) or target in self.other_names
+                or any("$" in self.label(other) for other in self.by_name.get(target, []))
+                or any(re.fullmatch(pattern, target) for pattern in self.name_patterns)):
             return False
-        files = [root.joinpath(*folders, 'CMakeLists.txt') for root in roots]
-        return all(not file.is_file() or full_path(file) in self.understood for file in files)
+        places = self.places_of(dependency)
+        return bool(places) and all(
+            not file.is_file() or full_path(file) in self.understood for file in places
+        ) and not self.elsewhere()._can_declare(dependency)
+
+    def _can_declare(self, label: str) -> bool:
+        """Whether a rule, or another command that has the label, can declare it."""
+        if self.meaning(label):
+            return True
+        # A name such as ${space}::${name}, as functions of any project have it, tells nothing.
+        names = [name for name in self.other_names
+                 if '::' in name and re.search(r'\w', re.sub(r'\$\{[^{}]*\}', '', name))]
+        return any(re.fullmatch(name_pattern(name).replace('.+', '[^:]+'), label) for name in names)
+
+    def is_gone(self, label: str) -> bool:
+        """Whether a label that nothing declares certainly meant a library that is gone.
+
+        That is so if the last commit has it, or if there is another library of that name now, but not
+        without git, nor if a part of the repository is not checked out.
+        """
+        name = label.split('::')[-1]
+        rest = self.elsewhere()
+        if rest.skipped or name in rest.by_name or name in rest.other_names or self.why_unread(label):
+            return False
+        for file in self.places_of(label):
+            repository = find_repository(file.parent)
+            path = repository and os.path.relpath(os.path.realpath(file), repository).replace('\\', '/')
+            former = ask_git(repository, 'show', f'HEAD:{path}') if repository else ''
+            try:
+                if any(target.target == name for target in parse_targets(former, unreadable=[])):
+                    return True
+            except CMakeParseError:
+                pass
+        return any(not isinstance(other, (CppBinary, CppTest)) for other in self.by_name.get(name, []))
+
+    def why_unread(self, label: str) -> str:
+        """Why the CMakeLists.txt of a label is not here although git has it, or an empty string."""
+        for file in self.places_of(label):
+            repository = find_repository(file.parent)
+            reason = repository and not file.is_file() and why_not_checked_out(
+                os.path.realpath(file).replace('\\', '/'), repository)
+            if reason:
+                return reason
+        return ''
 
     def rename_target(self, old_name: str, new_name: str) -> bool:
         """Give the target of a package the name that the author knows."""
@@ -425,8 +555,9 @@ class TargetRegistry:
             self.by_label.setdefault(new_name, []).append(target)
         return bool(found)
 
-    def words_of(self, entry: str, seen: Optional[Set[str]] = None) -> Tuple[List[str], bool]:
-        """The words behind the variables of an entry, and whether these are all known."""
+    def words_of(self, entry: str, here: Path,
+                 seen: Optional[Set[str]] = None) -> Tuple[List[str], bool]:
+        """The words behind the variables of an entry in a folder, and whether these are all known."""
         seen = set() if seen is None else seen
         words = [entry]
         known = not re.search(r'\$(?:ENV|CACHE)\{', entry)
@@ -434,9 +565,10 @@ class TargetRegistry:
             if name in seen or name.startswith(('CMAKE_', 'PROJECT_')):
                 continue
             seen.add(name)
-            known = known and name in self.variables and name not in self.written
-            for value in self.variables.get(name, []):
-                more, sure = self.words_of(value, seen)
+            values = [value for folder, value in self.variables.get(name, []) if is_inside(here, folder)]
+            known = known and bool(values) and name not in self.written
+            for value in values:
+                more, sure = self.words_of(value, here, seen)
                 words += more
                 known = known and sure
         return words, known
@@ -454,6 +586,15 @@ class TargetRegistry:
                 for name in {*target.get_all_dependencies(), *self.added.get(id(target), ())}:
                     stack += self.meaning(name)
         return False
+
+
+def ask_git(repository: Path, *arguments: str) -> str:
+    """What git prints about a repository, or an empty string if it fails."""
+    try:
+        result = run_git_command(list(arguments), cwd=repository)
+    except GitError:
+        return ''
+    return result.stdout if result.returncode == 0 else ''
 
 
 def name_pattern(name: str) -> str:
@@ -501,8 +642,10 @@ class Analysis:
     open: Set[Tuple[Include, str]] = field(default_factory=set)
     # What can include more than this tool sees
     unread: List[str] = field(default_factory=list)
-    # Declared dependencies whose library is gone, and those that no include needs
+    # Declared dependencies whose library is gone, those that nothing seems to declare, and those that
+    # no include needs
     gone: List[str] = field(default_factory=list)
+    undeclared: List[str] = field(default_factory=list)
     unneeded: List[str] = field(default_factory=list)
 
 
@@ -555,10 +698,13 @@ def analyze_target_dependencies(
 
     here = registry.directory(target)
     result.unread += target.unknown_keywords
+    result.unread += [f"{command}()" for command in registry.extended.get(target.target, [])]
 
     # What public files include needs a public dependency, and what others do a private one.
     public: List[Include] = []
     private: List[Include] = []
+    # Map from a file that is only for some platforms to their names
+    limited: Dict[str, Set[str]] = {}
     if isinstance(target, FlatbuffersCppTarget):
         schemas, made = registry.split_generated(target.schemas)
         for schema in schemas:
@@ -574,6 +720,9 @@ def analyze_target_dependencies(
         made += made_headers
         public = list_includes(headers, header_dir, here, result.unread)
         private = list_includes(sources, source_dir, here, result.unread)
+        for entries, folder in ((headers, header_dir), (sources, source_dir)):
+            limited.update((str(resolve_entry(entry, folder, here)), target.platforms[entry])
+                           for entry in entries if '' not in target.platforms.get(entry, {''}))
         for group, entry in target.precompiled:
             found = public if group == 'public' else private
             name = entry.strip('<>"')
@@ -588,19 +737,19 @@ def analyze_target_dependencies(
     # Nothing tells what the files that rules make include.
     result.unread += made
 
-    for names, group in ((public, result.public), (private, result.private)):
-        for include in names:
-            if include.name in made:
-                continue
-            offers = registry.find_offers(target, include)
-            if offers:
-                _add_provider(target, offers, include, group, registry, result)
-                continue
-            if include.name in STANDARD or include.name.split('/')[0] in SYSTEM_FOLDERS:
-                continue
-            result.unknown.add(include)
-            if any(path.is_file() for path in registry.own_paths(target, include)):
-                result.unread.append(include.name)
+    every = [(include, group) for names, group in ((public, result.public), (private, result.private))
+             for include in names if include.name not in made]
+    # What all platforms need comes first.
+    for include, group in sorted(every, key=lambda item: item[0].file in limited):
+        offers = registry.find_offers(target, include)
+        if offers:
+            _add_provider(target, offers, include, group, registry, result, limited.get(include.file))
+            continue
+        if include.name in STANDARD or include.name.split('/')[0] in SYSTEM_FOLDERS:
+            continue
+        result.unknown.add(include)
+        if any(path.is_file() for path in registry.own_paths(target, include)):
+            result.unread.append(include.name)
     result.private -= result.public
 
     if verbose and (result.public or result.private):
@@ -619,17 +768,21 @@ def _add_provider(
     include: Include,
     group: Set[str],
     registry: TargetRegistry,
-    result: Analysis
+    result: Analysis,
+    platforms: Optional[Set[str]] = None
 ) -> None:
     """Note that an include needs one of the targets that offer the header.
 
     What the target already declares is taken to be right, such as the second of two libraries with
-    the same header. This tool only adds a dependency if there is no doubt about it.
+    the same header. This tool only adds a dependency if there is no doubt about it, so not if the
+    file that needs it is only for some platforms.
     """
     if any(offer is target for offer in offers):
         return
     declared = {registry.canonical(dependency) for dependency in target.get_all_dependencies()
                 if any(registry.means(dependency, offer) for offer in offers)}
+    if not declared:
+        declared = registry.handed_on(target, offers)
     if declared:
         (group if len(declared) == 1 else result.kept).update(declared)
         return
@@ -654,13 +807,22 @@ def _add_provider(
     words = [strip_quotes(token.value) for token in _dependency_tokens(target)]
     words += [word for call in registry.links.get(target.target, []) for word in call]
     unclear = []
+
+    def names_it(text: str) -> bool:
+        return any(re.search(rf"(?<![\w+])(?<!::){re.escape(name)}(?![\w+]|::)", text) for name in names)
+
+    here = registry.directory(target)
     for word in words:
-        texts, known = registry.words_of(word)
-        if any(re.search(rf"(?<!\w)(?<!::){re.escape(name)}(?!\w|::)", text)
-               for name in names for text in texts):
+        texts, known = registry.words_of(word, here)
+        if any(map(names_it, texts)):
             return
         if not known and ("$<" in word or any(re.fullmatch(name_pattern(word), name) for name in names)):
             unclear.append(word)
+    calls = [command for command, others in registry.others.get(target.target, [])
+             if any(names_it(text) for word in others for text in registry.words_of(word, here)[0])]
+    twins = [other for other in registry.by_label.get(registry.label(target), []) if other is not target
+             and any(registry.means(dependency, library) for dependency in other.get_all_dependencies()
+                     for library in libraries)]
 
     label = labels[0]
     if label is None:
@@ -672,8 +834,15 @@ def _add_provider(
         result.open.add((include, f"add the target that {place} declares as {provider.target}"))
     elif unclear:
         result.open.add((include, f"add {label}, unless {' or '.join(dict.fromkeys(unclear))} names it"))
+    elif calls:
+        result.open.add((include, f"add {label}, unless {' or '.join(dict.fromkeys(calls))}() does"))
     elif registry.reaches(provider, target):
         result.open.add((include, f"{label} offers it, but depends on this target itself"))
+    elif twins:
+        result.open.add((include, f"add {label}, if this call needs it as another one for "
+                                  f"{registry.label(target)} does"))
+    elif platforms and label not in result.public | result.private:
+        result.open.add((include, f"add {label} for {' and '.join(sorted(platforms))}"))
     else:
         group.add(label)
 
@@ -716,7 +885,12 @@ def regenerate_target(
     found = analyze_target_dependencies(target, registry, verbose)
     needed = found.public | found.private | found.kept
     declared = target.get_all_dependencies()
-    found.gone = [d for d in declared if registry.is_gone(d)]
+    undeclared = [d for d in declared if registry.is_undeclared(d)]
+    found.gone = [d for d in undeclared if registry.is_gone(d)]
+    for label in undeclared:
+        if label not in found.gone:
+            reason = registry.why_unread(label)
+            found.undeclared.append(f"{label} ({reason})" if reason else label)
     removed = list(found.gone)
     unneeded = [d for d in declared
                 if registry.meaning(d) and registry.canonical(d) not in needed
@@ -939,6 +1113,9 @@ def _describe_change(
         public, private = names(new_target.public_dependencies), names(new_target.private_dependencies)
         changes += [("Make PUBLIC:", public & names(target.private_dependencies)),
                     ("Make PRIVATE:", private & names(target.public_dependencies))]
+    elif not isinstance(target, FlatbuffersCppTarget):
+        words = {strip_quotes(token.value) for token in _dependency_tokens(target)}
+        changes.append(("Delete the word", words & VISIBILITY_KEYWORDS))
     return "".join(
         f" {verb} {', '.join(sorted(_written_dependency(target, name, registry) for name in some))}."
         for verb, some in changes if some)
@@ -1158,14 +1335,15 @@ def parse_cmake_directory(
     add_project_settings(targets, cmake_dir)
     for target in targets:
         registry.register_target(target)
-    _note_commands(script, registry)
+    _note_commands(script, cmake_dir, registry)
+    registry.files.add(full_path(cmake_path))
     if all(statement.command in KNOWN_COMMANDS for statement in script.statements):
         registry.understood.add(full_path(cmake_path))
 
     return script.tokens, targets
 
 
-def _note_commands(script: CMakeScript, registry: TargetRegistry) -> None:
+def _note_commands(script: CMakeScript, here: Path, registry: TargetRegistry) -> None:
     """Note what the commands of a file say about variables, and about targets beside the rules."""
     calls = {id(statement) for statement in script.calls()}
     for statement in script.statements:
@@ -1175,9 +1353,11 @@ def _note_commands(script: CMakeScript, registry: TargetRegistry) -> None:
             values = words[1:]
             if command == 'foreach' and values[:2] == ['IN', 'LISTS']:
                 values = [f"${{{name}}}" for name in values[2:]]
-            registry.variables.setdefault(words[0], []).extend(values)
+            folder = here.parent if values[-1:] == ['PARENT_SCOPE'] else here
+            registry.variables.setdefault(words[0], []).extend((folder, value) for value in values)
         elif command == 'list' and words[:1] in (['APPEND'], ['PREPEND'], ['INSERT']):
-            registry.variables.setdefault(words[1] if len(words) > 1 else "", []).extend(words[2:])
+            registry.variables.setdefault(words[1] if len(words) > 1 else "", []).extend(
+                (here, value) for value in words[2:])
         elif command not in READING_COMMANDS:
             registry.written.update(words)
 
@@ -1186,12 +1366,15 @@ def _note_commands(script: CMakeScript, registry: TargetRegistry) -> None:
             registry.other_names.update(words)
         if command not in KNOWN_COMMANDS:
             registry.changed.update(words)
-            for word in words:
-                registry.links.setdefault(word, []).append(words)
+            for word in dict.fromkeys(words):
+                registry.others.setdefault(word, []).append((command, words))
+                registry.extended.setdefault(word, []).append(command)
         elif command in ('target_include_directories', 'target_link_libraries', 'target_sources'):
             registry.changed.update(words[:1])
             if command == 'target_link_libraries' and words:
                 registry.links.setdefault(words[0], []).append(words[1:])
+            elif command == 'target_sources' and words:
+                registry.extended.setdefault(words[0], []).append(command)
         elif command in ('set_property', 'set_target_properties'):
             if any(word.startswith('INTERFACE_') for word in words):
                 registry.changed.update(words)
@@ -1226,8 +1409,10 @@ def report_findings(found: List[Tuple[Target, Analysis]], registry: TargetRegist
                 for target, analysis in found if getattr(analysis, field)]
 
     report("Nothing declares these dependencies any more:", per_target("gone"))
+    report("This tool finds nothing that declares these dependencies. Take out those that are gone:",
+           per_target("undeclared"))
     report("No include needs these dependencies" + (
-        ":" if prune else ". Keep those that have another reason. --prune takes the others out:"),
+        ":" if prune else ". --prune takes all of them out, also those that have another reason:"),
            per_target("unneeded"))
     report("These includes need a decision:",
            [f"{include.file}: '{include.name}': {reason}"
@@ -1237,8 +1422,8 @@ def report_findings(found: List[Tuple[Target, Analysis]], registry: TargetRegist
            [f"{include.file}: '{include.name}' of the package {package} ({guess}=...)"
             for package, guess, include in sorted(set().union(*(analysis.unnamed
                                                                 for _, analysis in found)))])
-    report("No target offers these headers. List them in one, or name their folder with "
-           "--include-dir:",
+    report("No target offers these headers. List them in one, or name their folder and its target with "
+           "--include-dir <folder>=<target>:",
            [f"{file}: '{name}'" for file, name in
             sorted({(include.file, include.name) for _, analysis in found
                     for include in analysis.unknown})])
@@ -1332,6 +1517,10 @@ Examples:
     if args.write and args.dry_run:
         parser.error('--write conflicts with --dry-run')
     args.dry_run = not args.write
+    for include_spec in args.include_dir:
+        if not re.fullmatch('.+=.+', include_spec):
+            parser.error(f"--include-dir {include_spec} lacks the target that offers these headers. Write "
+                         f"{include_spec}=<target>")
     escape_unprintable_output()
 
     # Create registry
@@ -1369,13 +1558,8 @@ Examples:
 
     # Scan additional include directories
     for include_spec in args.include_dir:
-        if '=' in include_spec:
-            path_str, target_name = include_spec.split('=', 1)
-            include_path = Path(path_str)
-        else:
-            include_path = Path(include_spec)
-            target_name = include_path.name
-
+        path, _, target_name = include_spec.rpartition('=')
+        include_path = Path(path)
         print(f"Scanning include directory {include_path} as '{target_name}'...")
         scan_include_directory(include_path, target_name, registry)
 

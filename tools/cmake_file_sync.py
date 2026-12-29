@@ -30,6 +30,7 @@ Modes:
 """
 
 import argparse
+import functools
 import logging
 import os
 import posixpath
@@ -38,7 +39,7 @@ import subprocess
 import sys
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Dict, Iterable, List, Optional, Set, Tuple, Union
+from typing import Dict, FrozenSet, Iterable, List, Optional, Set, Tuple, Union
 
 from cmake_parser import (
     LIST_DIRECTORY_VARIABLES,
@@ -241,6 +242,41 @@ def find_ignored(directory: Path, paths: List[str]) -> Set[str]:
         logger.debug(f"Could not ask git about {directory}: {e}")
         return set()
     return set(result.stdout.split('\0')).intersection(paths)
+
+
+@functools.lru_cache(maxsize=None)
+def _find_not_checked_out(repository: Path) -> Tuple[FrozenSet[str], Tuple[str, ...]]:
+    """The full paths of the files that git does not check out, and of such submodules."""
+    top = repository.as_posix().rstrip('/')
+    result = run_git_command(['ls-files', '--stage', '-v', '-z'], cwd=repository)
+    files = set()
+    submodules = []
+    for entry in result.stdout.split('\0'):
+        kind, _, name = entry.partition('\t')
+        if kind[2:].startswith('160000 '):
+            if not (repository / name / '.git').exists():
+                submodules.append(f'{top}/{name}')
+        elif kind[:1] == 'S' or kind[:1].islower():
+            files.add(f'{top}/{name}')
+    return frozenset(files), tuple(submodules)
+
+
+def why_not_checked_out(path: str, repository: Path) -> str:
+    """
+    Tell why git left out a file that a commit has.
+
+    Args:
+        path: The full path of a file that is not on disk
+        repository: The top directory of its repository
+
+    Returns:
+        The reason, or an empty string if git left nothing out there
+    """
+    files, submodules = _find_not_checked_out(repository)
+    module = next((folder for folder in submodules if path.startswith(folder + '/')), None)
+    if module:
+        return f"the submodule {module} is not checked out"
+    return "this is a sparse checkout" if path in files else ""
 
 
 # =============================================================================
@@ -583,6 +619,16 @@ def compute_target_changes(
                     logger.warning(f"  {target.target}: git reports that the files in {named} have moved, "
                                    f"so its files are left in place. Change {keyword}")
                     continue
+            # A variable among the arguments can also give the directory.
+            variables = [word for word in target.unknown_keywords if '$' in word]
+            named_in_call = target.statement is not None and keyword in {
+                strip_quotes(token.value) for token in target.statement.arguments}
+            if variables and not named_in_call and any(
+                    judged(entry, directory or cmake_dir)
+                    and find_on_disk(directory or cmake_dir, entry) is None for entry in entries):
+                logger.warning(f"  {target.target}: {' and '.join(variables)} can hold the {keyword}, so "
+                               f"its files are not checked")
+                continue
             # A directory only CMake can resolve leaves every entry of its
             # list unjudged, for the reason `judged` gives.
             if directory is None:
@@ -617,9 +663,14 @@ def _is_on_disk(target_name: str, directory: Path, entry: str) -> bool:
     return path is not None
 
 
-def keep_ignored(cmake_dir: Path, target: Union[CppTarget, FlatbuffersCppTarget],
-                 changes: TargetChanges) -> None:
-    """Take the files that git ignores out of the missing ones, because a tool can make them."""
+def keep_known(cmake_dir: Path, target: Union[CppTarget, FlatbuffersCppTarget],
+               changes: TargetChanges, git_status: Optional[GitStatus] = None) -> None:
+    """
+    Take files out of the missing ones that only this checkout does not have.
+
+    These are the files that git ignores, because a tool can make them, those of a commit that are
+    not checked out, and those that an entry meant before git moved its CMakeLists.txt.
+    """
     directories = [cmake_dir, cmake_dir, cmake_dir]
     if isinstance(target, CppTarget):
         directories[:2] = [target.source_directory_in(cmake_dir) or cmake_dir,
@@ -628,14 +679,32 @@ def keep_ignored(cmake_dir: Path, target: Union[CppTarget, FlatbuffersCppTarget]
     paths = {_real_path(entry, directory) for entries, directory in zip(lists, directories)
              for entry in entries}
     repository = find_repository(cmake_dir) if paths else None
+    if repository is None:
+        return
+
+    # The path of each file, with the reason to leave it alone
+    known = {path: why_not_checked_out(path, repository) for path in paths}
     ignored = find_ignored(cmake_dir, sorted(
-        path for path in paths if path.startswith(repository.as_posix().rstrip('/') + '/'))
-    ) if repository else set()
+        path for path, reason in known.items()
+        if not reason and path.startswith(repository.as_posix().rstrip('/') + '/')))
+    known.update((path, "git ignores them") for path in ignored)
+
+    list_file = normalize_path(_real_path('CMakeLists.txt', cmake_dir))
+    former = next((Path(old).parent for old, new in (git_status or GitStatus()).renames.items()
+                   if normalize_path(new) == list_file), None)
+    kept: Dict[str, List[str]] = {}
     for entries, directory in zip(lists, directories):
-        for entry in [entry for entry in entries if _real_path(entry, directory) in ignored]:
-            entries.remove(entry)
-            logger.warning(f"  {target.target}: {entry} does not exist, but git ignores it, so it is "
-                           f"left in place")
+        for entry in list(entries):
+            reason = known[_real_path(entry, directory)]
+            if not reason and former is not None and Path(_real_path(
+                    entry, former / os.path.relpath(directory, cmake_dir))).exists():
+                reason = f"git has moved the CMakeLists.txt away from {former.as_posix()}, where they still exist"
+            if reason:
+                entries.remove(entry)
+                kept.setdefault(reason, []).append(entry)
+    for reason, entries in kept.items():
+        logger.warning(f"  {target.target}: These missing files stay listed, because {reason}: "
+                       f"{', '.join(entries)}")
 
 
 # =============================================================================
@@ -649,6 +718,7 @@ class SyncResult:
     targets_updated: List[str] = field(default_factory=list)
     errors: List[str] = field(default_factory=list)
     skipped: List[str] = field(default_factory=list)  # Calls that only CMake can read
+    undecided: Set[str] = field(default_factory=set)  # Full paths of entries for the author to correct
     original_content: str = ""
     updated_content: str = ""
 
@@ -867,7 +937,7 @@ def sync_cmake_with_filesystem(
 
     for target in targets:
         changes = compute_target_changes(cmake_dir, target, assume_present, git_status)
-        keep_ignored(cmake_dir, target, changes)
+        keep_known(cmake_dir, target, changes, git_status)
 
         if not changes.has_changes:
             logger.debug(f"  {target.target}: all files exist")
@@ -1042,11 +1112,18 @@ def update_cmake_content(
             logger.warning(f"  {item.target.target}: git reports that {item.entry} is now {item.renamed}, "
                            f"but there is another file with the old name. Add the new name if the target "
                            f"needs both")
+    leaving = {normalize_path(_real_path('.', item.old)) for item in outdated}
     for item in outdated:
         changed = {normalize_path(other.entry) for other in outdated if other.names is item.names}
         if normalize_path(item.renamed) in item.names - changed:
             logger.info(f"  {item.target.target}: {item.entry} is now {item.renamed}, which is listed "
                         f"already, so the old name can go")
+            continue
+        if normalize_path(_real_path('.', item.new)) in listed - leaving:
+            # Git also takes a new file for a renamed one if it is similar to one that is gone.
+            logger.warning(f"  {item.target.target}: git reports that {item.entry} is now {item.renamed}, "
+                           f"but another list has that file already. Change the entry or take it out")
+            result.undecided.add(_real_path('.', item.old))
             continue
         logger.info(f"  {item.target.target}: {item.entry} -> {item.renamed}")
         edits += [(token, item.renamed) for token in find_value_tokens(
@@ -1095,18 +1172,20 @@ def sync_cmake_file(
         # target silently loses a source file.
         renamed_content: Optional[str] = None
         rename_targets: List[str] = []
+        present = set(git_status.renames.values()) if git_status else set()
         if git_status and git_status.has_renames:
             rename_result = update_cmake_content(
                 cmake_path, git_status.renames)
             if not rename_result.success:
                 return rename_result
+            present |= rename_result.undecided
             if rename_result.has_changes:
                 renamed_content = rename_result.updated_content
                 rename_targets = rename_result.targets_updated
 
         result = sync_cmake_with_filesystem(
             cmake_path, content=renamed_content,
-            assume_present=set(git_status.renames.values()) if git_status else None,
+            assume_present=present,
             git_status=git_status)
 
         if renamed_content is not None and result.success:

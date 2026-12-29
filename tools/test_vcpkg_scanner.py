@@ -12,7 +12,6 @@ from unittest.mock import MagicMock
 
 from cmake_parser import CppLibrary
 from vcpkg_scanner import (
-    HEADER_EXTENSIONS,
     VCPKG_PLATFORM_SUFFIXES,
     _select_best_target,
     extract_package_name,
@@ -126,6 +125,15 @@ endforeach()
             result = parse_cmake_targets_from_file(cmake_file)
             self.assertIn("EnTT::EnTT", result)
 
+    def test_names_with_signs(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            cmake_file = Path(tmpdir) / "config.cmake"
+            cmake_file.write_text('foreach(_cmake_expected_target IN ITEMS reproc++ Lua::lua5.4)\n'
+                                  'add_library(gRPC::grpc++ STATIC IMPORTED)\n'
+                                  'add_executable(gRPC::c++_plugin IMPORTED)\n'
+                                  'add_library(gRPC::c++_plugin STATIC IMPORTED)\n')
+            self.assertEqual(parse_cmake_targets_from_file(cmake_file), ["reproc++", "gRPC::grpc++"])
+
     def test_add_library_fallback(self):
         """Should fall back to add_library IMPORTED pattern."""
         with tempfile.TemporaryDirectory() as tmpdir:
@@ -237,6 +245,8 @@ class TestTargetForHeader(unittest.TestCase):
                 ("lua.hpp", "lua", ["First::lua", "Second::lua"], None),
                 ("ft2build.h", "freetype", ["freetype", "Freetype::Freetype"], "Freetype::Freetype"),
                 ("lz4.h", "lz4", ["lz4::lz4", "LZ4::lz4_shared", "LZ4::lz4"], "lz4::lz4"),
+                ("grpcpp/server.h", "grpc", ["gRPC::grpc", "gRPC::grpc++"], "gRPC::grpc++"),
+                ("grpc/grpc.h", "grpc", ["gRPC::grpc++", "gRPC::grpc"], "gRPC::grpc"),
                 ("zlib.h", "zlib", [], None)):
             with self.subTest(header=header):
                 self.assertEqual(target_for_header(header, targets, package), expected)
@@ -265,8 +275,7 @@ x64-windows/lib/spdlog.lib
 ''')
             result = parse_vcpkg_list_file(
                 list_file,
-                "x64-windows/include/",
-                HEADER_EXTENSIONS
+                "x64-windows/include/"
             )
             self.assertEqual(sorted(result), [
                 "spdlog/common.hpp",
@@ -283,26 +292,24 @@ x64-linux/lib/libmylib.a
 ''')
             result = parse_vcpkg_list_file(
                 list_file,
-                "x64-linux/include/",
-                HEADER_EXTENSIONS
+                "x64-linux/include/"
             )
             self.assertEqual(result, ["mylib/header.hpp"])
 
-    def test_filter_non_headers(self):
-        """Should filter out non-header files."""
+    def test_any_file_can_be_a_header(self):
+        """Should have every file, but no folder, unless some extensions are given."""
         with tempfile.TemporaryDirectory() as tmpdir:
             list_file = Path(tmpdir) / "package.list"
-            list_file.write_text('''x64-windows/include/lib/header.h
-x64-windows/include/lib/impl.cpp
-x64-windows/include/lib/readme.txt
-x64-windows/include/lib/config.inl
+            list_file.write_text('''x64-windows/include/Eigen/
+x64-windows/include/Eigen/Dense
+x64-windows/include/lib/impl.ipp
+x64-windows/include/lib/v1.2/
+x64-windows/include/lib/v1.2/Core
 ''')
-            result = parse_vcpkg_list_file(
-                list_file,
-                "x64-windows/include/",
-                HEADER_EXTENSIONS
-            )
-            self.assertEqual(sorted(result), ["lib/config.inl", "lib/header.h"])
+            self.assertEqual(parse_vcpkg_list_file(list_file, "x64-windows/include/"),
+                             ["Eigen/Dense", "lib/impl.ipp", "lib/v1.2/Core"])
+            self.assertEqual(parse_vcpkg_list_file(list_file, "x64-windows/include/", {'.ipp'}),
+                             ["lib/impl.ipp"])
 
     def test_empty_file(self):
         """Should return empty list for empty file."""
@@ -311,8 +318,7 @@ x64-windows/include/lib/config.inl
             list_file.write_text('')
             result = parse_vcpkg_list_file(
                 list_file,
-                "x64-windows/include/",
-                HEADER_EXTENSIONS
+                "x64-windows/include/"
             )
             self.assertEqual(result, [])
 
@@ -320,8 +326,7 @@ x64-windows/include/lib/config.inl
         """Should return empty list for nonexistent file."""
         result = parse_vcpkg_list_file(
             Path("/nonexistent/file.list"),
-            "x64-windows/include/",
-            HEADER_EXTENSIONS
+            "x64-windows/include/"
         )
         self.assertEqual(result, [])
 
@@ -371,17 +376,17 @@ class TestScanIncludeDirectory(unittest.TestCase):
             (include_dir / "lib").mkdir()
             (include_dir / "header.h").touch()
             (include_dir / "lib" / "subheader.hpp").touch()
-            (include_dir / "lib" / "impl.cpp").touch()  # Should be ignored
+            (include_dir / "lib" / "Dense").touch()
 
             registry = MockRegistry()
             count = scan_include_directory(include_dir, "test::lib", registry, verbose=False)
 
-            self.assertEqual(count, 2)
+            self.assertEqual(count, 3)
             self.assertEqual(len(registry.targets), 1)
             target = registry.targets[0]
             self.assertEqual(target.target, "test::lib")
             self.assertTrue(target.third_party)
-            self.assertEqual(sorted(target.headers), ["header.h", "lib/subheader.hpp"])
+            self.assertEqual(sorted(target.headers), ["header.h", "lib/Dense", "lib/subheader.hpp"])
 
     def test_custom_extensions(self):
         """Should use custom extensions when provided."""
@@ -593,15 +598,6 @@ class TestConstants(unittest.TestCase):
         self.assertIn('_x64-linux', VCPKG_PLATFORM_SUFFIXES)
         self.assertIn('_x64-osx', VCPKG_PLATFORM_SUFFIXES)
         self.assertIn('_arm64-osx', VCPKG_PLATFORM_SUFFIXES)
-
-    def test_header_extensions(self):
-        """Should have common header extensions."""
-        self.assertIn('.h', HEADER_EXTENSIONS)
-        self.assertIn('.hpp', HEADER_EXTENSIONS)
-        self.assertIn('.hxx', HEADER_EXTENSIONS)
-        self.assertIn('.hh', HEADER_EXTENSIONS)
-        self.assertIn('.inc', HEADER_EXTENSIONS)
-        self.assertIn('.inl', HEADER_EXTENSIONS)
 
 
 if __name__ == '__main__':

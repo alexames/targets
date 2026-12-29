@@ -4,12 +4,16 @@ Unit tests for cmake_regenerate.py
 """
 
 import contextlib
+import copy
 import io
+import shutil
+import subprocess
 import tempfile
 import unittest
 from pathlib import Path
 from unittest import mock
 
+import cmake_file_sync
 import cmake_parser
 import cmake_regenerate
 from cmake_parser import (
@@ -473,6 +477,10 @@ class TestDependenciesRange(unittest.TestCase):
         dep = self.write('Dep/CMakeLists.txt',
                          'cpp_library(TARGET Dep SOURCES PUBLIC "Dep/Dep.hpp")\n')
         parse_cmake_directory(dep, self.root, self.registry)
+        # The labels that nothing declares are those of libraries that are gone.
+        patch = mock.patch.object(TargetRegistry, 'is_gone', return_value=True)
+        patch.start()
+        self.addCleanup(patch.stop)
 
     def range_values(self, text):
         """The values inside the DEPENDENCIES range of the first statement.
@@ -513,13 +521,13 @@ class TestDependenciesRange(unittest.TestCase):
         cmake_path = self.write('Lib/CMakeLists.txt', text)
         self.write('Lib/Lib.cpp', source)
         self.write('Lib/App.cpp', '')
-        tokens, self.parsed = parse_cmake_directory(cmake_path, self.root,
-                                                    self.registry)
+        registry = copy.deepcopy(self.registry)
+        tokens, self.parsed = parse_cmake_directory(cmake_path, self.root, registry)
         write_cmake_lists(
             cmake_path, tokens,
-            [(target, regenerate_target(target, self.registry, prune=prune)[0])
+            [(target, regenerate_target(target, registry, prune=prune)[0])
              for target in self.parsed],
-            self.registry)
+            registry)
         return cmake_path.read_text(encoding='utf-8')
 
     def test_every_rule_keyword_ends_the_block(self):
@@ -839,6 +847,9 @@ class TestWholeRuns(unittest.TestCase):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.root = Path(tmp.name)
+        self.setup_project()
+
+    def setup_project(self):
         self.write('CMakeLists.txt', 'project(App LANGUAGES CXX)\n')
         self.write('Source/Core/CMakeLists.txt',
                    'cpp_library(TARGET Core SOURCES PUBLIC core/core.h)\n')
@@ -852,9 +863,21 @@ class TestWholeRuns(unittest.TestCase):
     def read(self, name):
         return (self.root / name).read_text(encoding='utf-8')
 
+    def git(self, *arguments):
+        subprocess.run(['git', '-c', 'user.name=T', '-c', 'user.email=t@example.com',
+                        '-c', 'commit.gpgsign=false', *arguments],
+                       cwd=self.root, check=True, capture_output=True)
+
+    def commit(self):
+        """Put all files into a commit, the first one of a repository."""
+        self.git('init', '-q')
+        self.git('add', '-A')
+        self.git('commit', '-q', '-m', 'Files')
+
     def run_script(self, *arguments, source='Source'):
         """Run the script, and return what it prints."""
         cmake_parser._project_in.cache_clear()
+        cmake_file_sync._find_not_checked_out.cache_clear()
         output = io.StringIO()
         command = ['cmake_regenerate.py', '--source-dir', str(self.root / source), '--write', *arguments]
         with mock.patch('sys.argv', command), contextlib.redirect_stdout(output), \
@@ -930,11 +953,80 @@ class TestWholeRuns(unittest.TestCase):
 
     # ---- Labels of libraries that are gone
 
-    def test_a_label_without_a_library_is_taken_out(self):
-        for declared in ('App::Old::Old', 'App::Core::Renamed'):
+    GONE = 'Nothing declares these dependencies any more:\n  App::Player::Player: '
+    UNDECLARED = ('This tool finds nothing that declares these dependencies. Take out those that are gone:\n'
+                  '  App::Player::Player: ')
+
+    @unittest.skipUnless(shutil.which('git'), 'needs git')
+    def test_a_label_whose_library_is_gone_is_taken_out(self):
+        self.write('cmake/vendored.cmake', 'add_vendored(Zip)\n')
+        for name in ('Old', 'Zip'):
+            self.write(f'Source/{name}/CMakeLists.txt', f'cpp_library(TARGET {name} SOURCES PUBLIC a.h)\n')
+        self.write('Source/Core/CMakeLists.txt', 'cpp_library(TARGET Renamed SOURCES PUBLIC core/core.h)\n')
+        self.commit()
+        for name in ('Old', 'Zip'):
+            shutil.rmtree(self.root / 'Source' / name)
+        self.write('Source/Core/CMakeLists.txt', 'cpp_library(TARGET Core SOURCES PUBLIC core/core.h)\n')
+        for declared in ('App::Old::Old', 'App::Core::Renamed',
+                         # There is a library of that name in another folder.
+                         'App::Former::Core'):
             with self.subTest(declared=declared):
                 self.check(f' DEPENDENCIES {declared}', ' DEPENDENCIES App::Core::Core',
-                           says=f'Nothing declares these dependencies any more:\n  App::Player::Player: {declared}')
+                           says=self.GONE + declared)
+        # Nothing ever declared this one, another command can declare the second, and there is only a
+        # program with the name of the third.
+        for declared in ('App::Old::Never', 'App::Zip::Zip', 'App::Former::Player'):
+            with self.subTest(declared=declared):
+                self.check(f' DEPENDENCIES {declared}', f' DEPENDENCIES {declared} App::Core::Core',
+                           says=self.UNDECLARED + declared)
+
+    def test_without_git_a_label_is_only_listed(self):
+        for declared in ('App::Old::Old', 'App::Former::Core'):
+            self.check(f' DEPENDENCIES {declared}', f' DEPENDENCIES {declared} App::Core::Core',
+                       says=self.UNDECLARED + declared)
+
+    @unittest.skipUnless(shutil.which('git'), 'needs git')
+    def test_a_label_that_another_file_declares_stays(self):
+        self.write('CMakeLists.txt', 'project(App LANGUAGES CXX)\nadd_library(App::ThirdParty::Lua ALIAS lua)\n')
+        self.write('zip/CMakeLists.txt', 'add_library(${PROJECT_NAME}::External::Zip ALIAS zip)\n')
+        self.write('third_party/json/CMakeLists.txt', 'cpp_library(TARGET Json NAMESPACE_ROOT ../..)\n')
+        self.write('cmake/aliases.cmake', 'function(name)\n  add_library(${a}::${b}::${c} ALIAS ${c})\n'
+                   'endfunction()\nforeach(tool Cook Pack)\n  add_library(App::Tools::${tool} ALIAS ${tool})\n'
+                   'endforeach()\n')
+        self.write('Source/Core/more.cmake', 'cpp_library(TARGET More SOURCES PUBLIC more.h)\n')
+        self.commit()
+        for declared in ('App::ThirdParty::Lua', 'App::External::Zip', 'App::third_party::json::Json',
+                         'App::Tools::Cook', 'App::Core::More'):
+            with self.subTest(declared=declared):
+                output = self.check(f' DEPENDENCIES {declared} App::Core::Core')
+                self.assertNotIn('declares these dependencies', output)
+        # There is another library of that name, but not one that this tool can judge.
+        self.write('Source/Json/CMakeLists.txt', 'cpp_library(TARGET Json SOURCES PUBLIC json.h)\n')
+        self.write('Source/Json/Include/json.h')
+        self.check(' DEPENDENCIES App::Old::Json App::Core::Core', says=self.UNDECLARED + 'App::Old::Json')
+
+    @unittest.skipUnless(shutil.which('git'), 'needs git')
+    def test_what_is_not_checked_out_is_not_gone(self):
+        project = self.root
+        self.root = project / 'module'
+        self.write('CMakeLists.txt', 'cpp_library(TARGET Engine SOURCES PUBLIC engine.h)\n')
+        self.commit()
+        self.root = project / 'project'
+        self.setup_project()
+        for name in ('Engine', 'Sparse'):
+            self.write(f'Source/Other/{name}/CMakeLists.txt', f'cpp_library(TARGET {name} SOURCES PUBLIC a.h)\n')
+            self.write(f'Source/Other/{name}/Include/a.h')
+        self.write('Source/Sparse/CMakeLists.txt', 'cpp_library(TARGET Sparse SOURCES PUBLIC sparse.h)\n')
+        self.commit()
+        self.git('-c', 'protocol.file.allow=always', 'submodule', 'add', '-q', '../module', 'Source/Engine')
+        self.git('submodule', 'deinit', '-q', '-f', '--all')
+        self.git('update-index', '--skip-worktree', 'Source/Sparse/CMakeLists.txt')
+        (self.root / 'Source/Sparse/CMakeLists.txt').unlink()
+        self.assertIn('Source/Engine is not checked out)', self.check(
+            ' DEPENDENCIES App::Engine::Engine App::Core::Core',
+            says=self.UNDECLARED + 'App::Engine::Engine (the submodule '))
+        self.check(' DEPENDENCIES App::Sparse::Sparse App::Core::Core',
+                   says=self.UNDECLARED + 'App::Sparse::Sparse (this is a sparse checkout)')
 
     def test_a_label_that_this_tool_cannot_judge_stays(self):
         for declared, core in (
@@ -972,8 +1064,8 @@ class TestWholeRuns(unittest.TestCase):
 
     def test_unneeded_dependencies_go_only_with_prune(self):
         self.check(' DEPENDENCIES App::Core::Core', main='', says=(
-            'No include needs these dependencies. Keep those that have another reason. --prune takes the '
-            'others out:\n  App::Player::Player: App::Core::Core'))
+            'No include needs these dependencies. --prune takes all of them out, also those that have another '
+            'reason:\n  App::Player::Player: App::Core::Core'))
         self.check(' DEPENDENCIES App::Core::Core', '', '--prune', main='',
                    says='No include needs these dependencies:\n  App::Player::Player: App::Core::Core')
 
@@ -986,7 +1078,11 @@ class TestWholeRuns(unittest.TestCase):
     def test_a_call_that_this_tool_cannot_read_completely_loses_nothing(self):
         for call in ('set(common COPTS -O1)\ncpp_binary(TARGET Player SOURCES main.cpp ${common} '
                      'DEPENDENCIES App::Core::Core)\n',
-                     'cpp_binary(TARGET Player SOURCES main.cpp ICONS more.cpp DEPENDENCIES App::Core::Core)\n'):
+                     'cpp_binary(TARGET Player SOURCES main.cpp ICONS more.cpp DEPENDENCIES App::Core::Core)\n',
+                     'cpp_binary(TARGET Player SOURCES main.cpp DEPENDENCIES App::Core::Core)\n'
+                     'if(UNIX)\n  target_sources(Player PRIVATE posix.cpp)\nendif()\n',
+                     'cpp_binary(TARGET Player SOURCES main.cpp DEPENDENCIES App::Core::Core)\n'
+                     'add_version_file(Player)\n'):
             with self.subTest(call=call):
                 self.check(call, None, '--prune', main='',
                            says='Player: No include needs App::Core::Core, but this tool cannot tell what ')
@@ -1012,8 +1108,8 @@ class TestWholeRuns(unittest.TestCase):
                 self.write('Source/Core/Include/a.h')
                 self.write('Source/Core/CMakeLists.txt', core)
                 self.check(' DEPENDENCIES App::Core::Core', None, '--prune', main='#include "made.h"\n',
-                           says="No target offers these headers. List them in one, or name their folder with "
-                                "--include-dir:\n  Source/Player/main.cpp: 'made.h'")
+                           says="No target offers these headers. List them in one, or name their folder and its "
+                                "target with --include-dir <folder>=<target>:\n  Source/Player/main.cpp: 'made.h'")
 
     def test_a_target_that_offers_nothing_else_can_go(self):
         self.write('Source/Core/CMakeLists.txt',
@@ -1033,6 +1129,14 @@ class TestWholeRuns(unittest.TestCase):
         self.check('', ' DEPENDENCIES App::Schemas::Game', main='#include "game/Schemas/a/map_generated.h"\n')
         self.check('', ' DEPENDENCIES App::Schemas::Own', main='#include "own_generated.h"\n')
 
+    def test_a_schema_that_includes_one_beside_it(self):
+        self.write('Source/Schemas/a/map.fbs', 'include "own.fbs";\ninclude "tile.fbs";\n')
+        self.write('Source/Schemas/a/own.fbs')
+        self.write('Source/Schemas/a/tile.fbs')
+        self.write('Source/Schemas/CMakeLists.txt', 'flatbuffer_cpp_library(TARGET Tiles SCHEMAS a/tile.fbs)\n')
+        schemas = 'flatbuffer_cpp_library(TARGET Game SCHEMAS ../Schemas/a/map.fbs ../Schemas/a/own.fbs{})\n'
+        self.check(schemas.format(''), schemas.format(' DEPENDENCIES App::Schemas::Tiles'))
+
     # ---- Headers that several targets offer
 
     def test_the_own_header_comes_first(self):
@@ -1047,6 +1151,47 @@ class TestWholeRuns(unittest.TestCase):
         self.check('', main='#include "types.h"\n', says="main.cpp: 'types.h'")
         self.check('', ' DEPENDENCIES App::Other::Other', main='#include <types.h>\n')
 
+    def test_the_folders_of_a_target_come_before_libraries(self):
+        self.write('Source/Core/core.cpp', '#include "core/core.h"\n')
+        # A program with the files of the library, but not with its definitions
+        program = 'cpp_binary(TARGET Player SOURCES main.cpp ../Core/core.cpp{} INCLUDES {}{})\n'
+        for folder in ('../Core/Include', '${core}/Include'):
+            self.check(program.format(' ../Core/Include/core/core.h', folder, ''))
+        # A header of another target needs that target, whatever the folders are.
+        needed = program.format('', '../Core/Include', ' DEPENDENCIES App::Core::Core')
+        self.check(program.format('', '../Core/Include', ''), needed)
+        self.check(needed, None, '--prune')
+        self.check(program.format(' ../Core/Include/core/core.h', '${core}/Include',
+                                  ' DEPENDENCIES App::Core::Core'), None, '--prune')
+        # The library lists a header of a folder that only it has in INCLUDES, and so does another one.
+        self.write('Source/Player/Internal/config.h')
+        for folder in ('Internal', '${CMAKE_CURRENT_SOURCE_DIR}/Internal', '${internal}'):
+            library = (f'cpp_library(TARGET Player SOURCES PRIVATE main.cpp Internal/config.h INCLUDES PRIVATE '
+                       f'{folder})\n')
+            self.check(library, main='#include "config.h"\n')
+        self.write('Source/Net/CMakeLists.txt', 'cpp_library(TARGET Net SOURCES PUBLIC config.h)\n')
+        self.write('Source/Net/Include/config.h')
+        self.check(library, main='#include "config.h"\n')
+        library = 'cpp_library(TARGET Player SOURCES PRIVATE main.cpp Internal/config.h{})\n'
+        self.check(library.format(''), library.format(' DEPENDENCIES PRIVATE App::Net::Net'),
+                   main='#include "config.h"\n')
+        # Nothing tells what a header that no list names includes.
+        self.write('Source/Net/CMakeLists.txt')
+        self.check('cpp_binary(TARGET Player SOURCES main.cpp INCLUDES Internal DEPENDENCIES App::Core::Core)\n',
+                   None, '--prune', main='#include "config.h"\n', says='cannot tell what config.h includes')
+
+    def test_a_header_of_the_system_comes_before_a_library(self):
+        self.write('Source/Math/CMakeLists.txt', 'cpp_library(TARGET Math SOURCES PUBLIC math.h)\n')
+        self.write('Source/Math/Include/math.h')
+        self.check('', main='#include <math.h>\n')
+        self.check('', ' DEPENDENCIES App::Math::Math', main='#include "math.h"\n')
+        # Those that have the library get its header.
+        self.check(' DEPENDENCIES App::Math::Math', None, '--prune', main='#include <math.h>\n')
+        # A package can bring what a system lacks.
+        self.write('vendor/pthread.h')
+        self.check('', ' DEPENDENCIES pthreads::pthreads', '--include-dir',
+                   f'{self.root}/vendor=pthreads::pthreads', main='#include <pthread.h>\n')
+
     def test_what_a_target_declares_comes_before_other_offers(self):
         self.write('Source/Core/Fake/CMakeLists.txt',
                    'cpp_library(TARGET FakeCore SOURCES PUBLIC core/core.h)\n')
@@ -1059,6 +1204,39 @@ class TestWholeRuns(unittest.TestCase):
         choice = ('if(WIN32)\n  set(core App::Core::Core)\nelse()\n  set(core App::Core::Fake::FakeCore)\n'
                   'endif()\ncpp_binary(TARGET Player SOURCES main.cpp DEPENDENCIES ${core})\n')
         self.check(choice, None, '--prune')
+
+    def test_a_library_hands_on_a_package(self):
+        packages = self.root / 'packages'
+        self.write('packages/curl_x64-linux/include/curl/curl.h')
+        self.write('packages/curl_x64-linux/share/curl/CURLTargets.cmake',
+                   'add_library(CURL::libcurl STATIC IMPORTED)\n')
+        self.write('Source/Net/CMakeLists.txt', 'cpp_library(TARGET Net SOURCES PUBLIC net/net.h '
+                   'DEPENDENCIES PUBLIC App::Wrapper::Wrapper)\n')
+        self.write('Source/Net/Include/net/net.h')
+        wrapper = 'cpp_library(TARGET Wrapper INTERFACE DEPENDENCIES {} CURL::libcurl)\n'
+        self.write('Source/Wrapper/CMakeLists.txt', wrapper.format('PUBLIC'))
+        for library in ('App::Net::Net', 'App::Wrapper::Wrapper'):
+            self.check(f' DEPENDENCIES {library}', None, '--prune', '--vcpkg-dir', str(packages),
+                       main='#include <curl/curl.h>\n')
+        self.write('Source/Wrapper/CMakeLists.txt', wrapper.format('PRIVATE'))
+        self.check(' DEPENDENCIES App::Wrapper::Wrapper', ' DEPENDENCIES App::Wrapper::Wrapper CURL::libcurl',
+                   '--vcpkg-dir', str(packages), main='#include <curl/curl.h>\n',
+                   says='No include needs these dependencies')
+
+    def test_a_dependency_of_some_platforms(self):
+        self.write('Source/Player/registry.cpp', '#include "core/core.h"\n')
+        program = 'cpp_binary(TARGET Player SOURCES main.cpp WINDOWS registry.cpp MACOS registry.cpp{})\n'
+        self.check(program.format(''), main='',
+                   says="registry.cpp: 'core/core.h': add App::Core::Core for MACOS and WINDOWS")
+        self.check(program.format(' DEPENDENCIES WINDOWS App::Core::Core'), None, '--prune', main='')
+        for text in (program, program.replace('main.cpp', 'main.cpp registry.cpp')):
+            self.check(text.format(''), text.format(' DEPENDENCIES App::Core::Core'),
+                       main='#include "core/core.h"\n' if text is program else '')
+        # Two calls for the same program
+        calls = ('if(WIN32)\n  cpp_binary(TARGET Player SOURCES main.cpp DEPENDENCIES App::Core::Core)\n'
+                 'else()\n  cpp_binary(TARGET Player SOURCES main.cpp)\nendif()\n')
+        self.check(calls, says='add App::Core::Core, if this call needs it as another one for '
+                               'App::Player::Player does')
 
     def test_two_libraries_from_the_same_files(self):
         text = ('cpp_library(TARGET Core SOURCES PUBLIC core/core.h core/types.h)\n'
@@ -1100,8 +1278,7 @@ class TestWholeRuns(unittest.TestCase):
                      call.format(' DEPENDENCIES "App::Other::Other;App::Core::Core"'),
                      'if(WIN32)\n  set(first App::Core::Core)\nendif()\nset(second ${first})\n'
                      'foreach(library IN LISTS second)\n' + call.format(' DEPENDENCIES ${library}') + 'endforeach()\n',
-                     call.format('') + 'if(WIN32)\n  target_link_libraries(Player PRIVATE App::Core::Core)\nendif()\n',
-                     call.format('') + 'link_core(Player Core)\n'):
+                     call.format('') + 'if(WIN32)\n  target_link_libraries(Player PRIVATE App::Core::Core)\nendif()\n'):
             with self.subTest(text=text):
                 self.check(text)
         # The parse ends a list at a word such as X11.
@@ -1118,11 +1295,27 @@ class TestWholeRuns(unittest.TestCase):
         self.check(known % '', known % ' App::Core::Core')
         # Other commands can change it.
         self.check('string(APPEND libraries ";x")\n' + known % '', says='unless ${libraries} names it')
+        self.check('cpp_binary(TARGET Player SOURCES main.cpp)\nlink_core(Player Core)\n',
+                   says='add App::Core::Core, unless link_core() does')
+
+    def test_a_variable_counts_only_below_its_folder(self):
+        text = 'set(libraries ws2_32)\ncpp_binary(TARGET Player SOURCES main.cpp DEPENDENCIES ${libraries}%s)\n'
+        for folder, scope, known in (('Source/Editor', '', False), ('Source/Player/Deep', '', False),
+                                     ('Source', '', True), ('Source/Player/Deep', ' PARENT_SCOPE', True)):
+            with self.subTest(folder=folder, scope=scope):
+                self.write(f'{folder}/CMakeLists.txt', f'set(libraries App::Core::Core{scope})\n')
+                self.check(text % '', None if known else text % ' App::Core::Core')
+                (self.root / folder / 'CMakeLists.txt').unlink()
 
     def test_words_of_target_link_libraries(self):
         self.check(' DEPENDENCIES debug fmt::fmtd optimized fmt::fmt', says=(
             'Player: its DEPENDENCIES hold debug, so its dependencies are left as declared. '
             'Add App::Core::Core.'))
+
+    def test_a_program_of_an_earlier_version(self):
+        self.check(' DEPENDENCIES PRIVATE App::Core::Core', ' DEPENDENCIES App::Core::Core')
+        self.check('\n  DEPENDENCIES PRIVATE App::Core::Core # The core\n', says=(
+            'so its dependencies are left as declared. Delete the word PRIVATE.'))
 
     def test_the_older_name_of_the_rules(self):
         call = 'cpp_target(TYPE EXECUTABLE TARGET Player SOURCES main.cpp{})\n'
@@ -1154,8 +1347,18 @@ class TestWholeRuns(unittest.TestCase):
     def test_standard_headers_are_not_unknown(self):
         main = '#include <vector>\n#include <zlib.h>\n#include <sys/stat.h>\n'
         self.check(' DEPENDENCIES App::Core::Core', '', '--prune', main=main,
-                   says="No target offers these headers. List them in one, or name their folder with "
-                        "--include-dir:\n  Source/Player/main.cpp: 'zlib.h'\n\n")
+                   says="No target offers these headers. List them in one, or name their folder and its "
+                        "target with --include-dir <folder>=<target>:\n  Source/Player/main.cpp: 'zlib.h'\n\n")
+
+    def test_an_include_directory_needs_its_target(self):
+        self.write('vendor/json/json.h')
+        self.check('', ' DEPENDENCIES json::json', '--include-dir', f'{self.root}/vendor=json::json',
+                   main='#include <json/json.h>\n')
+        with self.assertRaises(SystemExit), contextlib.redirect_stderr(io.StringIO()) as output:
+            with mock.patch('sys.argv', ['cmake_regenerate.py', '--include-dir', 'vendor']):
+                main()
+        self.assertIn('--include-dir vendor lacks the target that offers these headers. Write vendor=<target>',
+                      output.getvalue())
 
     def test_google_test_comes_with_the_rule(self):
         packages = self.root / 'packages'

@@ -96,10 +96,13 @@ class CppTarget:
     data: List[str] = dataclasses.field(default_factory=list)
     # NAMESPACE_ROOT as the call gives it.
     namespace_root: Optional[str] = None
-    # Whether the call has EXPORT_HEADER, and whether it has INCLUDES, whose
-    # folders can offer headers that no list names.
+    # Whether the call has EXPORT_HEADER, and the folders under INCLUDES, which
+    # can offer headers that no list names.
     export_header: bool = False
-    includes: bool = False
+    includes: List[str] = dataclasses.field(default_factory=list)
+    # The platforms that a file under SOURCES or HEADERS is for, with '' for
+    # one that is listed for all.
+    platforms: "Dict[str, Set[str]]" = dataclasses.field(default_factory=dict)
     # The project that the call belongs to, once add_project_settings has run.
     project: Optional[Project] = None
     # For a target of a package: the package, and the names of all its targets
@@ -1076,7 +1079,10 @@ def resolve_entry(entry: str, directory: Optional[Path], cmake_lists_dir: Path) 
     return directory / entry
 
 
-def parse_filtered_list(tokens: List[Token]) -> "tuple[List[str], List[str]]":
+def parse_filtered_list(
+    tokens: List[Token],
+    platforms: "Optional[Dict[str, Set[str]]]" = None
+) -> "tuple[List[str], List[str]]":
     """Split one filtered list into its public and private values.
 
     Handles the three things that make these lists more than a flat sequence:
@@ -1096,11 +1102,14 @@ def parse_filtered_list(tokens: List[Token]) -> "tuple[List[str], List[str]]":
     they are to Targets.
 
     @param tokens Tokens of one keyword's value list, sentinels included.
+    @param platforms Gets the sentinels that each value stands below, with ''
+        for a value that is for all platforms.
     @return A (public, private) pair of value lists, quoting removed.
     """
     public: List[str] = []
     private: List[str] = []
     current = private
+    platform = ''
     literal_next = False
 
     def add(value: str) -> None:
@@ -1110,6 +1119,8 @@ def parse_filtered_list(tokens: List[Token]) -> "tuple[List[str], List[str]]":
         # declarations of the same file.
         if value not in current:
             current.append(value)
+        if platforms is not None:
+            platforms.setdefault(value, set()).add(platform)
 
     for token in tokens:
         # Quoting is transparent to CMake, so `"WINDOWS"` reaches Targets as
@@ -1122,8 +1133,9 @@ def parse_filtered_list(tokens: List[Token]) -> "tuple[List[str], List[str]]":
             literal_next = True
         elif value in VISIBILITY_KEYWORDS:
             current = public if value in ('PUBLIC', 'INTERFACE') else private
+            platform = ''
         elif value in PLATFORM_SENTINELS:
-            continue
+            platform = value
         else:
             add(value)
 
@@ -1212,13 +1224,14 @@ def parse_cpp_target(
     # spelling of SOURCES PUBLIC and is merged into the public half rather than
     # kept apart, because it means exactly the same thing to every consumer.
     source_tokens = args.get('SOURCES', [])
+    platforms: Dict[str, Set[str]] = {}
     public_files, private_files = parse_filtered_list(
-        source_tokens if isinstance(source_tokens, list) else [])
+        source_tokens if isinstance(source_tokens, list) else [], platforms)
     header_tokens = args.get('HEADERS', [])
     if isinstance(header_tokens, list):
         # Every entry is public whatever its position: HEADERS *is* the public
         # group, so it carries no visibility keyword to sort its values by.
-        grouped, ungrouped = parse_filtered_list(header_tokens)
+        grouped, ungrouped = parse_filtered_list(header_tokens, platforms)
         public_files = public_files + ungrouped + grouped
 
     deps_tokens = args.get('DEPENDENCIES', [])
@@ -1245,6 +1258,9 @@ def parse_cpp_target(
 
     data_tokens = args.get('DATA', [])
     data_public, data = parse_filtered_list(data_tokens if isinstance(data_tokens, list) else [])
+    folder_tokens = args.get('INCLUDES', [])
+    public_folders, folders = parse_filtered_list(
+        folder_tokens if isinstance(folder_tokens, list) else [])
 
     return cls(
         cmake_lists_path=cmake_lists_path,
@@ -1262,7 +1278,8 @@ def parse_cpp_target(
         data=data_public + data,
         namespace_root=_single('NAMESPACE_ROOT'),
         export_header=bool(args.get('EXPORT_HEADER')),
-        includes=bool(args.get('INCLUDES')),
+        includes=public_folders + folders,
+        platforms=platforms,
     )
 
 

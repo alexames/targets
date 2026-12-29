@@ -214,9 +214,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   platform keywords, and all of a target that it cannot read completely. It leaves calls alone that need no
   change, keeps comments and the order, and no longer breaks calls on one line. It does not guess the
   targets of a package any more, reports headers that several targets offer, and finds the labels of
-  libraries with `NAMESPACE_ROOT` and in embedded projects.
+  libraries with `NAMESPACE_ROOT` and in embedded projects. It takes out a label only if git shows that its
+  library is gone, and does not add a library to all platforms if only the files for some need it. Its
+  `--include-dir <folder>` needs `=<target>` now. It used to take the name of the folder for the target.
 - Both scripts know `targets_configure(HEADER_DIR ...)`, and leave alone what only CMake can tell, calls in
-  a function of the project, and files that git ignores. They are also much faster.
+  a function of the project, and files that git ignores or has not checked out, such as those of a
+  submodule. They are also much faster.
 - `targets_import_all()` and `find_targets()` find the directories of a project whose path contains
   brackets, such as `app [v2]`.
 - Platform keywords such as `WINDOWS` work in every directory that loads Targets by itself, not only

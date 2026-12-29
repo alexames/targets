@@ -1281,16 +1281,18 @@ python "$tools/cmake_regenerate.py" --source-dir Source --vcpkg-installed build/
   know which target they belong to.
 - `cmake_regenerate.py` compares `DEPENDENCIES` with the `#include` lines. It adds a library if no other
   one offers a header that the target includes, moves libraries between `PUBLIC` and `PRIVATE`, and takes
-  out labels whose library no longer exists. Everything else is up to you: it lists headers that several
-  targets or no target offers, and dependencies that no include needs. A library can be needed without
-  an include, so only `--prune` takes these out.
+  out labels whose library is gone, which it asks git. Everything else is up to you: it lists headers that
+  several targets or no target offers, libraries that only the files for some platforms need, and labels
+  that nothing seems to declare. It also lists dependencies that no include needs. A library can be needed
+  without an include, so only `--prune` takes these out, and then all of them.
 
-`cmake_regenerate.py` knows the headers of packages with `--vcpkg-installed <folder of the triplet>`. If
-it takes the wrong target of a package, `--target-override <guess>=<target>` corrects that. It needs
-`--namespace <name>` only if the name of the project is not written out in `project()`.
+`cmake_regenerate.py` knows the headers of packages with `--vcpkg-installed <folder of the triplet>`, and
+those of other libraries with `--include-dir <folder>=<target>`. If it takes the wrong target of a package,
+`--target-override <guess>=<target>` corrects that. It needs `--namespace <name>` only if the name of the
+project is not written out in `project()`.
 
 Both know the C++ rules and `flatbuffer_cpp_library()`. They leave alone what only CMake can read, calls in
-a function of the project, and files that git ignores.
+a function of the project, and files that git ignores or has not checked out, such as those of a submodule.
 
 ## Requirements
 

@@ -1042,12 +1042,16 @@ class TestMoreOfTheRules(unittest.TestCase):
         target = parse_targets('cpp_library(TARGET A EXPORT_HEADER NAMESPACE_ROOT .. INCLUDES PUBLIC x '
                                'DATA pages WINDOWS "a b.txt")')[0]
         self.assertTrue(target.export_header)
-        self.assertTrue(target.includes)
+        self.assertEqual(target.includes, ['x'])
         self.assertEqual(target.namespace_root, '..')
         self.assertEqual(target.data, ['pages', 'a b.txt'])
+        target = parse_targets('cpp_library(TARGET A SOURCES PUBLIC a.h WINDOWS b.h PRIVATE c.cpp LINUX d.cpp '
+                               'MACOS c.cpp d.cpp HEADERS WINDOWS e.h)')[0]
+        self.assertEqual(target.platforms, {'a.h': {''}, 'b.h': {'WINDOWS'}, 'c.cpp': {'', 'MACOS'},
+                                            'd.cpp': {'LINUX', 'MACOS'}, 'e.h': {'WINDOWS'}})
         target = parse_targets('cpp_library(TARGET A)')[0]
         self.assertEqual((target.export_header, target.includes, target.namespace_root, target.data),
-                         (False, False, None, []))
+                         (False, [], None, []))
         schemas = parse_targets('flatbuffer_cpp_library(TARGET S SCHEMAS a.fbs SCHEMA_ROOT_DIR .. '
                                 'INCLUDE_PREFIX "game" DEPENDENCIES "${LIBS}")')[0]
         self.assertEqual((schemas.schema_root, schemas.include_prefix, schemas.dependencies),
