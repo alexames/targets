@@ -1460,10 +1460,12 @@ class TestWholeRuns(unittest.TestCase):
                         'add_subdirectory("${PROJECT_SOURCE_DIR}/Source/Core/${MORE}")', 'find_targets(DIRECTORY ${MORE})',
                         'find_targets(NAME CMakeLists.txt DIRECTORY Source/${MORE})', 'add_subdirectory(Source/Core/${MORE}/)'):
             check(top.format(f'{empty}if(MORE)\n  {command}\nendif()\n'))
-        for asked in ('NOT MORE STREQUAL ""', 'WIN32 AND NOT "${MORE}" STREQUAL ""', 'NOT "" STREQUAL MORE', '"${MORE}" STREQUAL Net'):
+        for asked in ('NOT MORE STREQUAL ""', 'WIN32 AND NOT "${MORE}" STREQUAL ""', 'NOT "" STREQUAL MORE', '"${MORE}" STREQUAL Net',
+                      'MORE IN_LIST PARTS', 'WIN32 AND "${MORE}" IN_LIST PARTS', 'MORE MATCHES "^(Net|Audio)$"'):
             check(top.format(f'{empty}if({asked})\n  add_subdirectory(Source/Core/${{MORE}})\nendif()\n'))
         # They do where a call with an empty variable runs.
         for asked, missing in (('WIN32', 'NOT WIN32'), ('NOT MORE', 'MORE'), ('MORE OR WIN32', 'NOT MORE AND NOT WIN32'),
+                               ('NOT MORE IN_LIST PARTS', 'MORE IN_LIST PARTS'),
                                *((term, f'NOT {term}') for term in (
                                    'MORE STREQUAL ""', '"" STREQUAL "${MORE}"', 'MORE STREQUAL [[]]', 'DEFINED MORE',
                                    'MORE MATCHES "^$"', 'EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/Source/Core/${MORE}"'))):

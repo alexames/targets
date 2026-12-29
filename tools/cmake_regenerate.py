@@ -834,9 +834,16 @@ def directories_of(word: str, values: Dict[str, List[str]], condition: Condition
     empty = {name for name in re.findall(r'\$\{(\w+)\}', word) if values.get(name) == ['']}
     known = {}
     for term in terms_of(condition):
-        sides = [is_empty(side) for side in term.split(' STREQUAL ')]
-        if any(sides) and not empty.isdisjoint(re.findall(r'\w+', term)):
-            known[term] = len(sides) == 2 and all(sides)
+        if empty.isdisjoint(re.findall(r'\w+', term)):
+            continue
+        left, operator, right, *_ = [*re.split(' (STREQUAL|IN_LIST|MATCHES) ', term), '', '']
+        if operator == 'MATCHES' and is_empty(left):
+            with contextlib.suppress(re.error):
+                known[term] = re.search(strip_quotes(right), '') is not None
+        elif operator == 'STREQUAL' and is_empty(right):
+            known[term] = is_empty(left)
+        elif is_empty(left):
+            known[term] = False
     return [] if known and evaluate(condition, known) is False else list(filter(None, expand(word, values)))
 
 
