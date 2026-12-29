@@ -76,6 +76,21 @@ function(_targets_forget_resources)
   endif()
 endfunction()
 
+# Let programs and plugins that others have as data find their libraries in the build directory. With
+# REPRODUCIBLE, a program looks for them relative to its own folder, which is another one for a copy.
+function(_targets_settle_copied_programs)
+  _targets_property(names GLOBAL PROPERTY _targets_copied_programs)
+  foreach(name IN LISTS names)
+    if(TARGET "${name}")
+      get_target_property(name "${name}" NAME)
+      get_target_property(imported "${name}" IMPORTED)
+      if(NOT imported)
+        set_property(TARGET "${name}" PROPERTY BUILD_RPATH_USE_ORIGIN OFF)
+      endif()
+    endif()
+  endforeach()
+endfunction()
+
 # Copy files and directories beside the program or library that TARGET builds, now and whenever
 # they change. A directory keeps its name and its structure, and what a genrule() makes keeps
 # the path that the rule gives it. A copy that is no longer listed is removed.
@@ -125,7 +140,7 @@ function(_targets_copy_resources destination given_FILES given_DIRECTORIES)
     set(count 0)
   endif()
   math(EXPR first "${count}+1")
-  foreach(name list files folders stamps generators)
+  foreach(name list files folders stamps generators programs)
     set(${name} "")
   endforeach()
   foreach(kind FILES DIRECTORIES)
@@ -157,6 +172,10 @@ function(_targets_copy_resources destination given_FILES given_DIRECTORIES)
         # The build has the value, which can be empty or a list.
         _targets_expression_targets(named "${item}" "${src}")
         list(APPEND generators ${named})
+        if(src MATCHES "[$]<TARGET_FILE:" AND NOT src MATCHES "[$]<TARGET_FILE:[^<>]+>[^,>]")
+          list(APPEND programs "${src}")
+          set_property(GLOBAL APPEND PROPERTY _targets_copied_programs ${named})
+        endif()
         _targets_expression_paths(paths "${src}")
         set(folder FALSE)
         foreach(path IN LISTS paths)
@@ -217,10 +236,24 @@ function(_targets_copy_resources destination given_FILES given_DIRECTORIES)
   _targets_depfile(depfile "${base}.d")
   set(command COMMAND "${python}" -I -S -B "${script}"
     "${base}.txt" "${base}.staged" "${depfile}")
+  _targets_setting(stage_runtime_dlls STAGE_RUNTIME_DLLS ON)
+  if(programs AND WIN32 AND stage_runtime_dlls AND CMAKE_VERSION VERSION_GREATER_EQUAL 3.21)
+    # A copy looks for its DLLs in its own folder. They stay when the data changes, because the
+    # program of that folder can need them, too.
+    set(kind "$<TARGET_PROPERTY:\\1,TYPE>")
+    set(loaded "$<OR:$<STREQUAL:${kind},EXECUTABLE>,$<STREQUAL:${kind},SHARED_LIBRARY>")
+    string(APPEND loaded ",$<STREQUAL:${kind},MODULE_LIBRARY>>")
+    set(ours "$<NOT:$<BOOL:$<TARGET_PROPERTY:\\1,IMPORTED>>>")
+    list(TRANSFORM programs REPLACE "[$]<TARGET_FILE:([^<>]+)>"
+      "$<$<AND:${ours},${loaded}>:$<TARGET_RUNTIME_DLLS:\\1>>")
+    list(APPEND command COMMAND "${python}" -I -S -B "${script}"
+      --into "$<TARGET_FILE_DIR:${item}>/${destination}" ${programs} COMMAND_EXPAND_LISTS)
+  endif()
   set(stamped "Ninja|Makefiles")
+  _targets_takes_depfile(takes_depfile)
   if(folders AND CMAKE_HOST_WIN32)
     set(stamped "^$")
-  elseif(folders)
+  elseif(folders OR NOT takes_depfile)
     set(stamped "Ninja")
   endif()
   if(CMAKE_GENERATOR MATCHES "${stamped}")

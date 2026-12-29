@@ -836,12 +836,13 @@ function(_targets_add_step)
   _targets_add_arguments(FALSE)
 
   file(GENERATE OUTPUT "${base}.txt" CONTENT "${parameters}")
+  _targets_takes_depfile(takes_depfile)
   if(NOT g_DEPFILE)
     set(depfile "")
-  elseif(CMAKE_VERSION VERSION_LESS 3.21 AND NOT CMAKE_GENERATOR MATCHES "Ninja|Makefiles")
+  elseif(NOT takes_depfile)
     message(WARNING
-      "${context} uses DEPFILE, which CMake ${CMAKE_VERSION} ignores with ${CMAKE_GENERATOR}. A "
-      "change to a file that only the tool knows does not run it again.")
+      "${context} uses DEPFILE, which CMake ${CMAKE_VERSION} cannot do here with ${CMAKE_GENERATOR}. "
+      "A change to a file that only the tool knows does not run it again.")
     set(depfile "")
   else()
     set(depfile DEPFILE "${depfile}")

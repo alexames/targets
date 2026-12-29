@@ -36,7 +36,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   rules with `INSTALL` make (#166).
 - `targets_distribution(CONTACT)`, which `DEB` packages need.
 - `DATA` and `targets_resources` take `$<TARGET_FILE:...>`, for plugins and for programs that another one
-  starts.
+  starts. The shared libraries that these need come along, in the build and in packages.
 - A skill for coding agents, [`targets-cmake`](skills/targets-cmake/SKILL.md), which covers rules,
   generated files, configuration, packages and errors. It is available as a plugin of Claude Code, with
   `gh skill install`, and through `targets_deploy_skills()`, which keeps it up to date in `.claude/skills`
@@ -169,14 +169,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The include check accepts a file by another case where the file system does, also on Windows drives
   in WSL.
 - Users of a package can include a public header by each name that `HEADER_DIR` and `INCLUDES PUBLIC`
-  give it. A header that no public directory holds is an error. It used to be left out silently.
+  give it. The package has it by the longest one, so two libraries can each have a `types.h` in a folder of
+  their own. A header that no public directory holds is an error. It used to be left out silently.
+- `targets_package` includes shared libraries that its targets get after the call, or that a later directory
+  declares. The programs used to lack them, without a message.
 - The config of a package finds the external packages that its libraries need. Without them,
   `find_package` failed in projects that did not find them first (#165). This includes the package behind a
   shared library that only another shared library uses, because the linker on Linux asks for it.
 - `targets_package(RUNTIME_DEPENDENCIES AUTO)` no longer ships `kernel32.dll` and other DLLs of
   Windows, and takes the runtime library of Visual C++ from the folder that Visual Studio has for it. It no
   longer stops if several programs use the same DLL of another package.
-- `targets_package(DEPENDENCIES)` takes ranges of versions, such as `"fmt 10...<12 CONFIG"`.
+- `targets_package(DEPENDENCIES)` takes ranges of versions, such as `"fmt 10...<12 CONFIG"`, and
+  `RUNTIME_SEARCH_DIRS` takes relative folders.
 - Scripts in the `DIRECTORIES` of a package stay executable.
 - A package holds all files of an Emscripten program. It used to lack the `.wasm` file.
 - A library without public headers can be used from a package that has no `include` folder.

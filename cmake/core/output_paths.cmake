@@ -49,6 +49,18 @@ function(_targets_glob_path out path)
   set(${out} "${path}" PARENT_SCOPE)
 endfunction()
 
+# Report whether the custom commands of this directory can have a DEPFILE. For a directory with a space
+# in its name, CMake 3.20 writes a Makefile that has no rule for the file.
+function(_targets_takes_depfile OUT_VAR)
+  file(RELATIVE_PATH folder "${CMAKE_BINARY_DIR}" "${CMAKE_CURRENT_BINARY_DIR}")
+  set(result TRUE)
+  if(CMAKE_VERSION VERSION_LESS 3.21 AND NOT CMAKE_GENERATOR MATCHES "Ninja"
+     AND (NOT CMAKE_GENERATOR MATCHES "Makefiles" OR folder MATCHES " "))
+    set(result FALSE)
+  endif()
+  set(${OUT_VAR} "${result}" PARENT_SCOPE)
+endfunction()
+
 # Choose the DEPFILE of a custom command, for the command and the tool that writes it. CMake 3.20 does
 # not evaluate generator expressions there, so all configurations share a file.
 function(_targets_depfile OUT_VAR PATH)

@@ -1,6 +1,7 @@
 # A project with INSTALL on its rules, and with what can stand beside them: other projects, native
-# install commands, targets that change later, and targets_package() calls for the same package.
-cmake_minimum_required(VERSION 3.20)
+# install commands, targets that change later, and targets_package() calls for the same package. It
+# asks for less than the rules need, which makes CMake choose the behavior of old versions.
+cmake_minimum_required(VERSION 3.10)
 project(Suite VERSION 2.1 LANGUAGES CXX)
 include("${repo}/cmake/Targets.cmake")
 # The build directory lies below HEADER_DIR, and so do generated headers.

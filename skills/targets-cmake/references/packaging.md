@@ -24,7 +24,7 @@ cd build && cpack -C Release
 | Argument | |
 | --- | --- |
 | `NAME` | The name for `find_package()`, and the first part of the labels in there. Required. |
-| `BINARIES` | Programs, to `bin`. They bring their `DATA` and the shared libraries of the build. A shared library here is a plugin. |
+| `BINARIES` | Programs, to `bin`. They bring their `DATA` and the shared libraries of the build, and so does a program under `DATA`, as `$<TARGET_FILE:Tool>`. A shared library here is a plugin. |
 | `LIBRARIES` | Libraries for others, with their `PUBLIC` headers. List those that they need, too. |
 | `FILES`, `DIRECTORIES` | Other files, to `share/<NAME>`. A rule stands for what it makes. `Assets/` with a slash installs only the contents. |
 | `PROGRAMS` | Scripts to run, to `bin` |

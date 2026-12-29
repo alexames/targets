@@ -12,7 +12,7 @@
 #include <solo.h>
 #include <value.h>
 
-#if !HAS_FORMAT || !HAS_SQUEEZE
+#if !HAS_CORE || !HAS_WIDE || !HAS_SQUEEZE || !HAS_PRESSED
 #error The packages that Needy needs are missing.
 #endif
 

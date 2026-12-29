@@ -15,7 +15,8 @@ cpp_binary(TARGET Reader SOURCES main.cpp DATA links/file.txt links/folder PROPE
 set(archives ARCHIVES ZIP)
 if(mode STREQUAL "distribution")
   set(archives "")
-  targets_distribution(NAME Everything VERSION 7.0 COMPONENTS Runtime Tools GENERATORS TGZ
+  # Only a build with MSVC has files for Symbols.
+  targets_distribution(NAME Everything VERSION 7.0 COMPONENTS Runtime Tools Symbols GENERATORS TGZ
     VENDOR "The Vendor" CONTACT "The \"Contact\"" DESCRIPTION "What it is; and more"
     LICENSE LICENSE README README)
 endif()
@@ -34,7 +35,8 @@ function(package_script)
   cpp_binary(TARGET Script SOURCES main.cpp)
   add_custom_command(TARGET Script POST_BUILD
     COMMAND "${CMAKE_COMMAND}" -E touch "$<TARGET_FILE_DIR:Script>/Script.wasm" VERBATIM)
-  targets_package(NAME Scripts BINARIES INTO scripts Script)
+  # Nobody looks for programs with find_package(), so the version can be any text.
+  targets_package(NAME Scripts BINARIES INTO ./scripts/ Script VERSION v1.2-3-gabc)
 endfunction()
 package_script()
 

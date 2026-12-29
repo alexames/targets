@@ -100,6 +100,8 @@ The schema rules and `embed_binary()` work the same way now:
   variable as `\\`, or set it to `OFF` before the call.
 - `EXPORT_NAME` is all that follows the name of the package, as in `Engine::mixer`. It used to replace the
   last part of the label. The former names still work.
+- If `HEADER_DIR` is inside of another public include directory, headers are installed by their longer name:
+  `include/audio/mixer.h` instead of `include/mixer.h`. Projects that use the config find both.
 - `RUNTIME_DEPENDENCIES AUTO` takes the runtime library of Visual C++ from the folder that Visual Studio
   has for it, and nothing else from the folder of Windows.
 

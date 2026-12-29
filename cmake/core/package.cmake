@@ -39,7 +39,8 @@ function(_targets_split_folders keyword default list)
         message(FATAL_ERROR
           "${context} has INTO ${entry} under ${keyword}. Name a folder inside the package.")
       endif()
-      set(folder "${entry}")
+      cmake_path(NORMAL_PATH entry)
+      string(REGEX REPLACE "(.)/$" "\\1" folder "${entry}")
       set(pending FALSE)
     elseif(entry STREQUAL "INTO")
       set(pending TRUE)
@@ -269,6 +270,7 @@ function(targets_package_files)
     set(programs_folder "${f_DESTINATION}")
   endif()
   _targets_resolve_files(f "${files_folder}" "${programs_folder}")
+  set_property(GLOBAL APPEND PROPERTY _targets_component_names ${f_COMPONENT})
 
   _targets_property(known GLOBAL PROPERTY _targets_packages)
   if(package IN_LIST known)
@@ -299,23 +301,30 @@ function(targets_package_files)
   endforeach()
 endfunction()
 
-# Install the shared libraries of other projects that the targets in the set scan need. This reads
-# scan, run, context and p_RUNTIME_... of targets_package().
+# Install the shared libraries of other projects that the targets in the set scan need, unless an
+# earlier call has done that. This reads scan, run and context of its caller.
 function(_targets_install_foreign_libraries)
-  _targets_property(scanned GLOBAL PROPERTY "_targets_scanned_${scan}")
+  foreach(key scanned search exclude own)
+    _targets_property(${key} GLOBAL PROPERTY "_targets_${key}_${scan}")
+  endforeach()
+  set_property(GLOBAL PROPERTY "_targets_scanned_${scan}" "")
   # Other rules install the libraries of this build.
-  _targets_property(own GLOBAL PROPERTY "_targets_own_${scan}")
   list(REMOVE_DUPLICATES own)
   if(NOT scanned)
     return()
   elseif(NOT WIN32)
+    # CMake reads the set when all of the build is known.
+    _targets_property(done GLOBAL PROPERTY "_targets_collected_${scan}")
+    if(done)
+      return()
+    endif()
+    set_property(GLOBAL PROPERTY "_targets_collected_${scan}" TRUE)
     list(TRANSFORM own REPLACE ".+" "$<TARGET_FILE:\\0>")
     set(CMAKE_INSTALL_DEFAULT_COMPONENT_NAME "${run}")
     install(RUNTIME_DEPENDENCY_SET "${scan}"
-      DIRECTORIES ${p_RUNTIME_SEARCH_DIRS}
-      PRE_EXCLUDE_REGEXES ${p_RUNTIME_EXCLUDE_REGEXES}
-      POST_EXCLUDE_REGEXES "^/usr/lib/" "^/lib(64)?/" "^/System/Library/"
-        ${p_RUNTIME_EXCLUDE_REGEXES}
+      DIRECTORIES ${search}
+      PRE_EXCLUDE_REGEXES ${exclude}
+      POST_EXCLUDE_REGEXES "^/usr/lib/" "^/lib(64)?/" "^/System/Library/" ${exclude}
       POST_EXCLUDE_FILES ${own}
       RUNTIME DESTINATION "${CMAKE_INSTALL_BINDIR}"
       LIBRARY DESTINATION "${CMAKE_INSTALL_LIBDIR}")
@@ -355,8 +364,8 @@ function(_targets_install_foreign_libraries)
     list(FIND folders "${folder}" number)
     install(CODE "include([==[${CMAKE_CURRENT_FUNCTION_LIST_DIR}/install_dlls.cmake]==])
   _targets_install_dlls([==[${context}]==] [==[${folder}]==] [==[${files_${number}}]==]
-    [==[${dlls_${number}}]==] [==[${p_RUNTIME_SEARCH_DIRS}]==]
-    [==[${p_RUNTIME_EXCLUDE_REGEXES}]==] [==[${own}]==] [==[${compiler}]==])"
+    [==[${dlls_${number}}]==] [==[${search}]==]
+    [==[${exclude}]==] [==[${own}]==] [==[${compiler}]==])"
       COMPONENT "${run}")
   endforeach()
 endfunction()
@@ -383,10 +392,6 @@ function(targets_package)
   _targets_install_defaults()
   set(package "${p_NAME}")
   set(context "targets_package: ${package}")
-  if(p_VERSION AND NOT p_VERSION MATCHES "^[0-9]")
-    message(FATAL_ERROR
-      "${context} has the VERSION ${p_VERSION}. find_package() compares numbers, as in 1.2.0.")
-  endif()
   if(p_RUNTIME_COMPONENT)
     set(run "${p_RUNTIME_COMPONENT}")
   endif()
@@ -414,6 +419,13 @@ function(targets_package)
     list(LENGTH scans number)
     set(scan "${package}Runtime${number}")
     set_property(GLOBAL APPEND PROPERTY _targets_scans "${scan}")
+    foreach(folder IN LISTS p_RUNTIME_SEARCH_DIRS)
+      if(NOT folder MATCHES "[$]<")
+        get_filename_component(folder "${folder}" ABSOLUTE)
+      endif()
+      set_property(GLOBAL APPEND PROPERTY "_targets_search_${scan}" "${folder}")
+    endforeach()
+    set_property(GLOBAL PROPERTY "_targets_exclude_${scan}" "${p_RUNTIME_EXCLUDE_REGEXES}")
   endif()
   foreach(spec IN LISTS p_DEPENDENCIES)
     _targets_check_dependency("${context}" "${spec}")
@@ -505,12 +517,29 @@ function(targets_package)
     get_target_property(kind "${item}" TYPE)
     targets_get_dependencies(TARGET "${item}" OUTPUT needed)
     _targets_property(interface TARGET "${item}" PROPERTY INTERFACE_LINK_LIBRARIES)
+    _targets_property(links TARGET "${item}" PROPERTY LINK_LIBRARIES)
+    _targets_link_labels(labels "${interface};${links}")
+    foreach(dependency IN LISTS needed)
+      set("labels_of_${dependency}" "")
+    endforeach()
+    foreach(label IN LISTS labels)
+      if(TARGET "${label}")
+        get_target_property(name "${label}" NAME)
+        list(APPEND "labels_of_${name}" "${label}")
+      endif()
+    endforeach()
     foreach(dependency IN LISTS needed)
       get_target_property(imported "${dependency}" IMPORTED)
       get_target_property(other "${dependency}" TYPE)
       _targets_property(alias TARGET "${dependency}" PROPERTY TARGETS_ALIAS)
       _targets_property(homes TARGET "${dependency}" PROPERTY TARGETS_EXPORTED)
-      _targets_match_package(named "${dependency}" "${calls}")
+      # An embedded project can have another name for its target.
+      set(named "")
+      foreach(label IN LISTS dependency labels_of_${dependency})
+        if(NOT named)
+          _targets_match_package(named "${label}" "${calls}")
+        endif()
+      endforeach()
       if(NOT imported AND NOT homes AND NOT named AND NOT dependency IN_LIST libraries
          AND (kind STREQUAL "STATIC_LIBRARY"
          OR (kind STREQUAL "SHARED_LIBRARY" AND other STREQUAL "SHARED_LIBRARY")
@@ -523,8 +552,8 @@ function(targets_package)
     endforeach()
     _targets_install_item("${item}" LIBRARIES "${CMAKE_INSTALL_BINDIR}" EXPORT "${package}Targets")
     _targets_export("${item}" "${package}Targets")
-    _targets_finish_headers("${item}")
   endforeach()
+  # Rules after this call can add to a target, so _targets_finish_packages() looks again.
   foreach(item IN LISTS libraries)
     _targets_is_loaded(loaded "${item}")
     if(loaded)
@@ -573,10 +602,24 @@ function(targets_package)
     endif()
     set_property(GLOBAL PROPERTY _targets_archived_VERSION "${PROJECT_VERSION}")
     set_property(GLOBAL APPEND PROPERTY _targets_archived_ARCHIVES ${p_ARCHIVES})
+    # A directory can have set variables of CPack that the top one does not see.
+    get_directory_property(names VARIABLES)
+    list(FILTER names INCLUDE REGEX "^CPACK_")
+    foreach(name IN LISTS names)
+      get_directory_property(value DIRECTORY "${CMAKE_SOURCE_DIR}" DEFINITION ${name})
+      if(NOT "${value}" STREQUAL "${${name}}")
+        set_property(GLOBAL APPEND PROPERTY _targets_archived_names "${name}")
+        set_property(GLOBAL PROPERTY "_targets_archived_${name}" "${${name}}")
+      endif()
+    endforeach()
   endif()
 endfunction()
 
 function(_targets_archive_package)
+  _targets_property(names GLOBAL PROPERTY _targets_archived_names)
+  foreach(name IN LISTS names)
+    _targets_property(${name} GLOBAL PROPERTY "_targets_archived_${name}")
+  endforeach()
   _targets_property(package GLOBAL PROPERTY _targets_archived)
   _targets_property(ARCHIVES GLOBAL PROPERTY _targets_archived_ARCHIVES)
   foreach(key VERSION LICENSE README)
@@ -595,17 +638,32 @@ function(_targets_archive_package)
   targets_distribution(NAME "${package}" PACKAGES "${package}" ${arguments} GENERATORS ${ARCHIVES})
 endfunction()
 
-# Stop if a distribution names a component without any files, because its archive would be empty.
+# Stop if a distribution names an unknown component, or if none of them has any files. That one of a
+# package has none can depend on the platform, as with the debug symbols of MSVC.
 function(_targets_check_components)
-  get_cmake_property(known COMPONENTS)
+  get_cmake_property(used COMPONENTS)
+  _targets_property(named GLOBAL PROPERTY _targets_component_names)
+  list(REMOVE_DUPLICATES named)
+  set(empty TRUE)
   foreach(component IN LISTS ARGN)
-    if(NOT component IN_LIST known)
-      list(JOIN known ", " known)
+    if(component IN_LIST used)
+      set(empty FALSE)
+    elseif(NOT component IN_LIST named)
+      list(APPEND used ${named})
+      list(REMOVE_DUPLICATES used)
+      list(JOIN used ", " used)
       message(FATAL_ERROR
         "targets_distribution: nothing is installed with the component ${component}. The components "
-        "of this build: ${known}.")
+        "of this build: ${used}.")
     endif()
   endforeach()
+  if(empty)
+    list(JOIN ARGN ", " components)
+    list(JOIN used ", " used)
+    message(FATAL_ERROR
+      "targets_distribution: nothing is installed with the components ${components}, so there would "
+      "be nothing in the archive. The components with files: ${used}.")
+  endif()
 endfunction()
 
 function(targets_distribution)

@@ -119,6 +119,8 @@ endfunction()
 # Stop if an exported target refers to a path of this computer, which a consumer does not have.
 function(_targets_validate_install_paths)
   set(root "((^|[;? ])-[A-Za-z]+|^|[;,=\"? ])(/[A-Za-z0-9_.][^;,\"]*)")
+  # An option for MSVC, as in /utf-8 or /STACK:8000000, is no path.
+  set(root_in_options "((^|[;? ])-[A-Za-z]+|^|[;,=\"? ])(/[A-Za-z0-9_.][^/:;,\" ]*/[^;,\"]*)")
   set(drive "((^|[^A-Za-z]))([A-Za-z]:[/\\\\][^;,\"]*)")
   # The value of a macro can look like a path and be something else, as in API_PREFIX="/v1". There,
   # only the folders of this build count.
@@ -141,6 +143,7 @@ function(_targets_validate_install_paths)
         # Only what the project has written for a package counts.
         string(REGEX MATCHALL "[$]<INSTALL_INTERFACE:[^<>]*>" entries "${entries}")
       endif()
+      _targets_known_compiler(entries "${entries}")
       _targets_reduce_expressions(entries "${entries}")
       set(path "")
       if(key MATCHES "DEFINITIONS|OPTIONS")
@@ -152,9 +155,11 @@ function(_targets_validate_install_paths)
         string(REGEX MATCH "${drive}" found "${entries}")
         set(path "${CMAKE_MATCH_3}")
       endif()
-      # On Windows, an option can start with a slash.
-      if("${path}" STREQUAL "" AND NOT key MATCHES "DEFINITIONS"
-         AND (NOT CMAKE_HOST_WIN32 OR NOT key MATCHES "OPTIONS|LIBRARIES"))
+      if("${path}" STREQUAL "" AND key MATCHES "OPTIONS" AND NOT CMAKE_HOST_WIN32)
+        string(REGEX MATCH "${root_in_options}" found "${entries}")
+        set(path "${CMAKE_MATCH_3}")
+      elseif("${path}" STREQUAL "" AND NOT key MATCHES "DEFINITIONS|OPTIONS"
+         AND NOT (CMAKE_HOST_WIN32 AND key MATCHES "LIBRARIES"))
         string(REGEX MATCH "${root}" found "${entries}")
         set(path "${CMAKE_MATCH_3}")
       endif()

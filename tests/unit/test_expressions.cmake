@@ -5,6 +5,7 @@ include("${CMAKE_CURRENT_LIST_DIR}/../../cmake/core/expressions.cmake")
 set(CMAKE_SYSTEM_NAME Linux)
 set(CMAKE_CXX_COMPILER_ID GNU)
 set(CMAKE_CXX_COMPILER_VERSION 13.3)
+set(CMAKE_CXX_COMPILER_FRONTEND_VARIANT GNU)
 set(CMAKE_C_COMPILER_ID Clang)
 
 function(compare text actual expected)
@@ -13,7 +14,8 @@ function(compare text actual expected)
   endif()
 endfunction()
 
-# A question mark is in front of what depends on a condition that is still open.
+# A question mark is in front of what depends on a condition that is still open, and a star stands
+# for a value that is not known yet or is in front of the target that has it.
 function(reduce text expected)
   _targets_reduce_expressions(actual "${text}")
   compare("${text}" "${actual}" "${expected}")
@@ -37,7 +39,13 @@ reduce("$<BUILD_INTERFACE:$<$<CONFIG:Debug>:x>>;$<INSTALL_INTERFACE:/y>" ";/y")
 reduce("$<LINK_ONLY:$<$<CONFIG:Debug>:x>>;$<LINK_LIBRARY:WHOLE_ARCHIVE,y>" "?x;WHOLE_ARCHIVE,y")
 reduce("$<$<$<CONFIG:Debug>:1>:x>" "?x")
 reduce("$<$<TARGET_EXISTS:x>:x>;$<$<COMPILE_LANGUAGE:CXX>:-I/y>" "?x;?-I/y")
-reduce("/gen/$<CONFIG>/value.h" "/gen/?/value.h")
+reduce("/gen/$<CONFIG>/value.h" "/gen/*/value.h")
+reduce("$<INSTALL_INTERFACE:$<INSTALL_PREFIX>/include>;$<$<CONFIG:Debug>:/x/$<CONFIG>>" "*/include;?/x/*")
+reduce("$<TARGET_FILE:x>;$<TARGET_NAME:y>;$<TARGET_PROPERTY:v::v,INTERFACE_INCLUDE_DIRECTORIES>"
+  "*x;y;*v::v,INTERFACE_INCLUDE_DIRECTORIES")
+reduce("$<$<STREQUAL:$<TARGET_PROPERTY:TYPE>,EXECUTABLE>:x>;$<$<BOOL:$<TARGET_PROPERTY:FLAG>>:y>" "?x;?y")
+reduce("$<$<NOT:$<STREQUAL:$<TARGET_PROPERTY:TYPE>,EXECUTABLE>>:x>" "?x")
+reduce("$<TARGET_NAME_IF_EXISTS:x::x>;$<GENEX_EVAL:y>;$<JOIN:v;w,$<SEMICOLON>>" "?x::x;?y;?v;?w;?;?")
 
 function(know_compiler text expected)
   _targets_known_compiler(actual "${text}")
@@ -47,3 +55,5 @@ know_compiler("a.cpp;$<$<CXX_COMPILER_ID:GNU,Clang>:gcc.cpp>" "a.cpp;$<1:gcc.cpp
 know_compiler("$<$<CXX_COMPILER_ID:MSVC>:cl.cpp>;$<$<C_COMPILER_ID:Clang>:clang.c>" "$<0:cl.cpp>;$<1:clang.c>")
 know_compiler("$<$<VERSION_LESS:$<CXX_COMPILER_VERSION>,14>:$<CXX_COMPILER_ID>.cpp>" "$<$<VERSION_LESS:13.3,14>:GNU.cpp>")
 know_compiler("$<$<CONFIG:Debug>:x>" "$<$<CONFIG:Debug>:x>")
+know_compiler("$<$<CXX_COMPILER_VERSION:13.3.0>:x>;$<CXX_COMPILER_VERSION:13>" "$<1:x>;0")
+know_compiler("$<$<CXX_COMPILER_FRONTEND_VARIANT:GNU>:x>" "$<1:x>")

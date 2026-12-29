@@ -49,7 +49,7 @@ endfunction()
 # Compare the names of files without what differs between platforms.
 function(expect_files folder)
   file(GLOB_RECURSE found RELATIVE "${folder}" "${folder}/*")
-  list(FILTER found EXCLUDE REGEX "(msvcp|vcruntime|concrt|vcomp)[0-9][^/]*[.]dll$|[.](lib|a)$")
+  list(FILTER found EXCLUDE REGEX "(msvcp|vcruntime|concrt|vcomp)[0-9][^/]*[.]dll$|[.](lib|a|pdb)$")
   list(TRANSFORM found REPLACE "[.](exe|dll|so|dylib)$" "")
   list(TRANSFORM found REPLACE "^lib/lib" "bin/")
   list(SORT found)
@@ -153,6 +153,14 @@ foreach(path IN LISTS configs)
     message(SEND_ERROR "${path} contains ${work}")
   endif()
 endforeach()
+file(READ "${work}/Development/lib/cmake/Needs/NeedsConfig.cmake" config)
+foreach(call "format 2 CONFIG COMPONENTS core wide" "Squeeze NAMES squeeze-ng CONFIG"
+    "Pressed NAMES PRESSED CONFIG" "extra-sdk 3 CONFIG")
+  string(FIND "${config}" "find_dependency(${call})" position)
+  if(position EQUAL -1)
+    message(SEND_ERROR "The config does not have find_dependency(${call}): ${config}")
+  endif()
+endforeach()
 file(READ "${work}/Development/lib/cmake/Parts/PartsConfig.cmake" config)
 if(NOT CMAKE_HOST_WIN32 AND NOT config MATCHES "find_package[(]glue CONFIG QUIET[)]")
   message(SEND_ERROR "The linker needs glue for Lonely: ${config}")
@@ -192,7 +200,7 @@ expect_settings("${config}" CPACK_PACKAGE_NAME Everything CPACK_PACKAGE_VERSION 
   CPACK_PACKAGE_VENDOR "The Vendor" CPACK_PACKAGE_CONTACT "The \"Contact\""
   CPACK_RESOURCE_FILE_LICENSE "${source}/LICENSE" CPACK_RESOURCE_FILE_README "${source}/README")
 include("${config}")
-if(NOT "${CPACK_COMPONENTS_ALL}" STREQUAL "Runtime;Tools"
+if(NOT "${CPACK_COMPONENTS_ALL}" STREQUAL "Runtime;Tools;Symbols"
    OR NOT "${CPACK_PACKAGE_DESCRIPTION_SUMMARY}" STREQUAL "What it is; and more")
   message(SEND_ERROR "${config} has [${CPACK_COMPONENTS_ALL}] and [${CPACK_PACKAGE_DESCRIPTION_SUMMARY}]")
 endif()

@@ -10,6 +10,9 @@ if(POLICY CMP0174)
   cmake_policy(SET CMP0174 NEW)
 endif()
 
+# find_program() finds only what can be executed.
+cmake_policy(SET CMP0109 NEW)
+
 # The functions below read these variables of their caller:
 #
 #   context   opens every message and reads like "targets_package: Engine"
@@ -36,9 +39,37 @@ function(_targets_is_loaded out item)
   endif()
 endfunction()
 
+# Report whether a program of another package is a script. That needs no libraries, and CMake cannot
+# look for them in it.
+function(_targets_is_script out item)
+  set(${out} FALSE PARENT_SCOPE)
+  _targets_property(endings TARGET "${item}" PROPERTY IMPORTED_CONFIGURATIONS)
+  list(TRANSFORM endings PREPEND "_")
+  foreach(ending IN LISTS endings ITEMS "")
+    _targets_property(path TARGET "${item}" PROPERTY "IMPORTED_LOCATION${ending}")
+    if(path AND EXISTS "${path}" AND NOT IS_DIRECTORY "${path}")
+      file(READ "${path}" start LIMIT 2 HEX)
+      # What ELF, PE and the formats of macOS begin with
+      if(NOT start MATCHES "^(7f45|4d5a|cffa|cefa|feed|cafe|beba)$")
+        set(${out} TRUE PARENT_SCOPE)
+      endif()
+    endif()
+  endforeach()
+endfunction()
+
 # Install one file or directory. kind is FILES, PROGRAMS, DIRECTORIES, or PROGRAM_DIRECTORIES for
 # a directory with programs only.
 function(_targets_install_file kind folder component source)
+  cmake_path(NORMAL_PATH folder)
+  string(REGEX REPLACE "(.)/$" "\\1" folder "${folder}")
+  # Name the rule that makes this, because Make knows only what the targets of a directory make.
+  string(REGEX REPLACE "/$" "" path "${source}")
+  _targets_find_makers(makers "${path}")
+  if(makers AND CMAKE_VERSION VERSION_GREATER_EQUAL 4.5)
+    list(PREPEND makers BUILD_DEPENDS)
+  else()
+    set(makers "")
+  endif()
   get_filename_component(name "${source}" NAME)
   set(rename "")
   if(name AND NOT source MATCHES "[$]<" AND NOT source MATCHES "/$")
@@ -62,12 +93,12 @@ function(_targets_install_file kind folder component source)
     install(DIRECTORY "${source}" DESTINATION "${folder}" COMPONENT "${component}"
       FILE_PERMISSIONS OWNER_READ OWNER_WRITE OWNER_EXECUTE GROUP_READ GROUP_EXECUTE
         WORLD_READ WORLD_EXECUTE
-      ${patterns})
+      ${makers} ${patterns})
   elseif(kind STREQUAL "DIRECTORIES")
     install(DIRECTORY "${source}" DESTINATION "${folder}" COMPONENT "${component}"
-      USE_SOURCE_PERMISSIONS ${patterns})
+      USE_SOURCE_PERMISSIONS ${makers} ${patterns})
   else()
-    install(${kind} "${source}" DESTINATION "${folder}" COMPONENT "${component}" ${rename})
+    install(${kind} "${source}" DESTINATION "${folder}" COMPONENT "${component}" ${rename} ${makers})
   endif()
 endfunction()
 
@@ -98,6 +129,10 @@ function(_targets_install_data item first folder)
     foreach(key RESOURCE DEST KIND)
       _targets_property(${key} TARGET "${item}" PROPERTY TARGETS_${key}_${index})
     endforeach()
+    if("${RESOURCE}" MATCHES "^[$]<TARGET_FILE:[^<>]+>$")
+      math(EXPR index "${index}+1")
+      continue()  # See _targets_install_target_files().
+    endif()
     if("${KIND}" STREQUAL "FILES")
       _targets_is_executable(program "${RESOURCE}")
       if(program OR "${RESOURCE}" MATCHES "[$]<TARGET_FILE:")
@@ -108,16 +143,63 @@ function(_targets_install_data item first folder)
     _targets_install_file(${KIND} "${folder}/${directory}" "${run}" "${RESOURCE}")
     math(EXPR index "${index}+1")
   endwhile()
+  _targets_install_target_files("${item}" "${folder}" FALSE)
+endfunction()
+
+# Install the files of other targets that item has as data, below folder. A program or plugin brings
+# its own libraries and data. A target that is declared later follows when all of the project is
+# known. last says that there is no such chance any more.
+function(_targets_install_target_files item folder last)
+  _targets_property(count TARGET "${item}" PROPERTY TARGETS_RESOURCE_COUNT)
+  if(NOT count)
+    return()
+  endif()
+  foreach(index RANGE 1 ${count})
+    _targets_property(entry TARGET "${item}" PROPERTY TARGETS_RESOURCE_${index})
+    _targets_property(place TARGET "${item}" PROPERTY TARGETS_DEST_${index})
+    if(NOT "${entry}" MATCHES "^[$]<TARGET_FILE:([^<>]+)>$")
+      continue()
+    endif()
+    set(label "${CMAKE_MATCH_1}")
+    get_filename_component(place "${folder}/${place}" DIRECTORY)
+    cmake_path(NORMAL_PATH place)
+    _targets_property(known GLOBAL PROPERTY "_targets_places_${package}_${label}")
+    if("${run}|${place}" IN_LIST known)
+      continue()
+    elseif(NOT TARGET "${label}" AND last)
+      message(FATAL_ERROR
+        "${context} holds the data of ${item}, which has ${entry}, but there is no target ${label} "
+        "here. If it comes from another package, find that in the top CMakeLists.txt.")
+    elseif(NOT TARGET "${label}")
+      continue()
+    endif()
+    # An alias and the name of its target can both be in use.
+    set_property(GLOBAL APPEND PROPERTY "_targets_places_${package}_${label}" "${run}|${place}")
+    get_target_property(name "${label}" NAME)
+    _targets_property(known GLOBAL PROPERTY "_targets_places_${package}_${name}")
+    if(NOT name STREQUAL label AND "${run}|${place}" IN_LIST known)
+      continue()
+    endif()
+    _targets_is_loaded(loaded "${name}")
+    if(loaded)
+      _targets_install_item("${name}" BINARIES "${place}")
+      get_target_property(imported "${name}" IMPORTED)
+      if(NOT imported)
+        _targets_install_needed("${name}" "${place}")
+      endif()
+    else()
+      _targets_install_file(FILES "${place}" "${run}" "${entry}")
+    endif()
+  endforeach()
 endfunction()
 
 # Install data that a target got after the calls that install the target.
 function(_targets_install_later_data item first)
-  _targets_property(places TARGET "${item}" PROPERTY TARGETS_DATA_PLACES)
-  while(places)
-    list(POP_FRONT places package run folder)
-    set(context "The package ${package}")
+  _targets_property(plans TARGET "${item}" PROPERTY TARGETS_PLANS)
+  foreach(plan IN LISTS plans)
+    _targets_load_plan("${plan}")
     _targets_install_data("${item}" "${first}" "${folder}")
-  endwhile()
+  endforeach()
 endfunction()
 
 # Report the public headers of a library, with the one that EXPORT_HEADER makes.
@@ -144,18 +226,16 @@ function(_targets_whole_paths out entry)
   set(${out} "${paths}" PARENT_SCOPE)
 endfunction()
 
-# Report the folders that the public headers of a library can be included from: HEADER_DIR first,
-# then the public include directories, an outer one before those in it.
+# Report the folders that the public headers of a library can be included from: HEADER_DIR and the
+# public include directories, an outer one before those in it.
 function(_targets_header_roots out item)
   _targets_property(roots TARGET "${item}" PROPERTY TARGETS_HEADER_ROOT)
   _targets_property(entries TARGET "${item}" PROPERTY INTERFACE_INCLUDE_DIRECTORIES)
-  set(public "")
   foreach(entry IN LISTS entries)
     _targets_whole_paths(paths "${entry}")
-    list(APPEND public ${paths})
+    list(APPEND roots ${paths})
   endforeach()
-  list(SORT public)
-  list(APPEND roots ${public})
+  list(SORT roots)
   list(REMOVE_DUPLICATES roots)
   set(${out} "${roots}" PARENT_SCOPE)
 endfunction()
@@ -227,7 +307,8 @@ function(_targets_install_headers left item)
 endfunction()
 
 # Make the include directories in ARGN fit for an export, where the folders of this computer mean
-# nothing. An expression can hold several, which are pieces of ARGN then.
+# nothing. An expression can hold several, which are pieces of ARGN then. The directories of another
+# library, as in $<TARGET_PROPERTY:Vec::Vec,INTERFACE_INCLUDE_DIRECTORIES>, stay: a consumer has them.
 function(_targets_hide_folders out)
   set(result "")
   set(entry "")
@@ -241,7 +322,10 @@ function(_targets_hide_folders out)
       string(APPEND entry ";")
       continue()
     endif()
-    if(NOT entry MATCHES "^$|^[$]<BUILD_INTERFACE:|INSTALL_INTERFACE:")
+    string(REGEX REPLACE "[$]<TARGET_PROPERTY:[^<>]*>" "" rest "${entry}")
+    if(NOT entry MATCHES "^$|^[$]<BUILD_INTERFACE:|INSTALL_INTERFACE:"
+       AND (rest STREQUAL entry OR rest MATCHES "(^|[:,;])([A-Za-z]:)?[/\\\\]|[$]<TARGET_"
+         OR entry MATCHES "[:,](SOURCE|BINARY)_DIR>"))
       set(entry "$<BUILD_INTERFACE:${entry}>")
     endif()
     list(APPEND result "${entry}")
@@ -250,11 +334,10 @@ function(_targets_hide_folders out)
   set(${out} "${result}" PARENT_SCOPE)
 endfunction()
 
-# Install the rest of the headers of a library, now that its include directories are complete,
-# and make these fit for an export: the folders of this computer mean nothing in a package.
+# Install the headers of a library in ARGN, which are left now that its include directories are
+# complete, and make these fit for an export: the folders of this computer mean nothing in a package.
 function(_targets_finish_headers item)
-  _targets_property(left TARGET "${item}" PROPERTY TARGETS_HEADERS_LEFT)
-  _targets_install_headers(left "${item}" ${left})
+  _targets_install_headers(left "${item}" ${ARGN})
   if(left)
     list(GET left 0 header)
     _targets_whole_paths(paths "${header}")
@@ -270,15 +353,17 @@ function(_targets_finish_headers item)
   endif()
 
   # A library that offers no headers must not name a folder that the package may not have. If only
-  # its include directories are known, something else has to install the headers. An include
-  # directory inside of another one exists in the package as well.
+  # its include directories are known, something else has to install the headers, and the config looks
+  # whether it did. An include directory inside of another one exists in the package as well.
   _targets_public_headers(headers "${item}")
   _targets_header_roots(roots "${item}")
   _targets_include_roots(public "${item}" INTERFACE_INCLUDE_DIRECTORIES)
   _targets_property(entries TARGET "${item}" PROPERTY INTERFACE_INCLUDE_DIRECTORIES)
   set(folders "")
-  if(headers OR (public AND NOT "${entries}" MATCHES "INSTALL_INTERFACE:"))
+  if(headers)
     set(folders "${CMAKE_INSTALL_INCLUDEDIR}")
+  elseif(public AND NOT "${entries}" MATCHES "INSTALL_INTERFACE:")
+    set_property(TARGET "${item}" PROPERTY TARGETS_OTHER_HEADERS "${CMAKE_INSTALL_INCLUDEDIR}")
   endif()
   foreach(header IN LISTS headers)
     _targets_whole_paths(paths "${header}")
@@ -340,11 +425,11 @@ function(_targets_set_rpath item folder)
 endfunction()
 
 # Report whether cmake --install leaves out what the calling directory installs, because it or a
-# directory around it is a part of the project with EXCLUDE_FROM_ALL.
-function(_targets_is_left_out out)
+# directory around it has EXCLUDE_FROM_ALL. top is the last directory around it, which does not count.
+function(_targets_is_left_out out top)
   set(result FALSE)
   set(folder "${CMAKE_CURRENT_SOURCE_DIR}")
-  while(NOT "${folder}" STREQUAL "" AND NOT folder STREQUAL PROJECT_SOURCE_DIR)
+  while(NOT "${folder}" STREQUAL "" AND NOT folder STREQUAL top)
     _targets_property(excluded DIRECTORY "${folder}" PROPERTY EXCLUDE_FROM_ALL)
     if(excluded)
       set(result TRUE)
@@ -365,6 +450,28 @@ function(_targets_note_place library folder)
     "${run}|${place}|" "${run}|${place}|${scan}")
 endfunction()
 
+# Keep the variables of the caller that _targets_finish_packages() needs to complete a package, and
+# report a number for them. role is that of _targets_install_item().
+macro(_targets_save_plan out)
+  _targets_property(${out} GLOBAL PROPERTY _targets_plans)
+  if(NOT ${out})
+    set(${out} 0)
+  endif()
+  math(EXPR ${out} "${${out}}+1")
+  set_property(GLOBAL PROPERTY _targets_plans "${${out}}")
+  foreach(name item role folder left context package run dev symbols scan
+      CMAKE_INSTALL_BINDIR CMAKE_INSTALL_LIBDIR CMAKE_INSTALL_INCLUDEDIR)
+    set_property(GLOBAL PROPERTY "_targets_plan_${${out}}_${name}" "${${name}}")
+  endforeach()
+endmacro()
+
+macro(_targets_load_plan plan)
+  foreach(name item role folder left context package run dev symbols scan
+      CMAKE_INSTALL_BINDIR CMAKE_INSTALL_LIBDIR CMAKE_INSTALL_INCLUDEDIR)
+    _targets_property(${name} GLOBAL PROPERTY "_targets_plan_${plan}_${name}")
+  endforeach()
+endmacro()
+
 # Install a target. role says as what:
 #
 #   LIBRARIES  a library to link, with its headers
@@ -373,9 +480,16 @@ endfunction()
 #
 # Data goes to folder. ARGN can name the export set.
 function(_targets_install_item item role folder)
+  set(left "")
   get_target_property(kind "${item}" TYPE)
   get_target_property(imported "${item}" IMPORTED)
   _targets_is_loaded(loaded "${item}")
+  if(imported)
+    _targets_is_script(script "${item}")
+    if(script)
+      set(loaded FALSE)
+    endif()
+  endif()
   # COMPONENT RUNTIME would start the settings for programs in install(TARGETS), so a component
   # of this name has to be the default.
   set(CMAKE_INSTALL_DEFAULT_COMPONENT_NAME "${run}")
@@ -388,6 +502,8 @@ function(_targets_install_item item role folder)
   set(library_folder "${CMAKE_INSTALL_LIBDIR}")
   if(role STREQUAL "BINARIES")
     set(library_folder "${folder}")
+    cmake_path(NORMAL_PATH folder OUTPUT_VARIABLE place)
+    set_property(GLOBAL APPEND PROPERTY "_targets_places_${package}_${item}" "${run}|${place}")
   endif()
   set(places RUNTIME DESTINATION "${folder}" LIBRARY DESTINATION "${library_folder}")
   if(role STREQUAL "LIBRARIES")
@@ -436,18 +552,18 @@ function(_targets_install_item item role folder)
   endif()
 
   if(role STREQUAL "LIBRARIES")
-    _targets_is_left_out(left_out)
+    _targets_is_left_out(left_out "${PROJECT_SOURCE_DIR}")
     if(kind STREQUAL "SHARED_LIBRARY" AND NOT left_out)
       _targets_note_place("${item}" "${folder}")
     endif()
     _targets_public_headers(headers "${item}")
     _targets_install_headers(left "${item}" ${headers})
-    set_property(TARGET "${item}" PROPERTY TARGETS_HEADERS_LEFT "${left}")
   endif()
   if(NOT role STREQUAL "NEEDED")
+    _targets_save_plan(plan)
+    _targets_finish_later("${plan}")
+    set_property(TARGET "${item}" APPEND PROPERTY TARGETS_PLANS "${plan}")
     _targets_install_data("${item}" 1 "${folder}")
-    set_property(TARGET "${item}" APPEND PROPERTY TARGETS_DATA_PLACES
-      "${package}" "${run}" "${folder}")
     _targets_property(packages TARGET "${item}" PROPERTY TARGETS_PACKAGE)
     list(APPEND packages "${package}")
     list(REMOVE_DUPLICATES packages)
@@ -476,6 +592,66 @@ function(_targets_install_needed item folder)
     if(NOT "${run}|${place}|${scan}" IN_LIST places)
       _targets_note_place("${library}" "${folder}")
       _targets_install_item("${library}" NEEDED "${folder}")
+    endif()
+  endforeach()
+endfunction()
+
+# Complete the package that the plan belongs to: at the end of the project, when all of it is known,
+# and once more at the end of the build, because a later project can declare a library.
+function(_targets_finish_later plan)
+  _targets_is_left_out(left_out "${PROJECT_SOURCE_DIR}")
+  set(home "${PROJECT_BINARY_DIR}")
+  if(left_out)
+    set(home "${CMAKE_CURRENT_BINARY_DIR}")
+  endif()
+  _targets_property(waiting GLOBAL PROPERTY "_targets_waiting_in_${home}")
+  if("${waiting}" STREQUAL "")
+    _targets_at_end_of("${home}" _targets_finish_packages "${home}")
+  endif()
+  set_property(GLOBAL APPEND PROPERTY "_targets_waiting_in_${home}" "${plan}")
+
+  _targets_is_left_out(left_out "${CMAKE_SOURCE_DIR}")
+  if(NOT left_out AND NOT home STREQUAL CMAKE_BINARY_DIR)
+    _targets_property(waiting GLOBAL PROPERTY _targets_waiting_again)
+    if("${waiting}" STREQUAL "")
+      _targets_at_end_of("${CMAKE_BINARY_DIR}" _targets_finish_packages again)
+    endif()
+    set_property(GLOBAL APPEND PROPERTY _targets_waiting_again "${plan}")
+  endif()
+endfunction()
+
+function(_targets_finish_packages home)
+  set(key "_targets_waiting_in_${home}")
+  if(home STREQUAL "again")
+    set(key _targets_waiting_again)
+  endif()
+  set(last FALSE)
+  if(home STREQUAL "again" OR home STREQUAL CMAKE_BINARY_DIR)
+    set(last TRUE)
+  endif()
+  set(all "")
+  _targets_property(plans GLOBAL PROPERTY "${key}")
+  while(plans)
+    list(APPEND all ${plans})
+    set_property(GLOBAL PROPERTY "${key}" "")
+    foreach(plan IN LISTS plans)
+      _targets_load_plan("${plan}")
+      _targets_is_loaded(loaded "${item}")
+      if(role STREQUAL "LIBRARIES" AND NOT home STREQUAL "again")
+        _targets_finish_headers("${item}" ${left})
+      endif()
+      if(loaded)
+        _targets_install_needed("${item}" "${folder}")
+      endif()
+      _targets_install_target_files("${item}" "${folder}" ${last})
+    endforeach()
+    # A program among the data can have data, too.
+    _targets_property(plans GLOBAL PROPERTY "${key}")
+  endwhile()
+  foreach(plan IN LISTS all)
+    _targets_load_plan("${plan}")
+    if(scan)
+      _targets_install_foreign_libraries()
     endif()
   endforeach()
 endfunction()
@@ -510,34 +686,4 @@ function(_targets_install_rule item export)
     set_property(TARGET "${item}" PROPERTY TARGETS_EXPORT_SET "${export}")
     _targets_export("${item}" "${export}")
   endif()
-
-  set(key "_targets_installed_${PROJECT_BINARY_DIR}")
-  _targets_property(planned GLOBAL PROPERTY "${key}")
-  if(NOT planned)
-    _targets_at_end_of_project(_targets_finish_install)
-  endif()
-  # The project can change the folders between two rules.
-  set_property(GLOBAL APPEND PROPERTY "${key}" "${item}" "${package}" "${run}" "${dev}"
-    "${CMAKE_INSTALL_BINDIR}" "${CMAKE_INSTALL_LIBDIR}" "${CMAKE_INSTALL_INCLUDEDIR}")
-endfunction()
-
-# Complete what the rules of this project install with INSTALL or EXPORT.
-function(_targets_finish_install)
-  set(key "_targets_installed_${PROJECT_BINARY_DIR}")
-  _targets_property(items GLOBAL PROPERTY "${key}")
-  set_property(GLOBAL PROPERTY "${key}" "")
-  _targets_install_defaults()
-  while(items)
-    list(POP_FRONT items item package run dev
-      CMAKE_INSTALL_BINDIR CMAKE_INSTALL_LIBDIR CMAKE_INSTALL_INCLUDEDIR)
-    set(context "The package ${package}")
-    get_target_property(kind "${item}" TYPE)
-    if(NOT kind STREQUAL "EXECUTABLE")
-      _targets_finish_headers("${item}")
-    endif()
-    _targets_is_loaded(loaded "${item}")
-    if(loaded)
-      _targets_install_needed("${item}" "${CMAKE_INSTALL_BINDIR}")
-    endif()
-  endwhile()
 endfunction()

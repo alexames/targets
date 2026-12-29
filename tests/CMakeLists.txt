@@ -1529,6 +1529,7 @@ add_error_test(rule_errors import_elsewhere "Choose the folder with targets_conf
 add_error_test(rule_errors no_source_root "targets_import_all: there is no directory")
 add_error_test(rule_errors find_nowhere "find_targets: there is no folder")
 add_error_test(rule_errors find_what "find_targets: unexpected arguments: folder")
+add_error_test(rule_errors stray_switch "unexpected arguments: OFF")
 add_error_test(rule_errors same_name "'Part': there is a target of that name already, in")
 add_error_test(rule_errors same_name_of_rule "genrule: 'Part': there is a target of that name already")
 add_test(NAME rule_details COMMAND "${CMAKE_COMMAND}" "-Drepo=${PROJECT_SOURCE_DIR}"
@@ -1559,6 +1560,9 @@ add_test(NAME packaging COMMAND "${CMAKE_COMMAND}" "-Drepo=${PROJECT_SOURCE_DIR}
 add_test(NAME package_details COMMAND "${CMAKE_COMMAND}" "-Drepo=${PROJECT_SOURCE_DIR}"
   "-Dwork=${CMAKE_CURRENT_BINARY_DIR}/package_details"
   -P "${CMAKE_CURRENT_LIST_DIR}/integration/package_details/run.cmake")
+add_test(NAME package_parts COMMAND "${CMAKE_COMMAND}" "-Drepo=${PROJECT_SOURCE_DIR}"
+  "-Dwork=${CMAKE_CURRENT_BINARY_DIR}/package_parts"
+  -P "${CMAKE_CURRENT_LIST_DIR}/integration/package_parts/run.cmake")
 add_error_test(packaging_errors nothing "requires NAME, and LIBRARIES, BINARIES, FILES")
 add_error_test(packaging_errors unknown_provider "Name the package under DEPENDENCIES, as in \"<package>")
 add_error_test(packaging_errors misspelled_dependency
@@ -1603,7 +1607,15 @@ add_error_test(packaging_errors unknown_component
   "nothing is installed with the component Tool. The components of this build: Runtime")
 add_error_test(packaging_errors version "has the VERSION v1.2. find_package[(][)] compares numbers")
 add_error_test(packaging_errors name_of_targets "These consist of letters, digits and")
-add_error_test(packaging_errors own_module "they do not have the FindOdd.cmake of this project")
+add_error_test(packaging_errors empty_components
+  "nothing is installed with the components Development, so there would be nothing in the archive")
+add_error_test(packaging_errors data_elsewhere
+  "data of Player, which has .*Other::tool>, but there is no target Other::tool here")
+add_error_test(packaging_errors own_module
+  "the module FindOdd.cmake belongs to this project.* That was a warning")
+add_error_test(packaging_errors own_module_listed "No warning so far")
+set_property(TEST packaging_errors_own_module_listed APPEND PROPERTY
+  FAIL_REGULAR_EXPRESSION "FindOdd")
 if(CMAKE_VERSION VERSION_GREATER_EQUAL 3.21)
   add_error_test(packaging_errors scan_nothing "need. This call has none")
 endif()
@@ -1638,6 +1650,8 @@ add_test(NAME data_staging COMMAND "${CMAKE_COMMAND}" "-Drepo=${PROJECT_SOURCE_D
   "-Dwork=${CMAKE_CURRENT_BINARY_DIR}/staging"
   -P "${CMAKE_CURRENT_LIST_DIR}/integration/staging/run.cmake")
 
+add_test(NAME package_names COMMAND "${CMAKE_COMMAND}"
+  -P "${CMAKE_CURRENT_LIST_DIR}/unit/test_package_names.cmake")
 add_test(NAME expressions COMMAND "${CMAKE_COMMAND}"
   -P "${CMAKE_CURRENT_LIST_DIR}/unit/test_expressions.cmake")
 add_test(NAME schema_imports COMMAND "${CMAKE_COMMAND}"
