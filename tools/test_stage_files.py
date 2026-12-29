@@ -1,5 +1,6 @@
 import os
 import pathlib
+import shutil
 import stat
 import subprocess
 import sys
@@ -230,8 +231,8 @@ class StageFiles(unittest.TestCase):
         self.write("lists/main.txt", "")
         with mock.patch.object(stage_files.os, "replace", side_effect=KeyboardInterrupt), \
                 mock.patch.object(stage_files.os, "remove"):
-            self.assertRaises(KeyboardInterrupt, stage_files.replace, self.root / "source/one.txt",
-                              self.root / "bin/one.txt", str(self.root / "lists"))
+            self.assertRaises(KeyboardInterrupt, stage_files.replace, str(self.root / "source/one.txt"),
+                              str(self.root / "bin/one.txt"), str(self.root / "lists"))
         self.assertEqual(self.copies(), {})
 
     def test_a_name_that_changes_its_case(self):
@@ -239,6 +240,44 @@ class StageFiles(unittest.TestCase):
         (self.root / "source/data/a.txt").rename(self.root / "source/data/A.txt")
         self.stage()
         self.assertEqual(self.copies(), {"data/A.txt": "a", "data/deep/b.txt": "b", "one.txt": "1"})
+
+    def test_paths_of_any_length(self):
+        """Windows takes no more than 260 characters, unless the system and the program allow it."""
+        def full(name):
+            return pathlib.Path(stage_files.full(str(self.root / name), 0))
+
+        self.stage()
+        deep = "/".join(["d" * 40] * 7)
+        source = full(f"source/data/{deep}/c.txt")
+        source.parent.mkdir(parents=True)
+        for folder in ("source", "bin"):
+            self.addCleanup(shutil.rmtree, full(folder))
+        source.write_text("c")
+        before = list(self.entries)
+        self.entries += [("directory", f"source/data/{deep}", "bin/more"),
+                         ("file", f"source/data/{deep}/c.txt", f"bin/{deep}/d.txt"),
+                         ("any", f"source/data/{deep}", "bin/any")]
+        copies = [full(name) for name in (f"bin/data/{deep}/c.txt", "bin/more/c.txt", f"bin/{deep}/d.txt",
+                                          f"bin/any/{'d' * 40}/c.txt")]
+        for text in ("c", "changed"):
+            source.write_text(text)
+            self.stage()
+            self.assertEqual([copy.read_text() for copy in copies], [text] * 4)
+        for suffix in ("d", "record"):
+            self.assertNotIn("?", (self.root / f"lists/main.{suffix}").read_text())
+        times = [copy.stat().st_ctime_ns for copy in copies]
+        self.stage()
+        self.assertEqual([copy.stat().st_ctime_ns for copy in copies], times)
+        self.run_script([sys.executable, "-I", "-S", "-B", SCRIPT, "--into", self.root / f"bin/{deep}/into",
+                         self.root / f"source/data/{deep}/c.txt"])
+        self.assertEqual(full(f"bin/{deep}/into/c.txt").read_text(), "changed")
+        shutil.rmtree(full(f"bin/{deep}/into"))
+        source.unlink()
+        self.assertRegex(self.stage(1), f"^Cannot stage source/data/{deep}/c.txt: ")
+        self.entries = before
+        self.stage()
+        self.assertEqual([full(name).exists() for name in (f"bin/data/{deep}/c.txt", f"bin/{'d' * 40}", "bin/more")],
+                         [False] * 3)
 
     def test_two_files_for_one_place(self):
         self.write("source/other/a.txt", "a")

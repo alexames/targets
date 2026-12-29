@@ -33,21 +33,34 @@ class Problem(Exception):
     """Something that the project has to change."""
 
 
+def full(path, limit=200):
+    """The form in which Windows takes a path of any length, whatever its settings are."""
+    if os.name != "nt" or len(path) < limit or path.startswith("\\\\?\\"):
+        return path
+    path = os.path.abspath(path)
+    return "\\\\?\\UNC" + path[1:] if path.startswith("\\\\") else "\\\\?\\" + path
+
+
 def unix(path):
-    return path.replace(os.sep, "/")
+    """The path as CMake writes it."""
+    path = path.replace(os.sep, "/")
+    if path.startswith("//?/"):
+        path = "/" + path[7:] if path.startswith("//?/UNC/") else path[4:]
+    return path
 
 
 def read_lines(path):
     # A name on Linux can be any bytes.
-    with open(path, encoding="utf-8", errors="surrogateescape", newline="") as file:
+    with open(full(path), encoding="utf-8", errors="surrogateescape", newline="") as file:
         return [line.split("\t") for line in file.read().replace("\r\n", "\n").split("\n") if line]
 
 
 def write_text(path, text):
     """Write a file in one step, so that nobody finds half of it."""
-    with open(path + ".tmp", "w", encoding="utf-8", errors="surrogateescape", newline="\n") as file:
+    temporary = full(path + ".tmp")
+    with open(temporary, "w", encoding="utf-8", errors="surrogateescape", newline="\n") as file:
         file.write(text)
-    os.replace(path + ".tmp", path)
+    os.replace(temporary, full(path))
 
 
 @functools.lru_cache(maxsize=None)
@@ -60,21 +73,21 @@ def read_list(path):
             entries.append((kind, source, dest))
             continue
         for name in map(os.path.normpath, filter(None, source.split(";"))):
-            kind = "directory" if os.path.isdir(name) else "file"
+            kind = "directory" if os.path.isdir(full(name)) else "file"
             entries.append((kind, unix(name), unix(os.path.join(dest, os.path.basename(name)))))
     return lines[0][0], entries
 
 
 def read_record(path):
     """Map each copy to the identities of its source and of itself."""
-    lines = read_lines(path) if os.path.exists(path) else []
+    lines = read_lines(path) if os.path.exists(full(path)) else []
     return {line[2]: (line[0], line[1]) for line in lines if len(line) == 3}
 
 
 def look(path):
     """The status of a file, or None without one."""
     try:
-        return os.stat(path)
+        return os.stat(full(path))
     except OSError:
         return None
 
@@ -107,8 +120,11 @@ def walk(source, dest, build):
 
     def fail(error):
         raise error
-    for folder, folders, files in os.walk(source, onerror=fail):
-        yield folder, None
+    top = full(source, 0)
+    for folder, folders, files in os.walk(top, onerror=fail):
+        inside = folder[len(top):].strip(os.sep)
+        here = unix(os.path.join(source, inside)) if inside else source
+        yield here, None
         for name in sorted(folders):
             path = os.path.join(folder, name)
             if number(look(path)) in apart:
@@ -117,8 +133,7 @@ def walk(source, dest, build):
                 raise Problem(f"{unix(path)} is a link to a folder. List the folder that it leads to")
         folders.sort()
         for name in sorted(files):
-            path = os.path.join(folder, name)
-            yield path, unix(os.path.join(dest, os.path.relpath(path, source)))
+            yield unix(os.path.join(here, name)), unix(os.path.join(dest, inside, name))
 
 
 def patiently(action, *arguments, tries=40):
@@ -138,8 +153,9 @@ def patiently(action, *arguments, tries=40):
 def replace(source, dest, folder):
     """Copy a file over another in one step, for programs that read it at the same time. FOLDER is
     where an interrupted build may leave something behind."""
+    temporary = full(f"{folder or os.path.dirname(dest)}/{os.path.basename(dest)}.{os.getpid()}.tmp")
+    source, dest = full(source), full(dest)
     os.makedirs(os.path.dirname(dest), exist_ok=True)
-    temporary = f"{folder or os.path.dirname(dest)}/{os.path.basename(dest)}.{os.getpid()}.tmp"
     try:
         shutil.copyfile(source, temporary)
         # The copy is an input as well. Ninja would run the script again for one that is newer
@@ -159,13 +175,19 @@ def replace(source, dest, folder):
             os.remove(temporary)
 
 
+def is_same(one, other):
+    """Whether two files have the same contents."""
+    return filecmp.cmp(full(one), full(other), shallow=False)
+
+
 def copy(source, dest, folder=None):
     """Make dest equal to source."""
-    if not os.path.isfile(dest) or not filecmp.cmp(source, dest, shallow=False):
+    if not os.path.isfile(full(dest)) or not is_same(source, dest):
         replace(source, dest, folder)
 
 
 def delete(path):
+    path = full(path)
     try:
         os.chmod(path, stat.S_IWRITE | stat.S_IREAD)
         os.remove(path)
@@ -186,7 +208,7 @@ class Stage:
     def others(self):
         """The entries of the other lists beside this one."""
         lists = os.path.dirname(self.path)
-        for name in sorted(os.listdir(lists)):
+        for name in sorted(os.listdir(full(lists))):
             path = f"{lists}/{name}"
             if name.endswith(".txt") and path != self.path:
                 yield from read_list(path)[1]
@@ -198,7 +220,7 @@ class Stage:
                 yield target
             if kind == "directory" and target.startswith(dest + "/"):
                 source, dest = source + target[len(dest):], target
-            if dest == target and os.path.isfile(source):
+            if dest == target and os.path.isfile(full(source)):
                 yield source
 
     def find(self):
@@ -215,7 +237,7 @@ class Stage:
                 other = places.setdefault(os.path.normcase(target), path)
                 if other == path:
                     wanted[target] = path
-                elif not filecmp.cmp(other, path, shallow=False):
+                elif not is_same(other, path):
                     raise Problem(f"{unix(other)} and {unix(path)} both go to {target}")
         return wanted, inputs
 
@@ -239,7 +261,7 @@ class Stage:
             parent = os.path.dirname(target)
             while parent.startswith(self.folder + "/"):
                 try:
-                    os.rmdir(parent)
+                    os.rmdir(full(parent))
                 except OSError:
                     break
                 parent = os.path.dirname(parent)
@@ -263,7 +285,7 @@ class Stage:
                 if copied is None or self.record.get(target) != both:
                     if copied is None:
                         patiently(copy, path, target, private)
-                    elif not patiently(filecmp.cmp, path, target, False):
+                    elif not patiently(is_same, path, target):
                         self.check(path, target, copied)
                         patiently(copy, path, target, private)
                     both = origin(look(path), path), identity(look(target))
@@ -284,7 +306,7 @@ class Stage:
         if stat.S_ISDIR(copied.st_mode):
             raise Problem(f"{unix(path)} goes to {target}, where a folder with other files is. Delete it")
         for other in self.sources_elsewhere(target):
-            if other != path and not filecmp.cmp(other, path, shallow=False):
+            if other != path and not is_same(other, path):
                 raise Problem(f"{unix(other)} and {unix(path)} both go to {target}")
 
 
@@ -292,14 +314,14 @@ def forget(paths):
     """Remove the copies of lists that the project no longer has."""
     stages = [Stage(path) for path in paths]
     for stage in stages:
-        os.remove(stage.path)  # so that it does not count for the others
+        os.remove(full(stage.path))  # so that it does not count for the others
     for stage in stages:
         try:
             stage.clean({}, set())
         except OSError:
             pass  # Somebody uses the file, and it does no harm.
         for suffix in (".record", ".staged", ".d"):
-            path = os.path.splitext(stage.path)[0] + suffix
+            path = full(os.path.splitext(stage.path)[0] + suffix)
             if os.path.exists(path):
                 os.remove(path)
 
@@ -324,10 +346,10 @@ def main(*arguments):
         else:
             path, stamp, depfile = arguments
             inputs = Stage(path).update()
-            os.makedirs(os.path.dirname(depfile), exist_ok=True)
+            os.makedirs(full(os.path.dirname(depfile)), exist_ok=True)
             write_depfile(depfile, stamp, inputs)
             # Last, because the build system compares its time with the copies.
-            with open(stamp, "w", encoding="utf-8"):
+            with open(full(stamp), "w", encoding="utf-8"):
                 pass
     except OSError as error:
         sys.exit(f"Cannot stage {unix(str(error.filename2 or error.filename))}: {error.strerror}")
