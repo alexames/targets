@@ -119,7 +119,7 @@ split(ALL "" "$<${debug}:<vector$<ANGLE-R>>;<string>;\"a.h\"" "$<${debug}:<vecto
 
 # The folder goes in front of what is relative.
 split(FILES /r "$<${debug}:a;/b;../c;./d/>;e;$<IF:${debug},f,/g>"
-  "$<${debug}:/r/a>;$<${debug}:/b>;$<${debug}:/c>;$<${debug}:/r/d/>;/r/e;$<${debug}:/r/f>;$<${other}:/g>")
+  "$<${debug}:/r/a>;$<${debug}:/b>;$<${debug}:/c>;$<${debug}:/r/d>;/r/e;$<${debug}:/r/f>;$<${other}:/g>")
 split(VALUES /r "$<IF:${debug},$<1:a>,b>" "$<IF:${debug},$<1:/r/a>,/r/b>")
 foreach(name IN ITEMS "$<CONFIG>/a" "a/$<CONFIG>.txt" "$<LOWER_CASE:$<CONFIG>>.txt" "$<TARGET_FILE_BASE_NAME:x>.txt"
     "$<$<CONFIG:Debug>:d/>a" "$<IF:${debug},d,r>/a.txt")
@@ -135,7 +135,21 @@ foreach(name IN ITEMS "$<TARGET_FILE:x>" "$<TARGET_FILE_DIR:x>/a.txt" "$<TARGET_
   split(ALL /r "$<${debug}:${name}>" "$<${debug}:${name}>")
 endforeach()
 split(ALL "/r" "$<CONFIG>" "$<$<NOT:$<STREQUAL:$<CONFIG>,>>:/r/$<CONFIG>>")
+split(ALL "/r" "$<CONFIG>/" "$<$<NOT:$<STREQUAL:$<CONFIG>,>>:/r/$<CONFIG>>")
 split(ALL NONE "$<${debug}:a;$<CONFIG>>;b/$<CONFIG>" "$<${debug}:a>;$<${debug}:$<CONFIG>>;b/$<CONFIG>")
+
+# A slash at the end of a name goes away, but not one that is part of an argument.
+split(ALL "" "a/;$<CONFIG>/b//;$<${debug}:c/;d,e/>;f$<${debug}:/g/>;/;$<${debug}:C:/>"
+  "a;$<CONFIG>/b;$<${debug}:c>;$<${debug}:d,e>;f$<${debug}:/g>;/;$<${debug}:C:/>")
+split(VALUES /r "$<IF:${debug},a/,b/>" "$<IF:${debug},/r/a,/r/b>")
+split(FILES /r "$<IF:${debug},a/,b/>" "$<${debug}:/r/a>;$<${other}:/r/b>")
+split(FOLDERS /r "a/;$<${debug}:b/;c>;$<IF:${debug},d,e/>;f$<${debug}:/g/>"
+  "/r/a/;$<${debug}:/r/b/>;$<${debug}:/r/c>;$<${debug}:/r/d>;$<${other}:/r/e/>;/r/f$<${debug}:/g/>")
+split(ALL /r/s "$<${debug}:.;./;..;../>" "$<${debug}:/r/s>;$<${debug}:/r/s>;$<${debug}:/r>;$<${debug}:/r>")
+split(FOLDERS /r/s "$<${debug}:.;./;..;../>" "$<${debug}:/r/s>;$<${debug}:/r/s/>;$<${debug}:/r>;$<${debug}:/r/>")
+foreach(name IN ITEMS "$<${debug}:a/>b" "$<JOIN:a,/>" "$<JOIN:a,b/>" "$<PATH:GET_PARENT_PATH,/a/b/>")
+  split(ALL "" "${name}" "${name}")
+endforeach()
 
 # The first folder that has the file counts, or else the last one.
 set(CMAKE_BUILD_TYPE Release)
@@ -147,7 +161,7 @@ foreach(file one/a two/a two/b two/Release/c two/release.txt two/Debug/d "two/f 
 endforeach()
 set(folders "${work}/one;${work}/two;${work}/three")
 foreach(pair "one=a" "two=b" "three=c" "two=$<CONFIG>/c" "three=$<CONFIG>/d" "two=$<LOWER_CASE:$<CONFIG>>.txt"
-    "three=$<LOWER_CASE:$<CONFIG>>.md" "two=f g/" "three=$<TARGET_NAME:x>.txt"
+    "three=$<LOWER_CASE:$<CONFIG>>.md" "two=f g" "three=$<TARGET_NAME:x>.txt"
     "two=h$<IF:${debug},_debug,_release>.txt" "two=i$<${debug}:_debug>.txt" "two=$<$<CONFIG:RELEASE,x>:Release>/c"
     "two=[j] $<$<NOT:${debug}>:release> $<TARGET_FILE_BASE_NAME:x>" "three=j $<TARGET_FILE_BASE_NAME:x>"
     "two=x/$<TARGET_FILE_BASE_NAME:x>.txt" "three=y/$<TARGET_FILE_BASE_NAME:x>.txt")
@@ -178,6 +192,7 @@ name_all("$<TARGET_FILE:x>" "$<TARGET_FILE:x>")
 name_all("$<IF:${debug},/a$<COMMA>b/c,/a$<COMMA>b/$<CONFIG>>" "/a,b/c;/a,b/$<CONFIG>")
 name_all("$<${debug}:/r/$<LOWER_CASE:$<CONFIG>>/a>" "/r/$<LOWER_CASE:$<CONFIG>>/a")
 name_all("$<IF:${debug},/r/a,$<1:/r/b>>" "/r/a;/r/b")
+name_all("$<IF:${debug},/r/a/,/r/$<CONFIG>/>" "/r/a;/r/$<CONFIG>")
 name_all("$<IF:${debug},a,b>/c.txt" "$<IF:${debug},a,b>/c.txt")
 name_all("$<${debug}:$<IF:$<BOOL:x>,a,b>/c.txt>" "$<IF:$<BOOL:x>,a,b>/c.txt")
 name_all("$<$<NOT:$<STREQUAL:$<CONFIG>,>>:/r/$<CONFIG>>" "/r/$<CONFIG>")

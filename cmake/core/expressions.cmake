@@ -65,6 +65,8 @@ endfunction()
 # $<$<CONFIG:Debug>:a;b> becomes $<$<CONFIG:Debug>:a>;$<$<CONFIG:Debug>:b>. What KIND says about $<IF:...>:
 # - FILES: An entry names one file, so $<IF:c,a;b,d> becomes $<c:a>;$<c:b>;$<$<NOT:c>:d>.
 # - VALUES: An entry is one file in each case, so that becomes $<IF:c,a,d>;$<c:b>.
+# - FOLDERS: As FILES, but a slash at the end of a name stays. It means something to install(DIRECTORY),
+#   and nothing anywhere else.
 # In each configuration, a relative name counts from the first of ROOTS that has the file, or else from the
 # last one. If that is NONE, the name stays as it is. Without ROOTS, all names stay. The entries have no
 # semicolons, so they can be in any list. $<SEMICOLON> stands for those in the arguments of other
@@ -120,7 +122,19 @@ function(_targets_split_conditions out kind roots)
           list(APPEND files ${files_${inner}})
           list(APPEND names ${names_${inner}})
         elseif(NOT file STREQUAL "")
-          _targets_complete_name(file)
+          set(slash "([^:/])/+$")
+          if(kind STREQUAL "FOLDERS" AND file MATCHES "${slash}")
+            _targets_complete_name(file)
+          else()
+            string(REGEX REPLACE "${slash}" "\\1" file "${file}")
+            _targets_complete_name(file)
+            string(REGEX REPLACE "${slash}" "\\1" file "${file}")  # A dot at the end leaves one.
+          endif()
+          if(NOT kind STREQUAL "FOLDERS")
+            # Inside of an expression, it can only go from the value of a condition, as in a$<c:/b/>.
+            set(signs "<>${open}${close}")
+            string(REGEX REPLACE "([${signs}][^${signs},]*[^${signs},:/])/+(>+)$" "\\1\\2" file "${file}")
+          endif()
           list(APPEND files "${file}")
           if(index LESS count)
             list(APPEND names "${file}")
@@ -133,7 +147,7 @@ function(_targets_split_conditions out kind roots)
       break()
     endif()
     set(files "")
-    if(kind STREQUAL "FILES")
+    if(NOT kind STREQUAL "VALUES")
       foreach(file IN LISTS values)
         list(APPEND files "$<${holds}:${file}>")
       endforeach()

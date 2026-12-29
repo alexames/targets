@@ -166,9 +166,7 @@ function(_targets_copy_resources destination given_FILES given_DIRECTORIES)
     _targets_absolute_files(entries "${CMAKE_CURRENT_SOURCE_DIR}" ${entries})
     foreach(src IN LISTS entries)
       if(src MATCHES "[$]<")
-        # The build has the value, which can be empty or a list. A folder keeps its name, so a slash
-        # behind it means nothing here. In install(DIRECTORY), it would.
-        string(REGEX REPLACE "([^,:/])/+(>*)$" "\\1\\2" src "${src}")
+        # The build has the value, which can be empty or a list.
         _targets_import_expression_targets("${item}" "${src}")
         _targets_expression_targets(names "${src}")
         _targets_find_makers(makers "${src}")

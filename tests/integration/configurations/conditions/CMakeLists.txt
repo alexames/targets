@@ -11,13 +11,15 @@ genrule(TARGET Made TOOL ../write.cmake OUTPUTS "$<${debug}:made/$<CONFIG>/part/
 genrule(TARGET Mixed TOOL ../write.cmake OUTPUTS "$<IF:${debug},mixed/trace.h;mixed/trace.cpp,mixed/none.cpp>"
   ARGUMENTS "#define TRACE \"trace \"" <OUTPUTS>)
 genrule(TARGET Apart TOOL ../write.cmake OUTPUTS "$<IF:${debug},apart/one/x.txt,apart/x.txt>" ARGUMENTS x <OUTPUT>)
-# These have an expression inside of a name, and those that take the files write them out.
+# These have an expression inside of a name, and those that take the files write them out. The first one
+# is the same in every configuration.
+genrule(TARGET Same TOOL ../write.cmake OUTPUTS "same$<$<NOT:0>:_everywhere>.txt" ARGUMENTS same <OUTPUT>)
 genrule(TARGET Level TOOL ../write.cmake OUTPUTS $<CONFIG>/level.txt ARGUMENTS $<CONFIG> <OUTPUT>)
 genrule(TARGET Quality TOOL ../write.cmake OUTPUTS "$<IF:${debug},low,high>.txt" ARGUMENTS $<CONFIG> <OUTPUT>)
 # A slash at the end of a folder leaves out its name only under DIRECTORIES of a package.
 genrule(TARGET Help TOOL ../write.cmake OUTPUT_DIRECTORIES $<CONFIG>/help
   ARGUMENTS help $<CONFIG>/help/topics.html)
-genrule(TARGET Pages TOOL ../write.cmake OUTPUT_DIRECTORIES $<CONFIG>/pages
+genrule(TARGET Pages TOOL ../write.cmake OUTPUT_DIRECTORIES $<CONFIG>/pages/
   ARGUMENTS page $<CONFIG>/pages/start.html)
 cpp_binary(TARGET Conditions
   SOURCES main.cpp Made Mixed "$<${debug}:$<TARGET_OBJECTS:Objects>;only.h;$<1:debug.cpp>;>"
@@ -46,4 +48,5 @@ genrule(TARGET Reads TOOL ../join.cmake OUTPUTS $<CONFIG>/reads.txt ARGUMENTS <O
 targets_package(NAME Conditions BINARIES INTO program Conditions
   FILES Reads "$<${debug}:a.txt;$<TARGET_FILE:Plugin>;>" $<CONFIG>/config.txt
     Apart "part$<${debug}:_debug>.txt" "settings$<${debug}:_debug>.txt" "$<IF:${debug},low.txt,high.txt>"
-  DIRECTORIES "$<$<CONFIG:Release>:docs/>" $<CONFIG>/pages/)
+    same_everywhere.txt
+  DIRECTORIES "$<$<CONFIG:Release>:docs/>" "$<IF:${debug},Debug/pages/,Release/pages/>")

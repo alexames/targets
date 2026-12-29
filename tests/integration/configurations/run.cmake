@@ -90,13 +90,13 @@ function(check_conditions tree config)
     set(data Plugin a.txt apart/one/x.txt b.txt c.txt config.txt d.txt folder/inside.txt help/topics.html
       level.txt)
     check_files("${shared}" Debug/reads.txt Plugin a.txt apart/one/x.txt config.txt low.txt part_debug.txt
-      settings_debug.txt start.html)
+      same_everywhere.txt settings_debug.txt start.html)
   else()
     set(expected "")
     set(settings kept-release)
     set(data a.txt apart/x.txt config.txt e.txt f.txt help/topics.html)
-    check_files("${shared}" Release/reads.txt apart/x.txt config.txt high.txt page.txt part.txt settings.txt
-      start.html)
+    check_files("${shared}" Release/reads.txt apart/x.txt config.txt high.txt page.txt part.txt
+      same_everywhere.txt settings.txt start.html)
   endif()
   if(NOT printed STREQUAL expected)
     message(SEND_ERROR "${place}/Conditions printed '${printed}'")
