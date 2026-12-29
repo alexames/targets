@@ -498,12 +498,13 @@ function(_targets_settle_package item label)
       _targets_find_arguments(spec "${found}" "${folder}")
     endif()
     _targets_find_component(component "${found}" "${name}" "${folder}")
-    # Where the names do not fit, only the call tells.
-    _targets_index_calls(index ${brought})
+    # Where the names do not fit, only the call tells, which can be the one of a project around this one.
+    _targets_index_calls(index ${call})
     _targets_match_package(fits "${name}" "${index}")
-    if(fits OR component)
+    _targets_find_call(asked "${found}" "${part}" "${index}")
+    if(fits OR (component AND NOT asked))
       set(certain TRUE)
-    elseif(brought)
+    elseif(asked)
       set(certain CALL)
     endif()
     string(FIND "${spec} " " ${component} " position)
@@ -641,6 +642,7 @@ endfunction()
 #
 # Set optional to what the config looks for without a need: the packages behind shared libraries
 # that only another shared library uses, and those of libraries from other projects of this build.
+# An entry <target>?<package> counts only as long as nothing else has the target.
 # Except on Windows, the linker wants to see the former if they are not in a folder of the system.
 function(_targets_find_packages required optional listed)
   foreach(spec IN LISTS listed)
@@ -762,7 +764,7 @@ function(_targets_find_packages required optional listed)
       # Its users can have the target from a listed package, and lack the one that has it here.
       _targets_match_package(match "${name}" "${spare}" FIRST)
       if(match)
-        list(APPEND quiet "${spec}")
+        list(APPEND quiet "${name}?${spec}")
       endif()
     elseif(NOT certain AND name MATCHES "::")
       _targets_match_package(match "${name}" "${spare}")
@@ -1044,7 +1046,13 @@ function(_targets_write_config package)
     string(APPEND text "find_dependency(${spec})\n")
   endforeach()
   foreach(spec IN LISTS optional)
-    string(APPEND text "find_package(${spec} QUIET)\n")
+    if(spec MATCHES "^(.+)[?](.+)$")
+      # A package can refuse to load beside another one that has some of its targets.
+      string(APPEND text
+        "if(NOT TARGET ${CMAKE_MATCH_1})\n  find_package(${CMAKE_MATCH_2} QUIET)\nendif()\n")
+    else()
+      string(APPEND text "find_package(${spec} QUIET)\n")
+    endif()
   endforeach()
   foreach(set IN LISTS SETS)
     string(APPEND text "include(\"\${CMAKE_CURRENT_LIST_DIR}/${set}.cmake\")\n")
