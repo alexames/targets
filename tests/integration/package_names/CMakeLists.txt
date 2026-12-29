@@ -41,6 +41,15 @@ foreach(pair "other::fmt=" "Kit::fmt=0" "unofficial::sqlite3::sqlite3=3" "opencv
 endforeach()
 _targets_match_package(call opencv_fmt "${index}" LAST)
 expect("${call}" "")
+# The calls for one package, and not for another one whose name begins like it
+_targets_index_calls(index "SDL2 CONFIG" "SDL2_image 2 CONFIG" "Kit CONFIG COMPONENTS Core Widgets"
+  "Kit CONFIG COMPONENTS Network" "sdl2 MODULE")
+foreach(pair "SDL2 SDL2=SDL2 CONFIG" "SDL2_image SDL2_image=SDL2_image 2 CONFIG" "sdl2 SDL2=sdl2 MODULE"
+    "Kit Network=Kit CONFIG COMPONENTS Network" "Kit Net=Kit CONFIG COMPONENTS Core Widgets" "SDL2_ttf SDL2_ttf=")
+  string(REGEX MATCH "^([^ ]+) ([^=]+)=(.*)$" pair "${pair}")
+  _targets_find_call(call "${CMAKE_MATCH_1}" "${CMAKE_MATCH_2}" "${index}")
+  expect("${call}" "${CMAKE_MATCH_3}")
+endforeach()
 
 # Two packages can have names that differ only in small and capital letters.
 set_property(GLOBAL PROPERTY PACKAGES_FOUND expat EXPAT Pressed squeeze ZLIB zstd OwnThing Kits)
@@ -51,20 +60,34 @@ set(zstd_CONFIG /lib/cps/zstd.cps)
 set(Kits_CONFIG /lib/cmake/Kits/kits-config.cmake)
 set(Kits_Extra_FOUND TRUE)
 set(here "${CMAKE_CURRENT_SOURCE_DIR}")
-foreach(pair "expat::expat=expat CONFIG" "EXPAT::EXPAT=EXPAT" "ZLIB::ZLIB=ZLIB"
-    "Pressed::pressed=Pressed NAMES PRESSED CONFIG" "squeeze::squeeze=squeeze NAMES squeeze-ng CONFIG"
-    "zstd::libzstd=zstd CONFIG" "Kits::kits=Kits CONFIG" "OwnThing::OwnThing=OwnThing"
-    "Kits::Extra=Kits CONFIG COMPONENTS Extra" "Kits::Other=Kits CONFIG" "Kits::zlib=Kits CONFIG"
-    "PkgConfig::expat=" "unknown::unknown=" "unknown::zlib=")
-  string(FIND "${pair}" "=" position)
-  string(SUBSTRING "${pair}" 0 ${position} label)
-  math(EXPR position "${position}+1")
-  string(SUBSTRING "${pair}" ${position} -1 wanted)
-  _targets_guess_package(spec "${label}" "${here}" FIRST)
-  expect("${spec}" "${wanted}")
+foreach(pair "expat=expat CONFIG" "EXPAT=EXPAT" "ZLIB=ZLIB" "Pressed=Pressed NAMES PRESSED CONFIG"
+    "squeeze=squeeze NAMES squeeze-ng CONFIG" "zstd=zstd CONFIG" "Kits=Kits CONFIG" "OwnThing=OwnThing")
+  string(REGEX MATCH "^([^=]+)=(.*)$" pair "${pair}")
+  _targets_find_arguments(spec "${CMAKE_MATCH_1}" "${here}")
+  expect("${spec}" "${CMAKE_MATCH_2}")
 endforeach()
-_targets_guess_package(spec unknown::zlib "${here}" LAST)
-expect("${spec}" ZLIB)
+foreach(pair "Kits::Extra=Extra" "Kits::Other=" "Python3::Module=Development.Module")
+  string(REGEX MATCH "^([^=]+)=(.*)$" pair "${pair}")
+  _targets_find_component(component Kits "${CMAKE_MATCH_1}" "${here}")
+  expect("${component}" "${CMAKE_MATCH_2}")
+endforeach()
+
+# The name of a target tells its package, unless another call has brought it.
+foreach(case "expat::expat||expat" "EXPAT::EXPAT||EXPAT" "squeeze::squeeze||squeeze" "zstd::libzstd||zstd"
+    "Kits::kits||Kits" "Kits::zlib||Kits" "unknown::zlib||ZLIB" "unknown::unknown||" "PkgConfig::expat||"
+    # The package of the call has the target, by its first or its last name.
+    "Kits::zlib|Kits 5 CONFIG|Kits" "Kits::zlib|ZLIB|ZLIB" "Kits::Tools|KitsTools CONFIG|KitsTools"
+    # This one found the other one before. It has a component of that name, or it has not.
+    "Kits::Extra|Gadget CONFIG|Kits" "Kits::Other|Gadget CONFIG|Gadget" "PkgConfig::expat|Gadget|Gadget"
+    # The call has found this one by itself.
+    "zstd::libzstd|Gadget CONFIG|zstd" "unknown::zstd|Gadget CONFIG|zstd" "Kits::zstd|Gadget CONFIG|zstd")
+  string(REPLACE "|" ";" case "${case}")
+  list(GET case 0 label)
+  list(GET case 1 call)
+  list(GET case 2 wanted)
+  _targets_guess_package(found "${label}" "${here}" "${call}" zstd Gadget)
+  expect("${found}" "${wanted}")
+endforeach()
 # Only a Find module of the project knows OwnThing.
 foreach(pair "OwnThing=TRUE" "ZLIB=FALSE" "zstd=FALSE")
   string(REPLACE "=" ";" pair "${pair}")

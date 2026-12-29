@@ -122,10 +122,11 @@ foreach(part all Runtime Development Tools Symbols)
   run("${CMAKE_COMMAND}" --install "${build}" --config RelWithDebInfo --prefix "${work}/${part}" ${component})
 endforeach()
 set(basic bin/Reader bin/Player bin/Common bin/Hiding bin/Lonely bin/Moved bin/file.txt
-  bin/folder/inside.txt
+  bin/folder/inside.txt bin/tuned/limits.txt bin/data/low/some.txt
   tools/gluer
   scripts/Script scripts/Script.wasm include/Plain.h
   share/Details/LICENSE share/Details/README share/Details/notes.txt share/Details/pages/page.txt
+  share/Details/sheets/page.txt share/Details/tuned/limits.txt share/Details/data/low/some.txt
   share/Details/~drafts/draft.txt)
 set(glue "")
 if(CMAKE_VERSION VERSION_GREATER_EQUAL 3.21)
@@ -183,7 +184,12 @@ expect_dependencies(Needs "extra-sdk 3 CONFIG" "format 2 CONFIG COMPONENTS core 
 expect_dependencies(Middle "Squeeze NAMES squeeze-ng CONFIG" "format CONFIG COMPONENTS wide"
   "format 2 CONFIG COMPONENTS core")
 expect_dependencies(Inside "format 2.1 CONFIG COMPONENTS core")
-expect_dependencies(Ends "wide CONFIG" "format 2 CONFIG COMPONENTS core" "format CONFIG COMPONENTS wide")
+set(tool "")
+if(CMAKE_VERSION VERSION_GREATER_EQUAL 3.21)
+  set(tool "tool CONFIG")
+endif()
+expect_dependencies(Ends "wide CONFIG" "wide_more CONFIG" "format 2 CONFIG COMPONENTS core"
+  "format CONFIG COMPONENTS wide" ${tool})
 expect_dependencies(Finding "format 2 CONFIG COMPONENTS core wide" "Pressed NAMES PRESSED CONFIG")
 expect_dependencies(Later "format 2.1 CONFIG COMPONENTS core extra")
 foreach(needed "Parts:glue CONFIG" "Finding:extra-sdk CONFIG")

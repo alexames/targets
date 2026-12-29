@@ -9,12 +9,23 @@ set(places SOURCE_DIR "${CMAKE_SOURCE_DIR}" HEADER_DIR "${CMAKE_SOURCE_DIR}/incl
 # After the first build, the folder exists. It still comes from the rule.
 genrule(TARGET Pages TOOL make_pages.cmake INPUTS book.txt OUTPUT_DIRECTORIES pages
   ARGUMENTS "-Dfrom=<INPUT>" "-Dto=<OUTPUT_DIRECTORY>")
-cpp_binary(TARGET Reader SOURCES main.cpp DATA links/file.txt links/folder PROPERTIES INSTALL_RPATH "")
+# An expression inside a name can have a slash, and a condition can be around a folder.
+set(this "$<CONFIG:RelWithDebInfo>")
+genrule(TARGET Limits TOOL "${CMAKE_COMMAND}" OUTPUTS "$<${this}:tuned/>limits.txt" "data/$<IF:${this},low/some,high/all>.txt"
+  ARGUMENTS -E touch <OUTPUTS>)
+genrule(TARGET Sheets TOOL make_pages.cmake INPUTS book.txt OUTPUT_DIRECTORIES "$<${this}:sheets>"
+  ARGUMENTS "-Dfrom=<INPUT>" "-Dto=<OUTPUT_DIRECTORY>")
+cpp_binary(TARGET Reader SOURCES main.cpp DATA links/file.txt links/folder Limits PROPERTIES INSTALL_RPATH "")
 
-# Two rules make one file, each for other configurations.
-genrule(TARGET ForDebug TOOL "${CMAKE_COMMAND}" OUTPUTS "$<$<CONFIG:Debug>:notes.txt>" ARGUMENTS -E touch <OUTPUT>)
-genrule(TARGET ForOthers TOOL "${CMAKE_COMMAND}" OUTPUTS "$<$<NOT:$<CONFIG:Debug>>:notes.txt>"
-  ARGUMENTS -E touch <OUTPUT>)
+# Two rules make one file, each for other configurations. CMake refuses that if a build has several.
+get_property(multi GLOBAL PROPERTY GENERATOR_IS_MULTI_CONFIG)
+if(multi)
+  genrule(TARGET ForAll TOOL "${CMAKE_COMMAND}" OUTPUTS notes.txt ARGUMENTS -E touch <OUTPUT>)
+else()
+  genrule(TARGET ForDebug TOOL "${CMAKE_COMMAND}" OUTPUTS "$<$<CONFIG:Debug>:notes.txt>" ARGUMENTS -E touch <OUTPUT>)
+  genrule(TARGET ForOthers TOOL "${CMAKE_COMMAND}" OUTPUTS "$<$<NOT:$<CONFIG:Debug>>:notes.txt>"
+    ARGUMENTS -E touch <OUTPUT>)
+endif()
 
 # Two calls describe one package.
 set(archives ARCHIVES ZIP)
@@ -25,8 +36,8 @@ if(mode STREQUAL "distribution")
     VENDOR "The Vendor" CONTACT "The \"Contact\"" DESCRIPTION "What it is; and more"
     LICENSE LICENSE README README)
 endif()
-targets_package(NAME Details BINARIES Reader FILES notes.txt LICENSE LICENSE README README)
-targets_package(NAME Details DIRECTORIES "${CMAKE_CURRENT_BINARY_DIR}/pages" "~drafts" ${archives})
+targets_package(NAME Details BINARIES Reader FILES notes.txt Limits LICENSE LICENSE README README)
+targets_package(NAME Details DIRECTORIES "${CMAKE_CURRENT_BINARY_DIR}/pages" sheets "~drafts" ${archives})
 targets_package_files(PACKAGE Details COMPONENT Tools DESTINATION extra
   DIRECTORIES docs PROGRAMS script.sh EXCLUDE "*.tmp")
 get_target_property(rpath Reader INSTALL_RPATH)
