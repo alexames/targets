@@ -753,6 +753,27 @@ class Local(Base):
         self.generate(code, *fields, arguments=["whole"])
         self.assertEqual(sorted(self.made()), ["all/theirs", "all/whole"])
 
+    def test_an_edited_result_beside_one_that_is_open(self):
+        code = "import sys; [open('all/' + name, 'w').write('made') for name in sys.argv[1]]"
+        fields = ["folder=all", "local=1"]
+        self.generate(code, *fields, arguments=["abc"])
+        self.write(self.here / "all/a", "edited")
+        busy = f"{self.here.as_posix()}/all/b"
+
+        def refuse(action):
+            def act(path, *others):
+                if path == busy:
+                    raise PermissionError(errno.EACCES, "Access is denied", path)
+                return action(path, *others)
+            return act
+        parameters = self.parameters(code, *fields, arguments=["bc"])
+        with mock.patch("os.replace", refuse(os.replace)), mock.patch("os.remove", refuse(os.remove)), \
+                mock.patch("time.sleep"), mock.patch.object(run_generator, "report"):
+            self.assertEqual(run_generator.main(parameters.as_posix()), 1)
+        self.assertEqual(self.made(), {"all/a": "edited", "all/b": "made"})
+        self.generate(code, *fields, arguments=["bc"])
+        self.assertEqual(self.made(), {"all/a": "edited", "all/b": "made", "all/c": "made"})
+
     def test_failure_leaves_no_result(self):
         self.write(self.here / "out.txt", "old")
         self.generate("import sys; open('out.txt', 'w').write('half'); sys.exit(1)",

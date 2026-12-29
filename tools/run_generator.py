@@ -760,13 +760,16 @@ def run_in_place(step, folder):
                     raise Failure(in_the_way(path, result))
     except BaseException:
         # Half a result must not pass for one in the next build.
-        step.forget_foreign()
-        for root in step.folders:
-            remove_links(root)
-        for path in step.results():
-            discard(path, step.folders)
-        give_back(())
-        remove(step.stamp)
+        try:
+            step.forget_foreign()
+            for root in step.folders:
+                remove_links(root)
+            for path in step.results():
+                with contextlib.suppress(PermissionError):  # Another program has it open.
+                    discard(path, step.folders)
+        finally:
+            give_back(())
+            remove(step.stamp)
         raise
     give_back(results)
     for path in results:
