@@ -138,6 +138,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   (#180).
 - With Ninja on Windows, a program keeps up with its DLLs. After an edit that left the exports of
   a DLL alone, the program ran the old code, and so did rules whose tool it was (#178).
+- On Windows, linking no longer fails now and then because two programs of one folder copy the same DLL
+  beside them at the same time.
 - `COMPILER_CACHE OFF` removes the launcher of an earlier configure, and `AUTO` and `REQUIRED`
   update it when ccache moves or a setting changes (#160).
 - With MSVC and ccache 4.12.2 up to 4.14, which can mix up the headers of two checkouts, a build
@@ -189,6 +191,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   paths and around several entries, such as `"$<IF:$<CONFIG:Debug>,trace.cpp;buffer.cpp,stub.cpp>"`.
 - `PRECOMPILE_HEADERS_REUSE_FROM` works in Debug builds with MSVC. The rules used to fail there.
 - Builds keep working after an update has replaced the Python interpreter, for example with Homebrew.
+- On Windows, Python no longer has to be on `PATH`. vcpkg builds ports with a `PATH` of its own, so it did not
+  find a Python that is installed for one user only.
 - `PROPERTIES` takes values that are empty or lists, such as `PROPERTIES PREFIX ""`. They used to be an
   error or to end up as another property.
 - Precompiled headers no longer fail the include check on Windows with Ninja (#147), and neither do the

@@ -24,11 +24,42 @@ function(_targets_probe_python out candidate)
   endif()
 endfunction()
 
+# Report the folders of the Pythons that Windows knows, newest first. The installer of python.org leaves
+# PATH alone unless it is told otherwise. And vcpkg builds ports with a PATH that has nothing of what is
+# installed for one user.
+function(_targets_installed_pythons out)
+  set(dirs "")
+  foreach(step RANGE 22)
+    math(EXPR minor "30 - ${step}")
+    foreach(kind "" -arm64 -32)
+      foreach(hive HKEY_CURRENT_USER HKEY_LOCAL_MACHINE)
+        get_filename_component(dir
+          "[${hive}\\Software\\Python\\PythonCore\\3.${minor}${kind}\\InstallPath]" ABSOLUTE)
+        if(EXISTS "${dir}/python.exe")
+          list(APPEND dirs "${dir}")
+        endif()
+      endforeach()
+    endforeach()
+  endforeach()
+  set(${out} "${dirs}" PARENT_SCOPE)
+endfunction()
+
+# Report the interpreter behind the first of these folders that has one. Those of the Store do not count.
+function(_targets_first_python out)
+  set(python "")
+  foreach(dir IN LISTS ARGN)
+    if(NOT python AND NOT dir MATCHES "/WindowsApps(/|$)" AND EXISTS "${dir}/python.exe")
+      _targets_probe_python(python "${dir}/python.exe")
+    endif()
+  endforeach()
+  set(${out} "${python}" PARENT_SCOPE)
+endfunction()
+
 # Find the Python that runs this package's checks and generators, and report its path in out.
 #
-# TARGETS_PYTHON is the interpreter that the project chose, or else the first on PATH. The
-# project's own scripts run with it. The scripts of this package need nothing but the standard
-# library, so they skip whatever stands in front of the interpreter: virtual environments,
+# TARGETS_PYTHON is the interpreter that the project chose, or else the first on PATH, or else one that
+# Windows knows. The project's own scripts run with it. The scripts of this package need nothing but the
+# standard library, so they skip whatever stands in front of the interpreter: virtual environments,
 # version managers and the Microsoft Store each start one more process for every compile.
 #
 # With OPTIONAL, out is empty if there is none.
@@ -45,12 +76,15 @@ function(_targets_python out)
   if(CMAKE_HOST_WIN32 AND (NOT TARGETS_PYTHON OR TARGETS_PYTHON MATCHES "[/\\]WindowsApps[/\\]"))
     # The Store comes first on PATH, with a slow interpreter or none. Prefer any other.
     file(TO_CMAKE_PATH "$ENV{PATH}" dirs)
-    foreach(dir IN LISTS dirs)
-      if(NOT python AND NOT dir MATCHES "/WindowsApps(/|$)" AND EXISTS "${dir}/python.exe")
-        _targets_probe_python(python "${dir}/python.exe")
-      endif()
-    endforeach()
+    _targets_first_python(python ${dirs})
+    if(NOT python)
+      _targets_installed_pythons(dirs)
+      _targets_first_python(python ${dirs})
+    endif()
     _targets_probe_python(store "${TARGETS_PYTHON}")
+    if(NOT python AND NOT store)
+      _targets_probe_python(python "$ENV{LOCALAPPDATA}/Microsoft/WindowsApps/python.exe")
+    endif()
     if(python AND NOT store)
       set(TARGETS_PYTHON "${python}" CACHE FILEPATH "${doc}" FORCE)
     endif()

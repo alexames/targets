@@ -1580,9 +1580,12 @@ add_test(NAME gtest_discovery COMMAND "${CMAKE_COMMAND}" "-Drepo=${PROJECT_SOURC
   "-DCMAKE_CTEST_COMMAND=${CMAKE_CTEST_COMMAND}" "-Dwork=${CMAKE_CURRENT_BINARY_DIR}/gtest_discovery"
   -P "${CMAKE_CURRENT_LIST_DIR}/integration/gtest_discovery/run.cmake")
 
-# The documentation: links, signatures and calls, and the complete examples.
 include("${PROJECT_SOURCE_DIR}/cmake/core/python.cmake")
 _targets_python(python)
+add_test(NAME unit_python COMMAND "${CMAKE_COMMAND}" "-Dpython=${python}"
+  "-Dwork=${CMAKE_CURRENT_BINARY_DIR}/unit_python" -P "${CMAKE_CURRENT_LIST_DIR}/unit/test_python.cmake")
+
+# The documentation: links, signatures and calls, and the complete examples.
 add_test(NAME documentation COMMAND "${python}" -B -m unittest discover -s "${CMAKE_CURRENT_LIST_DIR}/published")
 set_tests_properties(documentation PROPERTIES ENVIRONMENT "CMAKE_COMMAND=${CMAKE_COMMAND}")
 add_test(NAME published_examples COMMAND "${CMAKE_COMMAND}" "-Dpython=${python}"

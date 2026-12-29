@@ -1346,7 +1346,9 @@ a function of the project, and files that git ignores or has not checked out, su
 ## Requirements
 
 - **CMake 3.20.** The generator for Visual Studio 2022 needs 3.21.
-- **Python 3.8** for the build. Set `TARGETS_PYTHON` to use another one than CMake finds.
+- **Python 3.8** for the build. On Windows, it does not have to be on `PATH`. Set `TARGETS_PYTHON` to use
+  another one than CMake finds. A vcpkg port that should build on computers without Python gets one from
+  `vcpkg_find_acquire_program(PYTHON3)`, for the option `-DTARGETS_PYTHON=${PYTHON3}`.
 - **A C++ compiler**: MSVC, GCC, Clang or Apple Clang.
 - For some rules: Google Test, Catch2 or doctest for `cpp_test()`, and FlatBuffers, Protobuf or gRPC
   for schemas.
