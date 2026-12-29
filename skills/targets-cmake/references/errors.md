@@ -36,6 +36,7 @@ The build checks each `#include` of a project file, see `INCLUDE_CHECKS` in
 | `Directory does not exist` | The part of the label between project and target has to be a directory below `SOURCE_ROOT`. |
 | `Circular dependency detected` | Two directories depend on each other. Move what both need into a third one, or everything into one. |
 | `which makes files and no library` | A `genrule()` is under `DEPENDENCIES`. List it under `SOURCES` or `DATA`. |
+| `This build loads two versions of Targets` | Projects that are embedded in others bring their own copies. Use the same version in all of them. |
 | `testing is not enabled in` ... | Add `TESTING` to `targets_configure()`. |
 | `Targets never downloads test frameworks` | Provide Google Test as a package, for example in `vcpkg.json`, or choose another `FRAMEWORK`. |
 | `is declared already and does not get these settings` | Call `targets_configure()` before the first rule. |
@@ -70,5 +71,6 @@ The build checks each `#include` of a project file, see `INCLUDE_CHECKS` in
 | --- | --- |
 | `generator ignores compiler launchers` | Visual Studio and Xcode cannot use ccache. Configure with `-G Ninja`. |
 | `no compiler cache was found on PATH` | Install ccache or sccache, and configure again. |
+| `are not cached, because they use C++ modules` | ccache does not notice a change of an imported module. Keep the modules in a target of their own that few others link. |
 | ccache reports misses in a second checkout | Its build directory has to be in the same place relative to the sources, such as `build` in both. |
 | A `genrule()` runs in each new checkout | Add `CACHEABLE` if its result depends only on its inputs. |

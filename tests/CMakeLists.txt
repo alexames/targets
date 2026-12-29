@@ -1143,7 +1143,7 @@ if(TARGETS_TEST_NINJA)
     PASS_REGULAR_EXPRESSION "has[ \t\r\n]+no[ \t\r\n]+base[ \t\r\n]+directory[ \t\r\n]+setting"
     FAIL_REGULAR_EXPRESSION "CMake[ \t\r\n]+Error")
 
-  foreach(scenario versions layouts modes embedded former default_base_dir)
+  foreach(scenario versions namespace layouts modes embedded former default_base_dir)
     add_test(NAME compiler_cache_${scenario} COMMAND "${CMAKE_COMMAND}"
       -G Ninja "-DCMAKE_MAKE_PROGRAM=${TARGETS_TEST_NINJA}" -DSCENARIO=${scenario}
       -S "${CMAKE_CURRENT_LIST_DIR}/integration/compiler_cache"
@@ -1182,6 +1182,12 @@ foreach(variant "inside inside Debug OFF" "beside beside RelWithDebInfo OFF"
   set_tests_properties(compiler_cache_cross_checkout_${name} PROPERTIES
     SKIP_REGULAR_EXPRESSION "TARGETS_TEST_SKIP")
 endforeach()
+
+add_test(NAME compiler_cache_edits COMMAND "${CMAKE_COMMAND}" "-Drepo=${PROJECT_SOURCE_DIR}"
+  "-DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/compiler_cache_edits"
+  -DTEST_GENERATOR=Ninja "-DTEST_MAKE_PROGRAM=${TARGETS_TEST_NINJA}"
+  -P "${CMAKE_CURRENT_LIST_DIR}/integration/cache_edits/run.cmake")
+set_tests_properties(compiler_cache_edits PROPERTIES SKIP_REGULAR_EXPRESSION "TARGETS_TEST_SKIP")
 
 # The guard itself, against a real Visual Studio generator rather than a simulated one. The
 # outer generator is reused because it is the Visual Studio known to be installed.

@@ -30,8 +30,7 @@ function(assert_no_launcher CONTEXT)
 endfunction()
 
 # Assert that both launchers are exactly the arguments after CONTEXT, which names the scenario
-# in the diagnostic. <layout> stands for a namespace that depends on where the build tree is, seen
-# from the sources. Fails outright unless the generator runs launchers, so a scenario using
+# in the diagnostic. Fails outright unless the generator runs launchers, so a scenario using
 # this must select Ninja or a Makefile generator.
 function(assert_exact_launcher CONTEXT)
   if(NOT CMAKE_GENERATOR MATCHES "Makefiles|Ninja")
@@ -42,10 +41,6 @@ function(assert_exact_launcher CONTEXT)
   foreach(variable CMAKE_C_COMPILER_LAUNCHER CMAKE_CXX_COMPILER_LAUNCHER)
     set(launcher "${${variable}}")
     set(cached "$CACHE{${variable}}")
-    foreach(value launcher cached)
-      string(REGEX REPLACE "(NAMESPACE|namespace)=[0-9a-f]+(;|$)" "\\1=<layout>\\2" ${value}
-        "${${value}}")
-    endforeach()
     if(NOT launcher STREQUAL "${ARGN}" OR NOT cached STREQUAL "${ARGN}")
       message(FATAL_ERROR
         "${CONTEXT}: ${variable} is '${launcher}' and '${cached}' in the cache, "
@@ -63,17 +58,28 @@ function(assert_launcher CONTEXT PROGRAM BASE_DIR)
       "'${PROGRAM}'")
   endif()
   assert_exact_launcher("${CONTEXT}" "${CMAKE_COMMAND}" -E env "CCACHE_BASEDIR=${BASE_DIR}"
-    "CCACHE_NOHASHDIR=1" "CCACHE_NAMESPACE=<layout>" "${PROGRAM}")
+    "CCACHE_NOHASHDIR=1" "${PROGRAM}")
+endfunction()
+
+# Report the launcher for C++ that a REPRODUCIBLE target has.
+function(reproducible_launcher OUT)
+  if(NOT TARGET probe)
+    add_custom_target(probe)
+  endif()
+  set_target_properties(probe PROPERTIES CXX_COMPILER_LAUNCHER "${CMAKE_CXX_COMPILER_LAUNCHER}")
+  _targets_separate_cache_entries(probe)
+  get_target_property(launcher probe CXX_COMPILER_LAUNCHER)
+  set(${OUT} "${launcher}" PARENT_SCOPE)
 endfunction()
 
 # Write a program into the build tree that reports a ccache version, and return its path.
 function(write_ccache OUT DIR VERSION)
   if(CMAKE_HOST_WIN32)
     set(path "${CMAKE_CURRENT_BINARY_DIR}/${DIR}/ccache.bat")
-    file(WRITE "${path}" "@echo ccache version ${VERSION}\n")
+    file(WRITE "${path}" "@if not \"%1\" == \"--version\" exit /b 1\n@echo ccache version ${VERSION}\n")
   else()
     set(path "${CMAKE_CURRENT_BINARY_DIR}/${DIR}/ccache")
-    file(WRITE "${path}" "#!/bin/sh\necho ccache version ${VERSION}\n")
+    file(WRITE "${path}" "#!/bin/sh\n[ \"$1\" = --version ] && echo ccache version ${VERSION}\n")
     file(CHMOD "${path}" PERMISSIONS OWNER_READ OWNER_WRITE OWNER_EXECUTE)
   endif()
   set(${OUT} "${path}" PARENT_SCOPE)
@@ -127,8 +133,7 @@ elseif(SCENARIO STREQUAL "base_dir")
   write_ccache(program bin 4.14)
   set(_targets_compiler_cache_ccache_sccache "${program}" CACHE FILEPATH "" FORCE)
   targets_configure(COMPILER_CACHE AUTO CACHE_BASE_DIR ..)
-  assert_exact_launcher("CACHE_BASE_DIR" "${program}" "base_dir=${outer_dir}" "hash_dir=false"
-    "namespace=<layout>")
+  assert_exact_launcher("CACHE_BASE_DIR" "${program}" "base_dir=${outer_dir}" "hash_dir=false")
 
 elseif(SCENARIO STREQUAL "base_dir_case_normalized")
   # The case trap documented on targets_enable_compiler_cache(): an upper-cased path opens
@@ -174,43 +179,102 @@ elseif(SCENARIO STREQUAL "sccache_warning")
 
 elseif(SCENARIO STREQUAL "versions")
   # ccache takes settings as arguments from 4.8 on. With MSVC, 4.12.2 up to 4.14 mixes up the
-  # headers of checkouts that share a base directory, so each build tree keeps to itself. The
-  # directories in the options of REPRODUCIBLE must not count, and with MSVC ccache does not know that.
-  foreach(compiler MSVC other)
+  # headers of checkouts that share a base directory, so each build tree keeps to itself, and only the
+  # depend mode finds every header up to 4.14.3. A REPRODUCIBLE target shares its entries with
+  # checkouts of the same layout. The directories in its options must not count, and with MSVC ccache
+  # does not know that.
+  foreach(compiler MSVC GNU)
+    set(CMAKE_CXX_COMPILER_ID ${compiler})
     set(MSVC OFF)
-    set(old_ignored "")
     set(ignored "")
     if(compiler STREQUAL "MSVC")
       set(MSVC ON)
-      set(old_ignored "CCACHE_IGNOREOPTIONS=-pathmap:*")
       set(ignored "ignore_options=-pathmap:*")
     endif()
-    foreach(version 3.7.12 4.7.5 4.8 4.9.1 4.12.1 4.12.2 4.13.6 4.14 4.14.1 5.0)
+    foreach(version 3.7.12 4.7.5 4.8 4.9.1 4.12.1 4.12.2 4.13.6 4.14 4.14.3 4.14.4 5.0)
       write_ccache(program "${compiler}/${version}" ${version})
       targets_enable_compiler_cache(PROGRAM "${program}" BASE_DIR "${CMAKE_SOURCE_DIR}")
+      set(depend "")
+      if(MSVC AND version VERSION_LESS 4.14.4)
+        set(depend "depend_mode=true")
+      endif()
       if(version VERSION_LESS 4.8)
+        string(REPLACE "ignore_options" "CCACHE_IGNOREOPTIONS" old_ignored "${ignored}")
+        string(REPLACE "depend_mode=true" "CCACHE_DEPEND=1" depend "${depend}")
         set(expected "${CMAKE_COMMAND}" -E env "CCACHE_BASEDIR=${CMAKE_SOURCE_DIR}"
-          "CCACHE_NOHASHDIR=1" ${old_ignored} "CCACHE_NAMESPACE=<layout>" "${program}")
+          "CCACHE_NOHASHDIR=1" ${depend})
+        set(reproducible ${expected} ${old_ignored} "CCACHE_NAMESPACE=<layout>" "${program}")
+        list(APPEND expected "${program}")
       elseif(MSVC AND version MATCHES "^4[.]1(2[.]2|3)")
-        set(expected "${program}" "hash_dir=false" "namespace=${CMAKE_BINARY_DIR}" ${ignored})
+        set(expected "${program}" "hash_dir=false" "namespace=${CMAKE_BINARY_DIR}" ${depend})
+        set(reproducible ${expected} ${ignored})
       else()
-        set(expected "${program}" "base_dir=${CMAKE_SOURCE_DIR}" "hash_dir=false"
-          "namespace=<layout>" ${ignored})
+        set(expected "${program}" "base_dir=${CMAKE_SOURCE_DIR}" "hash_dir=false" ${depend})
+        set(reproducible ${expected} ${ignored} "namespace=<layout>")
       endif()
       assert_exact_launcher("ccache ${version} with ${compiler}" ${expected})
+      reproducible_launcher(launcher)
+      string(REGEX REPLACE "(NAMESPACE|namespace)=[0-9a-f]+(;|$)" "\\1=<layout>\\2" launcher
+        "${launcher}")
+      if(NOT launcher STREQUAL reproducible)
+        message(FATAL_ERROR "REPRODUCIBLE, ccache ${version} with ${compiler}: ${launcher}, "
+          "expected ${reproducible}")
+      endif()
     endforeach()
   endforeach()
 
+  # The depend mode has to know how the messages about headers begin.
+  set(CMAKE_CXX_COMPILER_ID MSVC)
+  set(CMAKE_CXX_CL_SHOWINCLUDES_PREFIX "Hinweis: Einlesen der Datei:  ")
+  foreach(version 4.7.5 4.14.1)
+    write_ccache(program "german/${version}" ${version})
+    targets_enable_compiler_cache(PROGRAM "${program}")
+    if(NOT CMAKE_CXX_COMPILER_LAUNCHER MATCHES
+       "(DEPEND=1|depend_mode=true);(CCACHE_MSVC_DEP_PREFIX|msvc_dep_prefix)=Hinweis: Einlesen der Datei:(;|$)")
+      message(FATAL_ERROR "ccache ${version} for German messages: ${CMAKE_CXX_COMPILER_LAUNCHER}")
+    endif()
+  endforeach()
+  set(CMAKE_CXX_CL_SHOWINCLUDES_PREFIX "Nota: inclusión del archivo:  ")
+  write_ccache(program "spanish/4.14.4" 4.14.4)
+  targets_enable_compiler_cache(PROGRAM "${program}" BASE_DIR "${CMAKE_SOURCE_DIR}")
+  assert_exact_launcher("ccache 4.14.4 for Spanish messages" "${program}"
+    "base_dir=${CMAKE_SOURCE_DIR}" "hash_dir=false")
+  write_ccache(program "spanish/4.14.1" 4.14.1)
+  targets_enable_compiler_cache(PROGRAM "${program}")
+  assert_no_launcher("ccache 4.14.1 for Spanish messages")
+
+elseif(SCENARIO STREQUAL "namespace")
+  # A namespace of the user keeps objects apart, for example those of releases. ccache reads it from
+  # the environment or a file, unless its command line has another.
+  if(CMAKE_HOST_WIN32)
+    set(program "${CMAKE_CURRENT_BINARY_DIR}/bin/ccache.bat")
+    file(WRITE "${program}"
+      "@if \"%1\" == \"--version\" (echo ccache version 4.14.4) else (echo %1 %2: release)\n")
+  else()
+    set(program "${CMAKE_CURRENT_BINARY_DIR}/bin/ccache")
+    file(WRITE "${program}"
+      "#!/bin/sh\nif [ $1 = --version ]; then echo ccache version 4.14.4; else echo \"$1 $2: release\"; fi\n")
+    file(CHMOD "${program}" PERMISSIONS OWNER_READ OWNER_WRITE OWNER_EXECUTE)
+  endif()
+  targets_enable_compiler_cache(PROGRAM "${program}")
+  assert_exact_launcher("namespace" "${program}" "base_dir=${default_base_dir}" "hash_dir=false")
+  reproducible_launcher(launcher)
+  if(NOT launcher MATCHES ";namespace=--get-config namespace: release/[0-9a-f]+$")
+    message(FATAL_ERROR "namespace: REPRODUCIBLE has the launcher ${launcher}")
+  endif()
+
 elseif(SCENARIO STREQUAL "layouts")
-  # Checkouts share their entries if they have their build trees at the same place. An object of a
-  # library that is built by itself names its files in another way than one of a project around it.
-  write_ccache(program bin 4.14)
+  # Checkouts share the entries of REPRODUCIBLE targets if they have their build trees at the same
+  # place. An object of a library that is built by itself names its files in another way than one of a
+  # project around it.
+  write_ccache(program bin 4.14.4)
+  targets_enable_compiler_cache(PROGRAM "${program}")
   function(namespace_of out source binary)
     set(CMAKE_SOURCE_DIR "/work/${source}")
     set(CMAKE_BINARY_DIR "/work/${binary}")
-    targets_enable_compiler_cache(PROGRAM "${program}")
-    if(NOT CMAKE_CXX_COMPILER_LAUNCHER MATCHES "namespace=([0-9a-f]+)")
-      message(FATAL_ERROR "layouts: ${CMAKE_CXX_COMPILER_LAUNCHER}")
+    reproducible_launcher(launcher)
+    if(NOT launcher MATCHES "namespace=([0-9a-f]+)")
+      message(FATAL_ERROR "layouts: ${launcher}")
     endif()
     set(${out} "${CMAKE_MATCH_1}" PARENT_SCOPE)
   endfunction()
@@ -240,7 +304,7 @@ elseif(SCENARIO STREQUAL "former")
         "-DCMAKE_MAKE_PROGRAM=${CMAKE_MAKE_PROGRAM}" -DSCENARIO=former -Dstep=${step}
         -S "${CMAKE_CURRENT_LIST_DIR}" -B "${CMAKE_BINARY_DIR}/tree"
         RESULT_VARIABLE result OUTPUT_VARIABLE printed ERROR_VARIABLE printed)
-      if(result OR (step STREQUAL "first" AND NOT printed MATCHES "namespace="))
+      if(result OR (step STREQUAL "first" AND NOT printed MATCHES "hash_dir="))
         message(FATAL_ERROR "former, ${step} step: ${printed}")
       endif()
     endforeach()

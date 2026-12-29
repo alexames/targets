@@ -94,23 +94,55 @@ if(CMAKE_HOST_WIN32)
   check(SOURCE C:/w/p BUILD B:/ BASE C:/w/p FILES C:/w/p/src/a.cpp=./src/a.cpp B:/gen/a.h=gen/a.h)
 endif()
 
-# The build directory without a slash is also the beginning of names beside it.
-file(REMOVE_RECURSE "${work}")
-file(WRITE "${work}/p [1]/build_info.cpp" "")
-file(WRITE "${work}/p [1]/builder/part.cpp" "")
-file(WRITE "${work}/p [1]/build2/CMakeCache.txt" "")
-set(CMAKE_SOURCE_DIR "${work}/p [1]")
-set(CMAKE_BINARY_DIR "${work}/p [1]/build")
-_targets_path_names(names "${CMAKE_BINARY_DIR}")
-_targets_name_build_directory(names)
-foreach(pair build=. build/a.h=a.h build_info.cpp=./build_info.cpp builder/part.cpp=./builder/part.cpp)
-  string(REGEX MATCH "^(.*)=(.*)$" match "${pair}")
-  set(expected "${CMAKE_MATCH_2}")
-  _targets_name_path(name "${CMAKE_SOURCE_DIR}/${CMAKE_MATCH_1}" "${names}")
-  if(NOT name STREQUAL expected)
-    message(SEND_ERROR "${pair} gets the name ${name}. The names are ${names}")
+# Check the names that a compiler gives with all options. The paths in ODD need one of their own: the
+# build directory without a slash is the beginning of names beside it, too, and a directory can have
+# more than one spelling.
+function(check_options compiler)
+  cmake_parse_arguments(PARSE_ARGV 1 c "" "SOURCE;BUILD" "ODD;FILES")
+  set(CMAKE_SOURCE_DIR "${c_SOURCE}")
+  set(CMAKE_BINARY_DIR "${c_BUILD}")
+  _targets_path_maps(maps ${compiler} "${c_BUILD}" "${c_ODD}")
+  if(compiler STREQUAL "MSVC")
+    list(TRANSFORM maps REPLACE "\\\\\\\\" "/")
+    list(TRANSFORM maps REPLACE "^SHELL:\"-pathmap:(.*)\"$" "\\1")
+  else()
+    list(TRANSFORM maps REPLACE "^-ffile-prefix-map=" "")
+    list(REVERSE maps)
   endif()
+  foreach(file IN LISTS c_FILES)
+    string(REGEX MATCH "^(.*)=(.*)$" match "${file}")
+    set(path "${CMAKE_MATCH_1}")
+    set(expected "${CMAKE_MATCH_2}")
+    set(name "${path}")
+    foreach(map IN LISTS maps)
+      string(REGEX MATCH "^(.*)=(.*)$" match "${map}")
+      string(LENGTH "${CMAKE_MATCH_1}" length)
+      string(FIND "${path}" "${CMAKE_MATCH_1}" index)
+      if(index EQUAL 0)
+        string(SUBSTRING "${path}" ${length} -1 name)
+        string(PREPEND name "${CMAKE_MATCH_2}")
+        break()
+      endif()
+    endforeach()
+    if(NOT name STREQUAL expected)
+      message(SEND_ERROR "${compiler} gives ${path} the name ${name}, not ${expected}: ${maps}")
+    endif()
+  endforeach()
+endfunction()
+foreach(compiler GNU Clang MSVC)
+  check_options(${compiler} SOURCE "${w}/p (1)" BUILD "${w}/p (1)/build"
+    ODD "${w}/p (1)/build_info.h" "${w}/p (1)/builder" "${w}/p (1)/src/../one/"
+      "${w}/p (1)/build/./gen/" "${w}/p (1)/../ext/"
+    FILES "${w}/p (1)/build_info.h=./build_info.h" "${w}/p (1)/builder/a.cpp=./builder/a.cpp"
+      "${w}/p (1)/src/../one/a.h=./one/a.h" "${w}/p (1)/src/a.cpp=./src/a.cpp"
+      "${w}/p (1)/build/gen/a.h=gen/a.h" "${w}/p (1)/build/./gen/a.h=gen/a.h")
+  check_options(${compiler} SOURCE "${w}/p-src" BUILD "${w}/p"
+    ODD "${w}/p-src" "${w}/p-deps" "${w}/p-src/a/../b/"
+    FILES "${w}/p-src/a.cpp=./a.cpp" "${w}/p-deps/a.h=../p-deps/a.h" "${w}/p-src/a/../b/a.h=./b/a.h"
+      "${w}/p/gen/a.h=gen/a.h")
 endforeach()
-if("${names}" MATCHES "build2")
-  message(SEND_ERROR "Another build directory changes the options: ${names}")
-endif()
+# GCC and Clang name the directory where they run, and the GNU assembler that of the file.
+foreach(compiler GNU Clang)
+  check_options(${compiler} SOURCE ${w}/p BUILD ${w}/p/build FILES ${w}/p/build=.)
+endforeach()
+check_options(GNU SOURCE ${w}/p-src BUILD ${w}/p ODD ${w}/p-src FILES ${w}/p-src=. ${w}/p=.)

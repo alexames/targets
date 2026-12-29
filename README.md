@@ -78,7 +78,8 @@ include(Targets)
 ```
 
 After `FetchContent_MakeAvailable(targets)`, write `include("${targets_SOURCE_DIR}/cmake/Targets.cmake")`.
-This also works if another project in the build has fetched Targets before.
+This also works if another project in the build has fetched Targets before. If the build has several
+copies of Targets, they have to be the same version.
 
 ## Set up a project
 

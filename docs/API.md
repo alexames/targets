@@ -608,14 +608,23 @@ It fills `CMAKE_C_COMPILER_LAUNCHER` and `CMAKE_CXX_COMPILER_LAUNCHER`, which CM
 target when the target is created. So call it **before** the rules, in the top-level `CMakeLists.txt`.
 
 **Sharing between checkouts.** The launcher carries the settings, so a fresh checkout needs no
-setup: `ccache base_dir=<dir> hash_dir=false ...`, or the same through `cmake -E env` for ccache
+setup: `ccache base_dir=<dir> hash_dir=false`, or the same through `cmake -E env` for ccache
 before 4.8. Two checkouts share entries when each has its build directory in the same place relative
 to its sources, such as `build/` inside each. A debug build served from the cache can name the
-directory of the compile that filled it.
+directory of the compile that filled it. Your own configuration of ccache counts for everything else,
+such as the size of the cache or a namespace.
+
+With MSVC, the launcher also has `depend_mode=true` for ccache before 4.14.4. Without it, these versions
+give an old object after some edits of a header: one with an indented `#include`, or one that is
+precompiled.
 
 **When compiles are not cached**, a warning says so, and the variable `TARGETS_COMPILER_CACHE` is empty.
 Otherwise it holds the path of the program. This happens when no program is found, and with Visual
-Studio and Xcode, which ignore compiler launchers. Use Ninja there.
+Studio and Xcode, which ignore compiler launchers. Use Ninja there. It also happens with ccache before
+4.14.4 if the messages of cl have letters beyond ASCII, as in Japanese.
+
+Files of a target that uses [C++ modules](#c-modules) are never cached, because ccache does not notice a
+change of the modules that they import. A message lists these targets.
 
 `cmake -DTARGETS_COMPILER_CACHE=OFF` compiles without the cache in one build directory, whatever the
 project asks for. `AUTO` and `REQUIRED` turn it on.
@@ -849,6 +858,8 @@ arguments for one target, or for all of a project with [`targets_configure()`](#
 - MSVC has only the address sanitizer. It does not work with the runtime checks of Debug builds, so
   use RelWithDebInfo. Such a program needs a DLL of the compiler, so start it from a developer command
   prompt. Other sanitizers are left out with a warning.
+- `COPTS` come after these options, so they can make an exception, such as `-Wno-unused-parameter`.
+- The options are for C, C++ and Objective-C. Files for an assembler do not get them.
 - With GCC and Clang, a library with `SANITIZERS` gives the option for the linker to everything that
   links it.
 - `LTO` is left out with a warning if the compiler does not support it.
@@ -884,7 +895,8 @@ set_target_properties(Widgets PROPERTIES CXX_SCAN_FOR_MODULES ON)
 ```
 
 `targets_configure(SCAN_FOR_MODULES)` does this for a project, and `CMAKE_CXX_SCAN_FOR_MODULES`
-works as CMake documents it.
+works as CMake documents it. A target with modules, and one that links a library with public modules,
+compiles without the [compiler cache](#targets_enable_compiler_cache).
 
 ### Reproducible builds
 
@@ -897,7 +909,7 @@ every configuration except Debug.
   objects (`/Z7`), and archives and links with `/Brepro`, without incremental linking.
 - GCC and Clang compile with `-ffile-prefix-map` and warn about `__DATE__` and `__TIME__`, as MSVC
   does. Archives carry no times or user ids, and build-tree run paths are relative.
-- This applies to C, C++, Objective-C and assembler, except for that of MASM.
+- This applies to C, C++, Objective-C and assembler, but not to MASM and NASM.
 
 `__FILE__` and debug information have short paths: `./src/a.cpp` for a file of the source tree, and
 `generated/a.h` for one of the build tree. MSVC writes backslashes, and `__FILE__` of Clang is
@@ -906,7 +918,8 @@ such as `../shared/a.h`.
 
 **Debugging such a program.** Start the debugger at the top of the source tree, or tell it where that is.
 In gdb, this is `set substitute-path . /path/to/checkout`, and in lldb
-`settings set target.source-map . /path/to/checkout`.
+`settings set target.source-map . /path/to/checkout`. For files that the build made, gdb also needs
+`directory /path/to/build`.
 
 - On Windows, a program or DLL names its `.pdb` file without a folder, so a debugger looks for the file
   beside it. For a DLL that was copied beside a program, add the folder where the build makes the DLL to
@@ -923,7 +936,9 @@ These files still depend on the folder, on the time or on the computer:
 | `PRECOMPILE_HEADERS` | The precompiled header, and with MSVC also objects, static libraries and import libraries. |
 | `UNITY_BUILD`, before CMake 4.0 | Objects and static libraries with MSVC. Debug information with Clang. |
 | MSVC | `.pdb` files. Objects and static libraries with debug information, between a build with a compiler cache and one without. With the NMake generator everything, if the path of a folder has a space. |
-| MASM | Objects and static libraries |
+| MASM and NASM | Objects and static libraries. With NASM on Linux and macOS, also programs. |
+| A library that no rule made, such as one of `FetchContent` | The library. With debug information or `__FILE__`, also the programs that link it. |
+| A `=` in the path of a folder | Everything |
 | A shared library that is ready-made in the source tree | On Linux and macOS, the programs that link it, in the build directory. Installed ones are the same. |
 | `DATA $<TARGET_FILE:Tool>`, if `Tool` links shared libraries of the build | On Linux and macOS, `Tool` in the build directory. Installed ones are the same. |
 | macOS | Static libraries, which hold the ids of the user who made them. |

@@ -78,7 +78,9 @@ function(_targets_apply_toolchain_hygiene)
   set(multi_value_args SANITIZERS)
   cmake_parse_arguments(PARSE_ARGV 0 h "" "${one_value_args}" "${multi_value_args}")
 
-  set(msvc "$<AND:$<CXX_COMPILER_ID:MSVC>,$<COMPILE_LANGUAGE:C,CXX>>")  # Not for MASM
+  # Assemblers have options of their own.
+  set(msvc "$<AND:$<CXX_COMPILER_ID:MSVC>,$<COMPILE_LANGUAGE:C,CXX>>")
+  set(gnu "$<AND:$<CXX_COMPILER_ID:GNU,Clang,AppleClang>,$<COMPILE_LANGUAGE:C,CXX,OBJC,OBJCXX>>")
 
   # --- Warning level ---------------------------------------------------------------------
   # Flags are gated per-compiler with generator expressions so MSVC-only and GCC/Clang-only
@@ -87,20 +89,20 @@ function(_targets_apply_toolchain_hygiene)
   if(h_WARNINGS STREQUAL "strict")
     target_compile_options(${h_TARGET} PRIVATE
       "$<${msvc}:/W4>"
-      "$<$<CXX_COMPILER_ID:GNU,Clang,AppleClang>:-Wall>"
-      "$<$<CXX_COMPILER_ID:GNU,Clang,AppleClang>:-Wextra>"
-      "$<$<CXX_COMPILER_ID:GNU,Clang,AppleClang>:-Wpedantic>")
+      "$<${gnu}:-Wall>"
+      "$<${gnu}:-Wextra>"
+      "$<${gnu}:-Wpedantic>")
   elseif(h_WARNINGS STREQUAL "off")
     target_compile_options(${h_TARGET} PRIVATE
       "$<${msvc}:/W0>"
-      "$<$<CXX_COMPILER_ID:GNU,Clang,AppleClang>:-w>")
+      "$<${gnu}:-w>")
   endif()
 
   # --- Warnings as errors ----------------------------------------------------------------
   if(h_WERROR)
     target_compile_options(${h_TARGET} PRIVATE
       "$<${msvc}:/WX>"
-      "$<$<CXX_COMPILER_ID:GNU,Clang,AppleClang>:-Werror>")
+      "$<${gnu}:-Werror>")
   elseif(DEFINED h_WERROR)
     set_property(TARGET ${h_TARGET} PROPERTY COMPILE_WARNING_AS_ERROR OFF)
   endif()
@@ -113,8 +115,8 @@ function(_targets_apply_toolchain_hygiene)
   if(h_SANITIZERS)
     string(REPLACE ";" "," _san_csv "${h_SANITIZERS}")
     target_compile_options(${h_TARGET} PRIVATE
-      "$<$<CXX_COMPILER_ID:GNU,Clang,AppleClang>:-fsanitize=${_san_csv}>"
-      "$<$<CXX_COMPILER_ID:GNU,Clang,AppleClang>:-fno-omit-frame-pointer>")
+      "$<${gnu}:-fsanitize=${_san_csv}>"
+      "$<${gnu}:-fno-omit-frame-pointer>")
     # What links a library needs the runtime as well. CMake does not link a static library, so
     # the program that uses it is the only one to bring that.
     set(scope PUBLIC)
@@ -142,20 +144,18 @@ function(_targets_apply_toolchain_hygiene)
     # non-Debug configurations (see above). CMAKE_CXX_COMPILER_ID is known at configure time,
     # so these diagnostics fire only for an actual MSVC build.
     if(CMAKE_CXX_COMPILER_ID MATCHES "MSVC")
-      set(_unsupported "")
-      foreach(_san IN LISTS h_SANITIZERS)
-        if(NOT _san STREQUAL "address")
-          list(APPEND _unsupported "${_san}")
-        endif()
-      endforeach()
+      _targets_property(reported GLOBAL PROPERTY _targets_reported_sanitizers)
+      set_property(GLOBAL APPEND PROPERTY _targets_reported_sanitizers ${h_SANITIZERS})
+      set(_unsupported ${h_SANITIZERS})
+      list(REMOVE_ITEM _unsupported address ${reported})
       if(_unsupported)
         string(REPLACE ";" ", " _unsupported "${_unsupported}")
         message(WARNING
           "${h_CONTEXT} requested sanitizer(s) MSVC does not support: "
           "${_unsupported}. MSVC only provides AddressSanitizer (/fsanitize=address); the "
-          "unsupported sanitizer(s) were skipped.")
+          "unsupported sanitizer(s) are skipped, also for every other target.")
       endif()
-      if("address" IN_LIST h_SANITIZERS)
+      if("address" IN_LIST h_SANITIZERS AND NOT "address" IN_LIST reported)
         message(STATUS
           "${h_CONTEXT} enables MSVC AddressSanitizer for non-Debug "
           "configurations only; Debug is skipped because its runtime checks (/RTC1) are "
@@ -279,68 +279,153 @@ function(_targets_name_path out path names)
   set(${out} "${path}" PARENT_SCOPE)
 endfunction()
 
-# Add the build directory itself to a list of names, as a dot. That also fits a path that only
-# begins like it, such as build_info.cpp beside build, so whatever is there needs a name as well.
-# Another build directory does not, and would add an option whenever somebody makes one.
-function(_targets_name_build_directory LIST_VAR)
-  set(names "${${LIST_VAR}}")
-  string(REGEX REPLACE "([][*?])" "[\\1]" pattern "${CMAKE_BINARY_DIR}")
-  file(GLOB others LIST_DIRECTORIES TRUE "${pattern}?*")
-  foreach(other IN LISTS others)
-    if(NOT EXISTS "${other}/CMakeCache.txt")
-      _targets_name_path(name "${other}" "${${LIST_VAR}}")
-      list(APPEND names "${other}=${name}")
+# Report the options that take the directories of this build out of what the compiler writes
+# (REPRODUCIBLE). COMPILER is its CMAKE_CXX_COMPILER_ID, and WORK the directory where it runs. The paths
+# in ODD need names of their own.
+function(_targets_path_maps OUT_VAR COMPILER WORK ODD)
+  _targets_path_names(known "${WORK}")
+  set(names "${known}")
+  if(NOT "${COMPILER}" STREQUAL "MSVC")
+    # The debug information names the directory where the compiler runs. The path that the system
+    # gives for it has no symbolic links.
+    if("${WORK}" STREQUAL CMAKE_BINARY_DIR)
+      list(APPEND names "${CMAKE_BINARY_DIR}=.")
+    endif()
+    if("${COMPILER}" STREQUAL "GNU")
+      list(APPEND names "${CMAKE_SOURCE_DIR}=.")
+    endif()
+    get_filename_component(real "${CMAKE_BINARY_DIR}" REALPATH)
+    if(NOT real STREQUAL CMAKE_BINARY_DIR)
+      _targets_way(way "${WORK}" "${CMAKE_BINARY_DIR}")
+      list(APPEND names "${real}/=${way}")
+      if("${WORK}" STREQUAL CMAKE_BINARY_DIR)
+        list(APPEND names "${real}=.")
+      endif()
+    endif()
+  endif()
+  foreach(path IN LISTS ODD)
+    cmake_path(NORMAL_PATH path OUTPUT_VARIABLE plain)
+    _targets_name_path(name "${plain}" "${known}")
+    string(FIND ";${names}" ";${path}=" index)
+    if(index EQUAL -1 AND NOT name STREQUAL plain)
+      list(APPEND names "${path}=${name}")
     endif()
   endforeach()
-  set(${LIST_VAR} "${names}" "${CMAKE_BINARY_DIR}=." PARENT_SCOPE)
-endfunction()
 
-# Report the options that take the directories of this build out of what the compiler writes
-# (REPRODUCIBLE), or nothing if it has no such options.
-function(_targets_path_maps OUT_VAR)
-  set(${OUT_VAR} "" PARENT_SCOPE)
-  set(work "${CMAKE_BINARY_DIR}")
-  if(CMAKE_GENERATOR MATCHES "Makefiles")
-    set(work "${CMAKE_CURRENT_BINARY_DIR}")
-  endif()
-  _targets_path_names(names "${work}")
-
-  if(CMAKE_CXX_COMPILER_ID STREQUAL "MSVC")
+  _targets_sort_names(names)
+  if("${COMPILER}" STREQUAL "MSVC")
     # The first map that fits counts. clang-tidy takes an option with a slash for a file.
     #
     # cl writes its paths with backslashes. An entry of a list cannot end with one, so each option is
     # a quoted text, in which two of them stand for one.
-    _targets_sort_names(names)
     list(TRANSFORM names PREPEND "SHELL:\"-pathmap:")
     list(TRANSFORM names APPEND "\"")
     list(TRANSFORM names REPLACE "/" "\\\\\\\\")
-    set(${OUT_VAR} "${names}" PARENT_SCOPE)
-  elseif(CMAKE_CXX_COMPILER_ID)
-    include(CheckCXXCompilerFlag)
-    check_cxx_compiler_flag(-ffile-prefix-map=/from=/to TARGETS_HAS_FILE_PREFIX_MAP)
-    if(TARGETS_HAS_FILE_PREFIX_MAP)
-      # The debug information names the directory where the compiler runs. The path that the system
-      # gives for it has no symbolic links.
-      if(work STREQUAL CMAKE_BINARY_DIR)
-        _targets_name_build_directory(names)
-      endif()
-      if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
-        list(APPEND names "${CMAKE_SOURCE_DIR}=.")
-      endif()
-      get_filename_component(real "${CMAKE_BINARY_DIR}" REALPATH)
-      if(NOT real STREQUAL CMAKE_BINARY_DIR)
-        _targets_way(way "${work}" "${CMAKE_BINARY_DIR}")
-        list(APPEND names "${real}/=${way}")
-        if(work STREQUAL CMAKE_BINARY_DIR)
-          list(APPEND names "${real}=.")
-        endif()
-      endif()
-      _targets_sort_names(names)
-      list(REVERSE names)  # The last map that fits counts.
-      list(TRANSFORM names PREPEND "-ffile-prefix-map=")
-      set(${OUT_VAR} "${names}" PARENT_SCOPE)
-    endif()
+  else()
+    list(REVERSE names)  # The last map that fits counts.
+    list(TRANSFORM names PREPEND "-ffile-prefix-map=")
   endif()
+  set(${OUT_VAR} "${names}" PARENT_SCOPE)
+endfunction()
+
+# Report the beginnings of paths that need a name of their own in the options of a REPRODUCIBLE
+# target.
+#
+# - The name of the build directory also fits what only begins like it, such as build_info.h beside
+#   build. Only code counts there, not the build.log or build.zip that somebody leaves.
+# - A compiler writes an include directory such as /checkout/src/../vendor with the dots, and a
+#   compiler cache without them.
+function(_targets_odd_paths OUT_VAR)
+  string(REGEX REPLACE "([][+.*()^$?|\\\\])" "\\\\\\1" binary "${CMAKE_BINARY_DIR}")
+  string(REGEX REPLACE "([][*?])" "[\\1]" pattern "${CMAKE_BINARY_DIR}")
+  file(GLOB beside "${pattern}?*.h" "${pattern}?*.h[hpx]*" "${pattern}?*.i[np][clp]")
+  _targets_property(dirs GLOBAL PROPERTY _targets_imported_roots)
+  _targets_all_targets(items)
+  foreach(item IN LISTS items)
+    foreach(key SOURCES INTERFACE_SOURCES)
+      _targets_property(files TARGET "${item}" PROPERTY ${key})
+      list(APPEND beside ${files})
+    endforeach()
+    foreach(key INCLUDE_DIRECTORIES INTERFACE_INCLUDE_DIRECTORIES
+        INTERFACE_SYSTEM_INCLUDE_DIRECTORIES)
+      _targets_property(roots TARGET "${item}" PROPERTY ${key})
+      list(APPEND dirs ${roots})
+    endforeach()
+  endforeach()
+  list(APPEND beside ${dirs})
+  list(FILTER beside INCLUDE REGEX "(^|:|,)${binary}[^/<>]")
+  list(FILTER dirs INCLUDE REGEX "/[.][.]?(/|,|>|$)")
+
+  set(odd "")
+  foreach(entry IN LISTS beside dirs)
+    _targets_expression_paths(paths "${entry}")
+    foreach(path IN LISTS paths)
+      if(path MATCHES "^(${binary}[^/]+)")
+        list(APPEND odd "${CMAKE_MATCH_1}")
+      endif()
+      if(path MATCHES "/[.][.]?(/|$)")
+        list(APPEND odd "${path}/")
+      endif()
+    endforeach()
+  endforeach()
+  list(REMOVE_DUPLICATES odd)
+  set(${OUT_VAR} "${odd}" PARENT_SCOPE)
+endfunction()
+
+# Finish the targets that are REPRODUCIBLE. This runs at the end, because the names of files depend on
+# the include directories of all libraries, and a target can get more properties after its rule.
+function(_targets_finish_reproducible)
+  set(shipped "$<NOT:$<CONFIG:Debug>>")
+  set(languages C,CXX,ASM,OBJC,OBJCXX)
+  _targets_property(items GLOBAL PROPERTY _targets_reproducible_items)
+  _targets_property(compiler GLOBAL PROPERTY _targets_mapping_compiler)
+  if(compiler)
+    _targets_odd_paths(odd)
+  endif()
+  if(compiler STREQUAL "MSVC")
+    set(languages C,CXX)
+  endif()
+  set(work "")
+  foreach(item IN LISTS items)
+    set(place "${CMAKE_BINARY_DIR}")
+    if(CMAKE_GENERATOR MATCHES "Makefiles")
+      _targets_property(place TARGET "${item}" PROPERTY BINARY_DIR)
+    endif()
+    if(compiler AND NOT place STREQUAL work)
+      set(work "${place}")
+      _targets_path_maps(maps "${compiler}" "${work}" "${odd}")
+      set(compile "")
+      set(link "")
+      foreach(map IN LISTS maps)
+        if(map STREQUAL "-ffile-prefix-map=${CMAKE_SOURCE_DIR}=.")
+          # The GNU assembler maps the directory of a file, without a slash at its end.
+          list(APPEND compile "$<$<AND:${shipped},$<COMPILE_LANGUAGE:ASM>>:${map}>")
+        else()
+          list(APPEND compile "$<$<AND:${shipped},$<COMPILE_LANGUAGE:${languages}>>:${map}>")
+          list(APPEND link "$<${shipped}:${map}>")
+        endif()
+      endforeach()
+    endif()
+    # A map that the project has itself comes before these.
+    if(compiler STREQUAL "MSVC")
+      target_compile_options("${item}" PRIVATE ${compile})
+    elseif(compiler)
+      target_compile_options("${item}" BEFORE PRIVATE ${compile})
+      if(compiler STREQUAL "GNU")
+        # With LTO, the linker writes the debug information.
+        target_link_options("${item}" BEFORE PRIVATE ${link})
+      endif()
+    endif()
+
+    # CMake looks for the way to a shared library from the folder of a bundle, and not from the one
+    # inside where the program is.
+    foreach(key MACOSX_BUNDLE BUNDLE FRAMEWORK)
+      _targets_property(bundle TARGET "${item}" PROPERTY ${key})
+      if(APPLE AND bundle)
+        set_property(TARGET "${item}" PROPERTY BUILD_RPATH_USE_ORIGIN OFF)
+      endif()
+    endforeach()
+  endforeach()
 endfunction()
 
 # Make the files that are built for TARGET depend on its inputs alone, and not on the time or the
@@ -351,13 +436,17 @@ endfunction()
 function(_targets_make_reproducible TARGET)
   set(shipped "$<NOT:$<CONFIG:Debug>>")
   set(languages C,CXX,ASM,OBJC,OBJCXX)
-  _targets_path_maps(maps)
-  # The GNU assembler maps the directory of a file, without a slash at its end.
-  set(assembler "-ffile-prefix-map=${CMAKE_SOURCE_DIR}=.")
+  set(maps_names FALSE)
   if(CMAKE_CXX_COMPILER_ID STREQUAL "MSVC")
+    set(maps_names TRUE)
     set(languages C,CXX)
     set(flags /experimental:deterministic)
   else()
+    if(CMAKE_CXX_COMPILER_ID)
+      include(CheckCXXCompilerFlag)
+      check_cxx_compiler_flag(-ffile-prefix-map=/from=/to TARGETS_HAS_FILE_PREFIX_MAP)
+      set(maps_names ${TARGETS_HAS_FILE_PREFIX_MAP})
+    endif()
     set(flags -Wdate-time)
     if(MSVC)
       list(APPEND flags /Brepro)
@@ -374,24 +463,16 @@ function(_targets_make_reproducible TARGET)
         list(JOIN gnu "," gnu)
         list(APPEND flags "$<$<NOT:$<OR:${gnu}>>:-fdebug-compilation-dir=.>")
       endif()
-    elseif(CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
-      # With LTO, the linker writes the debug information.
-      foreach(map IN LISTS maps)
-        if(NOT map STREQUAL assembler)
-          target_link_options(${TARGET} PRIVATE "$<${shipped}:${map}>")
-        endif()
-      endforeach()
     endif()
   endif()
-  list(APPEND flags ${maps})
   foreach(flag IN LISTS flags)
-    set(only ${languages})
-    if(flag STREQUAL assembler)
-      set(only ASM)
-    endif()
     target_compile_options(${TARGET} PRIVATE
-      "$<$<AND:${shipped},$<COMPILE_LANGUAGE:${only}>>:${flag}>")
+      "$<$<AND:${shipped},$<COMPILE_LANGUAGE:${languages}>>:${flag}>")
   endforeach()
+  set_property(GLOBAL APPEND PROPERTY _targets_reproducible_items "${TARGET}")
+  if(maps_names)
+    set_property(GLOBAL PROPERTY _targets_mapping_compiler "${CMAKE_CXX_COMPILER_ID}")
+  endif()
   if(MSVC)
     foreach(flag /Brepro /INCREMENTAL:NO)
       target_link_options(${TARGET} PRIVATE "$<${shipped}:${flag}>")
@@ -416,13 +497,14 @@ function(_targets_make_reproducible TARGET)
     include(CheckLinkerFlag)
     check_linker_flag(CXX "LINKER:-oso_prefix,/from/" TARGETS_HAS_OSO_PREFIX)
     if(TARGETS_HAS_OSO_PREFIX)
-      target_link_options(${TARGET} PRIVATE
-        "$<${shipped}:LINKER:-oso_prefix,${CMAKE_BINARY_DIR}/>")
+      get_filename_component(real "${CMAKE_BINARY_DIR}" REALPATH)  # The linker asks the system.
+      target_link_options(${TARGET} PRIVATE "$<${shipped}:LINKER:-oso_prefix,${real}/>")
     endif()
   endif()
   set_target_properties(${TARGET} PROPERTIES
     BUILD_RPATH_USE_ORIGIN ON
     UNITY_BUILD_RELOCATABLE ON)  # The files of UNITY_BUILD name the sources. Needs CMake 4.0.
+  _targets_separate_cache_entries(${TARGET})
   _targets_property(planned DIRECTORY PROPERTY _targets_reproducible_commands)
   if(NOT planned)
     set_property(DIRECTORY PROPERTY _targets_reproducible_commands TRUE)
@@ -456,7 +538,7 @@ function(_targets_reproducible_commands)
     endif()
   endif()
   if(prefix OR modifier)
-    foreach(language C CXX)
+    foreach(language C CXX OBJC OBJCXX)
       foreach(step IN LISTS steps)
         set(variable CMAKE_${language}_${step})
         set(command "${${variable}}")

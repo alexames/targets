@@ -1,3 +1,6 @@
-list(APPEND CMAKE_MODULE_PATH "${repo}/cmake")
+list(APPEND CMAKE_MODULE_PATH "${first}/cmake")
 include(Targets)
+if(COMMAND targets_enable_compiler_cache)
+  targets_enable_compiler_cache(PROGRAM "${CMAKE_COMMAND}")
+endif()
 cpp_library(TARGET One INTERFACE DEFINITIONS PUBLIC DEFAULT CHOSEN)

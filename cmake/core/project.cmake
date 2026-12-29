@@ -128,8 +128,9 @@ endfunction()
 # the command line wins over the call. ARGN is the default.
 #
 # The project can have a variable of that name for something else, so only the cache counts. Some
-# settings were variables up to 0.15, two of them with another name, and still are. An empty entry of
-# the cache is what a cleared field of cmake-gui leaves.
+# settings were variables up to 0.15, two of them with another name, and still are, where the project
+# does not call targets_configure() for them. An empty entry of the cache is what a cleared field of
+# cmake-gui leaves.
 #
 # Variables reach subdirectories, and so projects that are embedded there. The settings of a
 # call carry the build directory of its project to keep them apart.
@@ -144,12 +145,14 @@ function(_targets_setting out key)
   endif()
   set(value "${TARGETS_${key}}")  # Otherwise, CMake would report the option as unused.
   set(value "${ARGN}")
-  if(former AND NOT "${${former}}" STREQUAL "")
-    set(value "${${former}}")
-  elseif(NOT former STREQUAL "TARGETS_${key}" AND NOT "$CACHE{TARGETS_${key}}" STREQUAL "")
+  if(NOT "$CACHE{TARGETS_${key}}" STREQUAL "")
     set(value "$CACHE{TARGETS_${key}}")
+  elseif(former AND NOT "$CACHE{${former}}" STREQUAL "")
+    set(value "$CACHE{${former}}")
   elseif(DEFINED "_targets_${PROJECT_BINARY_DIR}_${key}")
     set(value "${_targets_${PROJECT_BINARY_DIR}_${key}}")
+  elseif(former AND NOT "${${former}}" STREQUAL "")
+    set(value "${${former}}")
   elseif(DEFINED TARGETS_DEFAULT_${key})
     set(value "${TARGETS_DEFAULT_${key}}")
   endif()

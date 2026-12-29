@@ -18,14 +18,16 @@ endif()
 # The functions below keep these, also in a project that asks for the behavior of an old CMake.
 cmake_policy(SET CMP0054 NEW)
 cmake_policy(SET CMP0057 NEW)
+cmake_policy(SET CMP0069 NEW)
 
 get_filename_component(TARGETS_CMAKE_DIR "${CMAKE_CURRENT_LIST_FILE}" PATH)
 
 list(APPEND CMAKE_MODULE_PATH "${TARGETS_CMAKE_DIR}")
 
 include("${TARGETS_CMAKE_DIR}/TargetsVersion.cmake")
-
 include("${TARGETS_CMAKE_DIR}/TargetsBootstrap.cmake")
+get_cmake_property(_targets_loaded _targets_loaded)
+_targets_check_version()
 include("${TARGETS_CMAKE_DIR}/core/project.cmake")
 include("${TARGETS_CMAKE_DIR}/core/resources.cmake")
 include("${TARGETS_CMAKE_DIR}/core/package.cmake")
@@ -48,7 +50,9 @@ include("${TARGETS_CMAKE_DIR}/utils/embed_binary.cmake")
 include("${TARGETS_CMAKE_DIR}/utils/compiler_cache.cmake")
 
 _targets_use_ide_folders()
-_targets_forget_former_compiler_cache()
+if(NOT _targets_loaded)
+    _targets_forget_former_compiler_cache()
+endif()
 
 message(STATUS "Targets: Modern CMake build abstraction loaded (version ${TARGETS_VERSION})")
 include("${TARGETS_CMAKE_DIR}/utils/maintenance.cmake")

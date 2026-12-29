@@ -1,0 +1,20 @@
+# Each program exits with the number that run.cmake writes into a file behind it.
+cmake_minimum_required(VERSION 3.20)
+project(Edits LANGUAGES CXX)
+include("${repo}/cmake/Targets.cmake")
+targets_configure(COMPILER_CACHE REQUIRED CXX_STANDARD 20 REPRODUCIBLE)
+
+cpp_binary(TARGET Indented SOURCES indented.cpp indented.h)
+cpp_binary(TARGET Precompiled SOURCES precompiled.cpp PRECOMPILE_HEADERS common.h)
+
+set(programs Indented Precompiled)
+if(CMAKE_VERSION VERSION_GREATER_EQUAL 3.28 AND CMAKE_CXX_SCANDEP_SOURCE)
+  cpp_library(TARGET Numbers SOURCES PRIVATE numbers.cpp)
+  target_sources(Numbers PUBLIC FILE_SET CXX_MODULES FILES numbers.cppm)
+  # A library hands on the modules of what it links publicly.
+  cpp_library(TARGET Math SOURCES PRIVATE math.cpp DEPENDENCIES PUBLIC Numbers)
+  cpp_binary(TARGET Imported SOURCES imported.cpp DEPENDENCIES Math)
+  set_target_properties(Numbers Imported PROPERTIES CXX_SCAN_FOR_MODULES ON)
+  list(APPEND programs Imported)
+endif()
+file(WRITE "${CMAKE_BINARY_DIR}/programs.txt" "${programs}")

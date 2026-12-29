@@ -1162,7 +1162,27 @@ function(_targets_add_cpp_target rule)
     set_property(TARGET ${args_TARGET} PROPERTY CXX_EXTENSIONS OFF)
   endif()
 
-  # The options of the project come first, so that the target can override them.
+  # The settings for warnings, sanitizers and LTO come first, so that COPTS can make exceptions, such
+  # as -Wno-unused-parameter. Only the keywords the caller actually gave are forwarded: passing an
+  # empty WARNINGS/SANITIZERS would trip CMP0174's dev warning in the common opt-out case, so
+  # they are appended only when present.
+  set(_hygiene_args TARGET ${args_TARGET} CONTEXT "${context}")
+  if(NOT "${args_WARNINGS}" STREQUAL "")
+    list(APPEND _hygiene_args WARNINGS "${args_WARNINGS}")
+  endif()
+  if(args_SANITIZERS)
+    list(APPEND _hygiene_args SANITIZERS ${args_SANITIZERS})
+  endif()
+  foreach(key WERROR LTO)
+    if(NOT "${args_${key}}" STREQUAL "")
+      list(APPEND _hygiene_args ${key} "${args_${key}}")
+    endif()
+  endforeach()
+  if(NOT args_INTERFACE)
+    _targets_apply_toolchain_hygiene(${_hygiene_args})
+  endif()
+
+  # The options of the project precede those of the target, which can override them.
   if(project_options)
     foreach(key DEFINITIONS COPTS LINKOPTS)
       _targets_setting(project_${key} ${key})
@@ -1326,27 +1346,6 @@ function(_targets_add_cpp_target rule)
     else()
       set_target_properties(${args_TARGET} PROPERTIES UNITY_BUILD_BATCH_SIZE 16)
     endif()
-  endif()
-
-  # Apply the opt-in toolchain hygiene knobs last, so they layer on top of the target's own
-  # compile/link options. Each is a no-op unless the caller opted in, so this changes nothing
-  # for existing targets. Only the keywords the caller actually gave are forwarded: passing an
-  # empty WARNINGS/SANITIZERS would trip CMP0174's dev warning in the common opt-out case, so
-  # they are appended only when present.
-  set(_hygiene_args TARGET ${args_TARGET} CONTEXT "${context}")
-  if(NOT "${args_WARNINGS}" STREQUAL "")
-    list(APPEND _hygiene_args WARNINGS "${args_WARNINGS}")
-  endif()
-  if(args_SANITIZERS)
-    list(APPEND _hygiene_args SANITIZERS ${args_SANITIZERS})
-  endif()
-  foreach(key WERROR LTO)
-    if(NOT "${args_${key}}" STREQUAL "")
-      list(APPEND _hygiene_args ${key} "${args_${key}}")
-    endif()
-  endforeach()
-  if(NOT args_INTERFACE)
-    _targets_apply_toolchain_hygiene(${_hygiene_args})
   endif()
 
   # An absent FOLDER derives one from the enclosing project, matching the alias above.

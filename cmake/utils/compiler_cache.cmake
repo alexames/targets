@@ -26,11 +26,12 @@ function(_targets_cache_choice out)
 endfunction()
 
 # Report whether this rule installed a compiler launcher, in this configure or an earlier one of
-# the same build tree. The launcher then runs the program that the rule recorded, with a setting
+# the same build tree. The launcher then runs a program that the rule recorded, with a setting
 # that nobody would pass by accident.
 function(_targets_owns_launcher out launcher)
   set(${out} FALSE PARENT_SCOPE)
-  foreach(program "${_targets_cache_program}" "$CACHE{TARGETS_COMPILER_CACHE}")
+  _targets_property(programs GLOBAL PROPERTY _targets_cache_programs)
+  foreach(program IN LISTS programs _targets_cache_program ITEMS "$CACHE{TARGETS_COMPILER_CACHE}")
     if(program AND program IN_LIST launcher
        AND launcher MATCHES "(CCACHE_NOHASHDIR=1|hash_dir=false)")
       set(${out} TRUE PARENT_SCOPE)
@@ -110,6 +111,153 @@ function(_targets_cache_base_dir out)
     cmake_path(GET dir PARENT_PATH dir)
     cmake_path(GET dir RELATIVE_PART below_root)
   endwhile()
+endfunction()
+
+# Add settings of ccache to a launcher, such as namespace=audio. From 4.8 on, they follow the program.
+# Before that, and for other programs, the launcher begins with cmake -E env, and they are variables.
+function(_targets_add_cache_settings LAUNCHER_VAR)
+  set(launcher "${${LAUNCHER_VAR}}")
+  foreach(setting IN LISTS ARGN)
+    if("CCACHE_NOHASHDIR=1" IN_LIST launcher)
+      string(FIND "${setting}" "=" length)
+      string(SUBSTRING "${setting}" 0 ${length} name)
+      string(SUBSTRING "${setting}" ${length} -1 value)
+      string(TOUPPER "${name}" name)
+      if(name STREQUAL "DEPEND_MODE")
+        set(name DEPEND)
+        set(value "=1")
+      elseif(NOT name STREQUAL "MSVC_DEP_PREFIX")
+        string(REPLACE "_" "" name "${name}")
+      endif()
+      list(POP_BACK launcher program)
+      list(APPEND launcher "CCACHE_${name}${value}" "${program}")
+    else()
+      list(APPEND launcher "${setting}")
+    endif()
+  endforeach()
+  set(${LAUNCHER_VAR} "${launcher}" PARENT_SCOPE)
+endfunction()
+
+# Report the namespace for entries of ccache that belong to TEXT. One that the user has chosen, in the
+# environment or in ccache.conf, still separates them from others.
+function(_targets_cache_namespace out program text)
+  _targets_property(own GLOBAL PROPERTY _targets_own_cache_namespace)
+  if("${own}" STREQUAL "")
+    execute_process(COMMAND "${program}" --get-config namespace RESULT_VARIABLE result
+      OUTPUT_VARIABLE own ERROR_QUIET OUTPUT_STRIP_TRAILING_WHITESPACE)
+    if(NOT result EQUAL 0)
+      set(own "")  # Before 4.5, there were no namespaces.
+    endif()
+    set(own "=${own}")
+    set_property(GLOBAL PROPERTY _targets_own_cache_namespace "${own}")
+  endif()
+  string(REGEX REPLACE "^=" "" own "${own}")
+  if(NOT own STREQUAL "")
+    string(APPEND own "/")
+  endif()
+  set(${out} "${own}${text}" PARENT_SCOPE)
+endfunction()
+
+# Keep the objects of a REPRODUCIBLE target apart from those of checkouts with another layout. The
+# options that map paths name the directories that they take out of the result, so they must not tell
+# two checkouts apart. ccache never looks at those of GCC and Clang, and has to be told for MSVC. An
+# option of the project itself is spelled /pathmap: and counts.
+#
+# But the names that the options give do count. They depend on where the build tree is, seen from the
+# sources: a library can be built by itself and as a part of something bigger.
+function(_targets_separate_cache_entries TARGET)
+  foreach(language C CXX)
+    _targets_property(launcher TARGET ${TARGET} PROPERTY ${language}_COMPILER_LAUNCHER)
+    _targets_owns_launcher(ours "${launcher}")
+    if(NOT ours)
+      continue()
+    endif()
+    set(settings "")
+    if(MSVC)
+      set(settings "ignore_options=-pathmap:*")
+    endif()
+    if(NOT launcher MATCHES "(NAMESPACE|;namespace)=")
+      _targets_path_names(names "${CMAKE_BINARY_DIR}")
+      list(FILTER names EXCLUDE REGEX "^(/|[A-Za-z]:|//)")
+      string(MD5 names "${names}")
+      _targets_cache_namespace(namespace "${_targets_cache_program}" "${names}")
+      list(APPEND settings "namespace=${namespace}")
+    endif()
+    _targets_add_cache_settings(launcher ${settings})
+    set_property(TARGET ${TARGET} PROPERTY ${language}_COMPILER_LAUNCHER "${launcher}")
+  endforeach()
+endfunction()
+
+# Take the launcher of this rule away from what uses C++ modules. ccache does not see which modules a
+# file imports, so it would give an object that was compiled from an older one. This runs at the end
+# of the build, because a target gets its modules after the call that makes it.
+function(_targets_compile_modules_directly)
+  _targets_property(offering GLOBAL PROPERTY _targets_imported_modules)
+  set(using "")
+  _targets_all_targets(items)
+  foreach(item IN LISTS items)
+    _targets_property(own TARGET "${item}" PROPERTY CXX_MODULE_SETS)
+    _targets_property(offered TARGET "${item}" PROPERTY INTERFACE_CXX_MODULE_SETS)
+    if(own)
+      list(APPEND using "${item}")
+    endif()
+    if(offered)
+      list(APPEND offering "${item}")
+    endif()
+  endforeach()
+  if(offering STREQUAL "" AND using STREQUAL "")
+    return()
+  endif()
+  foreach(item IN LISTS items)
+    foreach(key LINK_LIBRARIES INTERFACE_LINK_LIBRARIES)
+      _targets_property(links TARGET "${item}" PROPERTY ${key})
+      list(FILTER links EXCLUDE REGEX "^[$]<LINK_ONLY:")
+      _targets_linked_targets("${key} ${item}" uncertain ${links})
+    endforeach()
+  endforeach()
+
+  # A library hands on the modules of what it links publicly.
+  list(LENGTH offering count)
+  set(previous 0)
+  while(NOT count EQUAL previous)
+    set(previous ${count})
+    foreach(item IN LISTS items)
+      foreach(link IN LISTS "INTERFACE_LINK_LIBRARIES ${item}")
+        if(link IN_LIST offering AND NOT item IN_LIST offering)
+          list(APPEND offering "${item}")
+        endif()
+      endforeach()
+    endforeach()
+    list(LENGTH offering count)
+  endwhile()
+
+  set(names "")
+  foreach(item IN LISTS items)
+    set(uses FALSE)
+    if(item IN_LIST using OR item IN_LIST offering)
+      set(uses TRUE)
+    endif()
+    foreach(link IN LISTS "LINK_LIBRARIES ${item}")
+      if(link IN_LIST offering)
+        set(uses TRUE)
+      endif()
+    endforeach()
+    _targets_property(launcher TARGET "${item}" PROPERTY CXX_COMPILER_LAUNCHER)
+    _targets_owns_launcher(ours "${launcher}")
+    if(uses AND ours)
+      # Whatever is in front, such as the include checks, stays.
+      string(REGEX REPLACE "(^|;)[^;]*;-E;env;CCACHE_BASEDIR=.*" "" launcher "${launcher}")
+      string(REGEX REPLACE "(^|;)[^;]*;(base_dir=[^;]*;)?hash_dir=false(;.*|$)" "" launcher
+        "${launcher}")
+      set_property(TARGET "${item}" PROPERTY CXX_COMPILER_LAUNCHER "${launcher}")
+      list(APPEND names "${item}")
+    endif()
+  endforeach()
+  if(names)
+    list(JOIN names ", " names)
+    message(STATUS "targets_enable_compiler_cache: compiles of ${names} are not cached, because "
+      "they use C++ modules")
+  endif()
 endfunction()
 
 # Route C and C++ compiles through a compiler cache.
@@ -251,18 +399,28 @@ function(targets_enable_compiler_cache)
       "not share cache entries. Pass PROGRAM ccache to share them.")
   endif()
 
-  # The options that map paths for REPRODUCIBLE name the directories that they take out of the
-  # result, so they must not tell two checkouts apart. ccache never looks at those of GCC and Clang.
-  # Those of the project itself are spelled /pathmap: and count.
-  set(ignored "")
-  if(MSVC)
-    set(ignored "-pathmap:*")
+  set(compilers "${CMAKE_C_COMPILER_ID}" "${CMAKE_CXX_COMPILER_ID}")
+
+  # Up to 4.14.3, ccache asks the preprocessor of MSVC for the headers. It misses each one whose
+  # #include stands behind blanks, and gives an old object after an edit of that header, or of one in
+  # a precompiled header. The depend mode reads what cl itself reports.
+  set(depend "")
+  if("MSVC" IN_LIST compilers AND version AND version VERSION_LESS 4.14.4)
+    set(depend "depend_mode=true")
+    foreach(language C CXX)
+      string(STRIP "${CMAKE_${language}_CL_SHOWINCLUDES_PREFIX}" prefix)
+      if(prefix MATCHES "[^ -~]")
+        message(WARNING
+          "targets_enable_compiler_cache: the messages of the compiler are not in English, and "
+          "ccache ${version} does not understand them, so this build tree compiles without a "
+          "cache. Install ccache 4.14.4 or later.")
+        _targets_return_compiler_cache()
+        return()
+      elseif(prefix AND NOT prefix STREQUAL "Note: including file:")
+        set(depend "depend_mode=true" "msvc_dep_prefix=${prefix}")
+      endif()
+    endforeach()
   endif()
-  # The names that the options give do count. They depend on where the build tree is, seen from the
-  # sources: a library can be built by itself and as a part of something bigger.
-  _targets_path_names(names "${CMAKE_BINARY_DIR}")
-  list(FILTER names EXCLUDE REGEX "^(/|[A-Za-z]:|//)")
-  string(MD5 namespace "${names}")
 
   # hash_dir keeps the working directory out of the hash. ccache otherwise adds it whenever a
   # compile writes debug information, and no two checkouts have the same one.
@@ -274,29 +432,26 @@ function(targets_enable_compiler_cache)
       "targets_enable_compiler_cache: ccache ${version} can give a checkout an object that was "
       "compiled from the headers of another, so this build tree shares its entries with no "
       "other. Install ccache 4.14 or later to share them.")
-    set(launcher "${program}" "hash_dir=false")
-    set(namespace "${CMAKE_BINARY_DIR}")
+    _targets_cache_namespace(namespace "${program}" "${CMAKE_BINARY_DIR}")
+    set(launcher "${program}" "hash_dir=false" "namespace=${namespace}")
   elseif(version VERSION_GREATER_EQUAL 4.8)
     set(launcher "${program}" "base_dir=${base_dir}" "hash_dir=false")
   else()
     # Older versions and other programs take settings from the environment only.
-    set(launcher "${CMAKE_COMMAND}" -E env "CCACHE_BASEDIR=${base_dir}" "CCACHE_NOHASHDIR=1")
-    if(ignored)
-      list(APPEND launcher "CCACHE_IGNOREOPTIONS=${ignored}")
-    endif()
-    list(APPEND launcher "CCACHE_NAMESPACE=${namespace}" "${program}")
+    set(launcher "${CMAKE_COMMAND}" -E env "CCACHE_BASEDIR=${base_dir}" "CCACHE_NOHASHDIR=1"
+      "${program}")
   endif()
-  if(version VERSION_GREATER_EQUAL 4.8)
-    list(APPEND launcher "namespace=${namespace}")
-    if(ignored)
-      list(APPEND launcher "ignore_options=${ignored}")
-    endif()
-  endif()
+  _targets_add_cache_settings(launcher ${depend})
 
   # The cache entries show what is in use, and tell a later configure what to replace. An embedded
   # project does not decide that for the whole build tree.
   set(TARGETS_COMPILER_CACHE "${program}")
   set(_targets_cache_program "${program}")
+  _targets_property(planned GLOBAL PROPERTY _targets_cache_programs)
+  set_property(GLOBAL APPEND PROPERTY _targets_cache_programs "${program}")
+  if(NOT planned AND CMAKE_GENERATOR MATCHES "Ninja" AND CMAKE_VERSION VERSION_GREATER_EQUAL 3.28)
+    cmake_language(DEFER DIRECTORY "${CMAKE_SOURCE_DIR}" CALL _targets_compile_modules_directly)
+  endif()
   set(entries _targets_cache_program)
   if(_targets_choice STREQUAL "")
     list(APPEND entries TARGETS_COMPILER_CACHE)

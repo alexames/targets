@@ -21,7 +21,10 @@ else()
 endif()
 
 list(APPEND CMAKE_MODULE_PATH "${CMAKE_CURRENT_LIST_DIR}/../../../cmake")
+# The rules do not depend on this policy, which a project for an old CMake does not have.
+cmake_policy(SET CMP0069 OLD)
 include(Targets)
+cmake_policy(SET CMP0069 NEW)
 
 # A real translation unit in the build tree; SOURCE_DIR points there to keep
 # source_group(TREE) happy. It is never compiled for the LANGUAGES NONE scenarios (they halt
@@ -58,9 +61,9 @@ elseif(SCENARIO STREQUAL "warnings_strict")
   _get_opts(_copts HygieneWarn COMPILE_OPTIONS)
   foreach(_expected
       "$<$<AND:$<CXX_COMPILER_ID:MSVC>,$<COMPILE_LANGUAGE:C,CXX>>:/W4>"
-      "$<$<CXX_COMPILER_ID:GNU,Clang,AppleClang>:-Wall>"
-      "$<$<CXX_COMPILER_ID:GNU,Clang,AppleClang>:-Wextra>"
-      "$<$<CXX_COMPILER_ID:GNU,Clang,AppleClang>:-Wpedantic>")
+      "$<$<AND:$<CXX_COMPILER_ID:GNU,Clang,AppleClang>,$<COMPILE_LANGUAGE:C,CXX,OBJC,OBJCXX>>:-Wall>"
+      "$<$<AND:$<CXX_COMPILER_ID:GNU,Clang,AppleClang>,$<COMPILE_LANGUAGE:C,CXX,OBJC,OBJCXX>>:-Wextra>"
+      "$<$<AND:$<CXX_COMPILER_ID:GNU,Clang,AppleClang>,$<COMPILE_LANGUAGE:C,CXX,OBJC,OBJCXX>>:-Wpedantic>")
     if(NOT "${_expected}" IN_LIST _copts)
       message(FATAL_ERROR "warnings_strict: expected '${_expected}' in COMPILE_OPTIONS: ${_copts}")
     endif()
@@ -72,7 +75,7 @@ elseif(SCENARIO STREQUAL "warnings_off")
   _get_opts(_copts HygieneWarnOff COMPILE_OPTIONS)
   foreach(_expected
       "$<$<AND:$<CXX_COMPILER_ID:MSVC>,$<COMPILE_LANGUAGE:C,CXX>>:/W0>"
-      "$<$<CXX_COMPILER_ID:GNU,Clang,AppleClang>:-w>")
+      "$<$<AND:$<CXX_COMPILER_ID:GNU,Clang,AppleClang>,$<COMPILE_LANGUAGE:C,CXX,OBJC,OBJCXX>>:-w>")
     if(NOT "${_expected}" IN_LIST _copts)
       message(FATAL_ERROR "warnings_off: expected '${_expected}' in COMPILE_OPTIONS: ${_copts}")
     endif()
@@ -89,7 +92,7 @@ elseif(SCENARIO STREQUAL "werror")
   _get_opts(_copts HygieneWerror COMPILE_OPTIONS)
   foreach(_expected
       "$<$<AND:$<CXX_COMPILER_ID:MSVC>,$<COMPILE_LANGUAGE:C,CXX>>:/WX>"
-      "$<$<CXX_COMPILER_ID:GNU,Clang,AppleClang>:-Werror>")
+      "$<$<AND:$<CXX_COMPILER_ID:GNU,Clang,AppleClang>,$<COMPILE_LANGUAGE:C,CXX,OBJC,OBJCXX>>:-Werror>")
     if(NOT "${_expected}" IN_LIST _copts)
       message(FATAL_ERROR "werror: expected '${_expected}' in COMPILE_OPTIONS: ${_copts}")
     endif()
@@ -101,11 +104,12 @@ elseif(SCENARIO STREQUAL "sanitizers")
     SOURCE_DIR "${CMAKE_CURRENT_BINARY_DIR}" SOURCES "${_src}")
   _get_opts(_copts HygieneSan COMPILE_OPTIONS)
   _get_opts(_lopts HygieneSan LINK_OPTIONS)
-  # GCC/Clang: same -fsanitize flag on compile AND link.
-  set(_gnu "$<$<CXX_COMPILER_ID:GNU,Clang,AppleClang>:-fsanitize=address,undefined>")
+  # GCC/Clang: same -fsanitize flag on compile AND link. An assembler has no such option.
+  set(_gnu "$<$<AND:$<CXX_COMPILER_ID:GNU,Clang,AppleClang>,$<COMPILE_LANGUAGE:C,CXX,OBJC,OBJCXX>>:-fsanitize=address,undefined>")
   if(NOT "${_gnu}" IN_LIST _copts)
     message(FATAL_ERROR "sanitizers: expected '${_gnu}' in COMPILE_OPTIONS: ${_copts}")
   endif()
+  set(_gnu "$<$<CXX_COMPILER_ID:GNU,Clang,AppleClang>:-fsanitize=address,undefined>")
   if(NOT "${_gnu}" IN_LIST _lopts)
     message(FATAL_ERROR "sanitizers: expected '${_gnu}' in LINK_OPTIONS: ${_lopts}")
   endif()
@@ -151,9 +155,9 @@ elseif(SCENARIO STREQUAL "header_only")
   _get_opts(_copts HygieneHeaderOnly COMPILE_OPTIONS)
   foreach(_expected
       "$<$<AND:$<CXX_COMPILER_ID:MSVC>,$<COMPILE_LANGUAGE:C,CXX>>:/W4>"
-      "$<$<CXX_COMPILER_ID:GNU,Clang,AppleClang>:-Wall>"
+      "$<$<AND:$<CXX_COMPILER_ID:GNU,Clang,AppleClang>,$<COMPILE_LANGUAGE:C,CXX,OBJC,OBJCXX>>:-Wall>"
       "$<$<AND:$<CXX_COMPILER_ID:MSVC>,$<COMPILE_LANGUAGE:C,CXX>>:/WX>"
-      "$<$<CXX_COMPILER_ID:GNU,Clang,AppleClang>:-Werror>")
+      "$<$<AND:$<CXX_COMPILER_ID:GNU,Clang,AppleClang>,$<COMPILE_LANGUAGE:C,CXX,OBJC,OBJCXX>>:-Werror>")
     if(NOT "${_expected}" IN_LIST _copts)
       message(FATAL_ERROR "header_only: expected '${_expected}' in COMPILE_OPTIONS: ${_copts}")
     endif()

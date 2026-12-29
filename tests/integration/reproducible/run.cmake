@@ -39,7 +39,8 @@ set(expected
   "([.]/)?build_info[.]h"
   "[^\n]*/external/external[.]h"
   "([.]/)?shared/shared[.]cpp"
-  "([.][.]/)?generated/generated[.]h")
+  "([.][.]/)?generated/generated[.]h"
+  "([.]/)?shared/foreign/foreign[.]h")
 list(JOIN expected "\n" expected)
 if(NOT printed MATCHES "^${expected}\n$")
   message(SEND_ERROR "The program prints ${printed} (${result})")
@@ -72,8 +73,18 @@ compare("A deeper folder" ${files})
 build(files beside/engine-src beside/engine OFF)
 compare("A folder beside the sources" ${files})
 
-find_program(ccache ccache)
+# What else lies there is not part of the build.
 file(READ "${work}/first/build/made_with.txt" made_with)
+if(made_with MATCHES "^(Ninja|Unix Makefiles)")
+  file(WRITE "${work}/first/build.log" "")
+  run("${CMAKE_COMMAND}" -S "${work}/first" -B "${work}/first/build")
+  execute_process(COMMAND "${CMAKE_COMMAND}" --build "${work}/first/build" OUTPUT_VARIABLE printed)
+  if(printed MATCHES "library[.]cpp")
+    message(SEND_ERROR "A file beside the build folder makes it compile again:\n${printed}")
+  endif()
+endif()
+
+find_program(ccache ccache)
 if(ccache AND made_with MATCHES "^(Ninja|Unix Makefiles)")
   set(ENV{CCACHE_DIR} "${work}/cache")
   foreach(place third fourth)

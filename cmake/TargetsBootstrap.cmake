@@ -1,5 +1,30 @@
 include_guard(GLOBAL)
 
+# Stop if two projects of this build load different versions of Targets. Functions belong to the whole
+# build, so each version would replace those of the other. Versions before 0.16 do so without a word.
+# They have a function that is gone, and this looks for it once more at the end.
+function(_targets_check_version)
+  get_cmake_property(first _targets_loaded)
+  set(second "")
+  if(NOT first)
+    set(first "${TARGETS_VERSION} from ${TARGETS_CMAKE_DIR}")
+    set_property(GLOBAL PROPERTY _targets_loaded "${first}")
+    if(NOT CMAKE_SCRIPT_MODE_FILE)
+      cmake_language(DEFER DIRECTORY "${CMAKE_SOURCE_DIR}" CALL _targets_check_version)
+    endif()
+  elseif(TARGETS_VERSION AND NOT first MATCHES "^${TARGETS_VERSION} ")
+    set(second "${TARGETS_VERSION} from ${TARGETS_CMAKE_DIR}")
+  endif()
+  if(COMMAND _targets_install_target)
+    set(second "an older one")
+  endif()
+  if(second)
+    message(FATAL_ERROR
+      "This build loads two versions of Targets: ${first}, and ${second}. Let all of its projects "
+      "use the same one.")
+  endif()
+endfunction()
+
 function(targets_read_version)
   cmake_parse_arguments(PARSE_ARGV 0 v "" "OUTPUT;MANIFEST" "")
   if(NOT v_OUTPUT OR NOT v_MANIFEST OR v_UNPARSED_ARGUMENTS)

@@ -24,7 +24,30 @@ set(version "${CMAKE_MATCH_1}.0")
 
 foreach(mode subdirectory fetch siblings installed)
   run("${CMAKE_COMMAND}" -S "${CMAKE_CURRENT_LIST_DIR}" -B "${work}/${mode}" -Dmode=${mode}
-    "-Drepo=${repo}" "-DCMAKE_PREFIX_PATH=${work}/prefix" -Dversion=${version} "-Drefused=${refused}")
+    "-Drepo=${repo}" "-DCMAKE_PREFIX_PATH=${work}/prefix" -Dversion=${version} "-Drefused=${refused}"
+    "-Dfirst=${repo}" "-Dsecond=${repo}")
+endforeach()
+
+# Two versions in one build do not work.
+file(COPY "${repo}/cmake" "${repo}/tools" DESTINATION "${work}/later")
+file(WRITE "${work}/later/cmake/TargetsVersion.cmake" "set(TARGETS_VERSION 99.0.0)\n")
+file(WRITE "${work}/older/cmake/Targets.cmake" "function(_targets_install_target)
+endfunction()
+function(cpp_library keyword name)
+  add_library(\"\${name}\" INTERFACE)
+  target_compile_definitions(\"\${name}\" INTERFACE CHOSEN)
+endfunction()\n")
+foreach(pair "${repo}|${work}/later" "${repo}|${work}/older" "${work}/older|${repo}")
+  string(REPLACE "|" ";" pair "${pair}")
+  list(GET pair 0 first)
+  list(GET pair 1 second)
+  file(REMOVE_RECURSE "${work}/mixed")
+  execute_process(COMMAND "${CMAKE_COMMAND}" -S "${CMAKE_CURRENT_LIST_DIR}" -B "${work}/mixed"
+    -Dmode=siblings "-Drepo=${repo}" "-Dfirst=${first}" "-Dsecond=${second}"
+    RESULT_VARIABLE result OUTPUT_QUIET ERROR_VARIABLE printed)
+  if(result EQUAL 0 OR NOT printed MATCHES "loads[ \n]+two[ \n]+versions[ \n]+of[ \n]+Targets")
+    message(FATAL_ERROR "${first} and ${second} in one build: ${result}\n${printed}")
+  endif()
 endforeach()
 
 # The project installs its own files, and none of Targets.

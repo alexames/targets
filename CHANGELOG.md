@@ -114,6 +114,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `targets_deploy_claude_skills()` writes the new skill and removes the two that it replaces. The
   installed copy is in `share/targets/skills`, and no longer in `share/targets/claude`.
 - A dependency that is declared later in the same file, or not at all, has a message that says so.
+- Two versions of Targets in one build are an error. They used to replace each other's functions.
 - Mistakes that went unnoticed stop CMake: a file under `DATA` that does not exist, a word in a list that
   is almost the name of an argument, such as `DEPENDENCY`, a `SOURCE_ROOT` without a folder, unknown
   arguments of `find_targets()`, and a folder that this or `import_all()` cannot find. `CXX_STANDARD`,
@@ -137,6 +138,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   update it when ccache moves or a setting changes (#160).
 - With MSVC and ccache 4.12.2 up to 4.14, which can mix up the headers of two checkouts, a build
   tree no longer shares its cache entries (#161).
+- With MSVC and ccache before 4.14.4, builds no longer get old objects after an edit of a header that is
+  precompiled or behind an indented `#include`.
+- Targets that use C++ modules compile without the compiler cache, which used to give them objects for
+  an older module.
+- `COPTS` can make exceptions from `WARNINGS`, `WERROR` and `SANITIZERS`, such as
+  `-Wno-unused-parameter`. The options used to come first, so Clang ignored that.
+- `LTO` works in projects with `cmake_minimum_required()` before 3.9.
+- `cmake -DTARGETS_...` wins over a variable of the project that has one of the names from before 0.16.
 - Programs that link a static library with `SANITIZERS` get the option for the linker, too. They used to
   fail to link with GCC and Clang.
 - `NO_WERROR` and `NO_LTO` win over `CMAKE_COMPILE_WARNING_AS_ERROR` and
@@ -144,7 +153,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `SOVERSION` works without `VERSION`. It used to be ignored.
 - A relative `NAMESPACE_ROOT` starts at the `CMakeLists.txt`. It used to have no effect.
 - `SCAN_FOR_MODULES` works in projects whose `cmake_minimum_required()` names a version before 3.28.
-- `/utf-8`, `/W4` and `/WX` are no longer passed to the assembler of MSVC, which does not know them.
+- `/utf-8`, `/W4` and `/WX` are no longer passed to the assembler of MSVC, which does not know them. The
+  options for warnings and sanitizers of GCC and Clang do not reach assembler files either.
 - With Visual Studio and Ninja Multi-Config, `ctest -C <configuration>` runs the test cases of that
   configuration. It used to take the list of the one that was built last.
 - `cpp_test(ARGS)` and `targets_test(COMMAND)` take arguments with semicolons, empty ones, and words such as
