@@ -122,7 +122,8 @@ the rule makes it again whenever you switch. An `#include` starts behind such a 
 
 A [condition](API.md#entries-for-some-configurations) says that only some configurations have a file:
 `OUTPUTS $<$<CONFIG:Debug>:checks.cpp>`. In the others, a rule without outputs does nothing. `FOR_EACH`
-needs the names of files, so it takes no rule with `$<...>` in its outputs.
+needs the names of files, so it takes no rule with `$<...>` in its outputs. If Debug needs another version
+of a file, use one rule with conditions under its `INPUTS` or `ARGUMENTS`, not two rules for one file.
 
 ### Placeholders
 
@@ -296,7 +297,7 @@ can find things there that the rule does not declare.
 | The tool cannot find a file that exists | List it under `INPUTS`, and pass its full path or `<INPUT>`. A bare name such as `color.txt` is looked up in the build directory. |
 | `the tool wrote files that the rule does not declare` | Add them to `OUTPUTS` or `BYPRODUCTS`, or use `OUTPUT_DIRECTORIES`. |
 | `the tool did not make ...` | Check that the tool gets `<OUTPUT>`, and writes where it says. |
-| `makes ..., and so does ...` | Two inputs have the same stem. Add `<DIRECTORY>` or `<NAME>` to `OUTPUTS`. |
+| `makes ..., and so does ...` | If two inputs have the same stem, add `<DIRECTORY>` or `<NAME>` to `OUTPUTS`. If two rules make the file, choose another name, or make it with one rule. |
 | `no rule of that name so far` | Move the `genrule()` above the call that uses it, or write the label of a rule in another directory. |
 | `is in the way of ...` | Something other than this rule made the file or folder that is where the result belongs. Delete it, or choose another name for the output. |
 | `failed with exit status ...`, namely 127, 9009 or 0xc0000135 | The tool, or a shared library that it needs, is not in a folder that it [can see](#what-the-tool-can-see). Put them into one folder, set the variable under `ENVIRONMENT`, or use `LOCAL`. |

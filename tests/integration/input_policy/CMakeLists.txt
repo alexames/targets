@@ -70,17 +70,26 @@ cpp_library(TARGET PrecompiledIf ${dirs} SOURCES PRIVATE pch_more.cpp pch.c
 put(platform/here.h "#pragma once")
 put(platform/elsewhere.h "#pragma once")
 put(platform/never.h "#define NEVER_HERE")
-put(platform/use.cpp "#ifdef NEVER|#include \"elsewhere.h\"|#include \"never.h\"|#include <leaf.h>|#else|#include \"here.h\"|#endif")
+put(platform/for_${CMAKE_CXX_COMPILER_ID}.h "#define NEVER_FOR_COMPILER")
+put(platform/native.h "#define NEVER_NATIVE")
+put(api/offer.h "#pragma once")
+put(api/offered.h "#define NEVER_OFFERED")
+string(CONCAT never "#include \"elsewhere.h\"|#include \"never.h\"|#include \"for_${CMAKE_CXX_COMPILER_ID}.h\"|"
+  "#include \"native.h\"|#include <offered.h>|#include <leaf.h>")
+put(platform/use.cpp "#include <offer.h>|#ifdef NEVER|${never}|#else|#include \"here.h\"|#endif")
 put(platform/compile.cpp "#include ELSEWHERE|#include HEADER_OF_NEVER")
 _targets_get_current_platform(here)
 set(elsewhere LINUX)
 if(here STREQUAL "LINUX")
   set(elsewhere WINDOWS)
 endif()
-set(sources ${here} here.h "$<$<CONFIG:Never>:never.h>" ${elsewhere} elsewhere.h
+set(sources ${here} here.h "$<$<CONFIG:Never>:never.h;for_$<CXX_COMPILER_ID>.h>" ${elsewhere} elsewhere.h
   $<TARGET_OBJECTS:OnlyThere> $<TARGET_PROPERTY:OnlyThere,SOURCE_DIR>/only.h)
+cpp_library(TARGET Offer ${dirs} SOURCES PUBLIC offer.h)
+target_sources(Offer PUBLIC "$<$<CONFIG:Never>:${root}/api/offered.h>")
 cpp_library(TARGET Platform SOURCE_DIR "${root}/platform" SOURCES PRIVATE use.cpp ${sources}
-  DEPENDENCIES PRIVATE ${elsewhere} Leaf)
+  DEPENDENCIES PRIVATE Offer ${elsewhere} Leaf)
+target_sources(Platform PRIVATE "$<$<CONFIG:Never>:${root}/platform/native.h>")
 cpp_library(TARGET PlatformCompiled SOURCE_DIR "${root}/platform" SOURCES PRIVATE compile.cpp ${sources}
   DEFINITIONS PRIVATE "ELSEWHERE=\"elsewhere.h\"" "HEADER_OF_NEVER=\"never.h\"")
 

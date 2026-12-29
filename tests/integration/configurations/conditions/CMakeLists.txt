@@ -28,9 +28,12 @@ genrule(TARGET other TOOL ../write.cmake OUTPUTS $<CONFIG>/config.txt ARGUMENTS 
 genrule(TARGET Lower TOOL ../write.cmake OUTPUTS $<LOWER_CASE:$<CONFIG>>.txt ARGUMENTS $<CONFIG>- <OUTPUT>)
 genrule(TARGET Either TOOL ../write.cmake OUTPUTS "$<IF:${debug},either/d.txt,either/r.txt>"
   ARGUMENTS either- <OUTPUT>)
+# The sources have the file for Release, and a rule makes the one for Debug.
+genrule(TARGET Part TOOL ../write.cmake OUTPUTS part_debug.txt ARGUMENTS -made <OUTPUT>)
 genrule(TARGET Reads TOOL ../join.cmake OUTPUTS $<CONFIG>/reads.txt ARGUMENTS <OUTPUT> <INPUTS>
   INPUTS $<CONFIG>/config.txt $<LOWER_CASE:$<CONFIG>>.txt "$<IF:${debug},either/d.txt,either/r.txt>"
-    "$<FILTER:$<TARGET_PROPERTY:Plugin,LISTED>,INCLUDE,a.txt>" "settings$<${debug}:_debug>.txt")
+    "$<FILTER:$<TARGET_PROPERTY:Plugin,LISTED>,INCLUDE,a.txt>" "part$<${debug}:_debug>.txt"
+    "settings$<${debug}:_debug>.txt")
 targets_package(NAME Conditions FILES Reads "$<${debug}:a.txt;$<TARGET_FILE:Plugin>;>" $<CONFIG>/config.txt
-    Apart "settings$<${debug}:_debug>.txt"
+    Apart "part$<${debug}:_debug>.txt" "settings$<${debug}:_debug>.txt"
   DIRECTORIES "$<$<CONFIG:Release>:docs/>")

@@ -65,10 +65,10 @@ endfunction()
 # $<$<CONFIG:Debug>:a;b> becomes $<$<CONFIG:Debug>:a>;$<$<CONFIG:Debug>:b>. What KIND says about $<IF:...>:
 # - FILES: An entry names one file, so $<IF:c,a;b,d> becomes $<c:a>;$<c:b>;$<$<NOT:c>:d>.
 # - VALUES: An entry is one file in each case, so that becomes $<IF:c,a,d>;$<c:b>.
-# A relative name counts from the first of ROOTS that has the file, or else from the last one. If that is
-# NONE, the name stays as it is. Without ROOTS, all names stay. The entries have no semicolons, so they can
-# be in any list. $<SEMICOLON> stands for those in the arguments of other expressions. <out>_names is set
-# to what stands in the conditions.
+# In each configuration, a relative name counts from the first of ROOTS that has the file, or else from the
+# last one. If that is NONE, the name stays as it is. Without ROOTS, all names stay. The entries have no
+# semicolons, so they can be in any list. $<SEMICOLON> stands for those in the arguments of other
+# expressions. <out>_names is set to what stands in the conditions.
 function(_targets_split_conditions out kind roots)
   # CMake reads an expression from its first bracket on. So put a number in place of each one that has
   # arguments, the innermost ones first. A comma or a semicolon that is left separates something.
@@ -160,6 +160,7 @@ function(_targets_split_conditions out kind roots)
     string(REPLACE "${open}" "<" ${name} "${${name}}")
     string(REPLACE "${close}" ">" ${name} "${${name}}")
   endforeach()
+  string(REPLACE "$<COMMA>" "," names "${names}")
   set(${out} "${values}" PARENT_SCOPE)
   set(${out}_names "${names}" PARENT_SCOPE)
 endfunction()
@@ -186,7 +187,8 @@ macro(_targets_unfold VAR)
   string(REPLACE ";" "$${open}SEMICOLON${close}" ${VAR} "${${VAR}}")
 endmacro()
 
-# Put the folder that a relative name counts from in front of it, if there are roots.
+# Put the folder that a relative name counts from in front of it, if there are roots. Where the
+# configurations have the file in different ones, the name becomes $<IF:$<CONFIG:Debug>,/one/name,/other/name>.
 function(_targets_complete_name VAR)
   set(name "${${VAR}}")
   string(REGEX REPLACE "${number}|[$]${open}[^${close}]*${close}" "" rest "${name}")
@@ -201,33 +203,77 @@ function(_targets_complete_name VAR)
     endif()
   endwhile()
   _targets_unfold(name)
-  if(NOT "${roots}" STREQUAL "" AND NOT IS_ABSOLUTE "${head}" AND NOT head MATCHES "^[${open}\"]")
-    list(POP_BACK roots root)
+  if("${roots}" STREQUAL "" OR IS_ABSOLUTE "${head}" OR head MATCHES "^[${open}\"]")
+    set(${VAR} "${name}" PARENT_SCOPE)
+    return()
+  endif()
+
+  # The root for each configuration, if there is a choice
+  list(POP_BACK roots root)
+  set(configurations all)
+  if(NOT "${roots}" STREQUAL "" AND NOT rest STREQUAL name)
+    _targets_configurations(configurations)
+  endif()
+  string(REPLACE "${open}" "<" text "${name}")
+  string(REPLACE "${close}" ">" text "${text}")
+  set(places "")
+  foreach(configuration IN LISTS configurations)
+    set(place "${root}")
     if(NOT "${roots}" STREQUAL "")
-      string(REPLACE "${open}" "<" text "${name}")
-      string(REPLACE "${close}" ">" text "${text}")
-      _targets_in_configurations(known "${text}")
-      foreach(folder IN LISTS roots)
-        _targets_has_file(found "${folder}" ${known})
-        if(found)
-          set(root "${folder}")
-          break()
-        endif()
-      endforeach()
+      _targets_in_configurations(known "${text}" "${configuration}")
+      # A rule that gives its file the same name tells more than a star.
+      _targets_property(maker GLOBAL PROPERTY "_targets_made_by_${root}/${text}")
+      if("${maker}" STREQUAL "" OR NOT "${known}" MATCHES "[*]")
+        foreach(folder IN LISTS roots)
+          _targets_has_file(found "${folder}" ${known})
+          if(found)
+            set(place "${folder}")
+            break()
+          endif()
+        endforeach()
+      endif()
     endif()
-    if(root STREQUAL "NONE")
-      # The compiler can find it on the include path.
+    list(APPEND places "${place}")
+  endforeach()
+
+  # Between the arguments of an expression, a comma in the path of the project would separate two.
+  set(result "")
+  set(folders "${places}")
+  list(REMOVE_DUPLICATES folders)
+  set(in_expression FALSE)
+  if(index LESS count OR folders MATCHES ";")
+    set(in_expression TRUE)
+  endif()
+  foreach(folder IN LISTS folders)
+    set(place "${folder}")
+    if(in_expression)
+      string(REPLACE "," "$${open}COMMA${close}" place "${folder}")
+    endif()
+    if(folder STREQUAL "NONE")
+      set(path "${name}")  # The compiler can find it on the include path.
     elseif(rest STREQUAL "")
       # The whole can be empty. Alone, the folder would stand for everything in it.
-      set(name "$<$<NOT:$<STREQUAL:${name},>>:${root}/${name}>")
+      set(path "$<$<NOT:$<STREQUAL:${name},>>:${place}/${name}>")
     elseif(rest STREQUAL name)
-      cmake_path(SET name NORMALIZE "${root}/${name}")
+      cmake_path(SET path NORMALIZE "${place}/${name}")
     else()
-      string(REGEX REPLACE "^([.]/+)+" "" name "${name}")
-      set(name "${root}/${name}")
+      string(REGEX REPLACE "^([.]/+)+" "" path "${name}")
+      string(PREPEND path "${place}/")
     endif()
-  endif()
-  set(${VAR} "${name}" PARENT_SCOPE)
+    if(result STREQUAL "")
+      set(result "${path}")
+    else()
+      set(holds "")
+      foreach(place configuration IN ZIP_LISTS places configurations)
+        if(place STREQUAL folder)
+          list(APPEND holds "${configuration}")
+        endif()
+      endforeach()
+      list(JOIN holds "," holds)
+      set(result "$<IF:$<CONFIG:${holds}>,${path},${result}>")
+    endif()
+  endforeach()
+  set(${VAR} "${result}" PARENT_SCOPE)
 endfunction()
 
 # Report whether the folder has one of the files in ARGN. A star stands for what is not known.
@@ -238,6 +284,7 @@ function(_targets_has_file out folder)
       _targets_glob_path(pattern "${folder}")
       string(REGEX REPLACE "([][?])" "[\\1]" file "${file}")
       file(GLOB files "${pattern}/${file}")
+      list(FILTER files EXCLUDE REGEX "/CMakeLists[.]txt$")  # Nobody means this one with *.txt.
       if(NOT "${files}" STREQUAL "")
         set(found TRUE)
       endif()
@@ -248,9 +295,8 @@ function(_targets_has_file out folder)
   set(${out} "${found}" PARENT_SCOPE)
 endfunction()
 
-# Report what the name of a file is in each configuration of this build. A star stands for what only
-# CMake can tell.
-function(_targets_in_configurations out text)
+# Report the configurations of this build.
+function(_targets_configurations out)
   set(configurations "${CMAKE_BUILD_TYPE}")
   _targets_property(several GLOBAL PROPERTY GENERATOR_IS_MULTI_CONFIG)
   if(several)
@@ -258,6 +304,16 @@ function(_targets_in_configurations out text)
   endif()
   if("${configurations}" STREQUAL "")
     set(configurations none)
+  endif()
+  set(${out} "${configurations}" PARENT_SCOPE)
+endfunction()
+
+# Report what the name of a file is in the configurations in ARGN, or in each one of this build. A star
+# stands for what only CMake can tell.
+function(_targets_in_configurations out text)
+  set(configurations "${ARGN}")
+  if("${configurations}" STREQUAL "")
+    _targets_configurations(configurations)
   endif()
   set(texts "")
   foreach(configuration IN LISTS configurations)
@@ -276,6 +332,7 @@ function(_targets_in_configurations out text)
     _targets_reduce_expressions(known "${one}")
     if(known MATCHES "[$?*;]")
       # What depends on something else can be there or not.
+      string(REPLACE "$<COMMA>" "," one "${one}")
       while(one MATCHES "[$]<[^<>]*>")
         string(REPLACE "${CMAKE_MATCH_0}" "*" one "${one}")
       endwhile()
@@ -287,12 +344,51 @@ function(_targets_in_configurations out text)
   set(${out} "${texts}" PARENT_SCOPE)
 endfunction()
 
+# Report the folder of a file, whose name is relative to folder. If an expression in the name has a
+# slash, it can be another one in each configuration, as for $<$<CONFIG:Debug>:debug/>limits.txt.
+function(_targets_folder_of out folder name)
+  get_filename_component(part "${name}" DIRECTORY)
+  string(REGEX REPLACE "[^<]" "" opened "${part}")
+  string(REGEX REPLACE "[^>]" "" closed "${part}")
+  string(LENGTH "${opened}" opened)
+  string(LENGTH "${closed}" closed)
+  set(configurations all)
+  if(NOT opened EQUAL closed)
+    _targets_configurations(configurations)
+    _targets_known_compiler(name "${name}")
+  endif()
+  set(places "")
+  set(result "")
+  foreach(configuration IN LISTS configurations)
+    if(NOT opened EQUAL closed)
+      _targets_in_configurations(known "${name}" "${configuration}")
+      get_filename_component(part "${known}" DIRECTORY)
+      if(part MATCHES "[*]")
+        message(FATAL_ERROR
+          "${context} cannot tell the folder of ${name}, because it depends on an expression. Put a "
+          "condition around the whole name, as in $<$<CONFIG:Debug>:debug/limits.txt>.")
+      endif()
+    endif()
+    cmake_path(SET place NORMALIZE "${folder}/${part}")
+    string(REGEX REPLACE "(.)/$" "\\1" place "${place}")
+    list(APPEND places "${place}")
+    string(APPEND result "$<$<CONFIG:${configuration}>:${place}>")
+  endforeach()
+  list(REMOVE_DUPLICATES places)
+  if(NOT places MATCHES ";")
+    set(result "${places}")
+  endif()
+  set(${out} "${result}" PARENT_SCOPE)
+endfunction()
+
 # Report text without its generator expressions. What a package has no use for is gone: what only a
 # build sees, as in $<BUILD_INTERFACE:...>, and what a condition rules out. A question mark is in
 # front of what depends on a condition that is not decided yet, such as that of a configuration. A
 # star stands for a value that is not known yet, as that of $<CONFIG>, or is in front of the target
 # that has the value.
 function(_targets_reduce_expressions out text)
+  string(ASCII 5 comma)
+  string(REPLACE "$<COMMA>" "${comma}" text "${text}")
   # The innermost expressions come first, so there is none inside of the one that this looks at.
   while("${text}" MATCHES "[$]<([^<>:]*)(:([^<>]*))?>")
     set(expression "${CMAKE_MATCH_0}")
@@ -348,5 +444,6 @@ function(_targets_reduce_expressions out text)
     endif()
     string(REPLACE "${expression}" "${result}" text "${text}")
   endwhile()
+  string(REPLACE "${comma}" "," text "${text}")
   set(${out} "${text}" PARENT_SCOPE)
 endfunction()

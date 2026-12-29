@@ -139,14 +139,16 @@ split(ALL NONE "$<${debug}:a;$<CONFIG>>;b/$<CONFIG>" "$<${debug}:a>;$<${debug}:$
 set(CMAKE_BUILD_TYPE Release)
 file(REMOVE_RECURSE "${work}")
 foreach(file one/a two/a two/b two/Release/c two/release.txt two/Debug/d "two/f g/x" two/h_release.txt
-    one/h_debug.txt two/i.txt one/i_debug.txt "two/[j] release x")
+    one/h_debug.txt two/i.txt one/i_debug.txt "two/[j] release x" two/x/a.txt
+    one/x/CMakeLists.txt two/y/CMakeLists.txt)
   file(WRITE "${work}/${file}" "")
 endforeach()
 set(folders "${work}/one;${work}/two;${work}/three")
 foreach(pair "one=a" "two=b" "three=c" "two=$<CONFIG>/c" "three=$<CONFIG>/d" "two=$<LOWER_CASE:$<CONFIG>>.txt"
     "three=$<LOWER_CASE:$<CONFIG>>.md" "two=f g/" "three=$<TARGET_NAME:x>.txt"
     "two=h$<IF:${debug},_debug,_release>.txt" "two=i$<${debug}:_debug>.txt" "two=$<$<CONFIG:RELEASE,x>:Release>/c"
-    "two=[j] $<$<NOT:${debug}>:release> $<TARGET_FILE_BASE_NAME:x>" "three=j $<TARGET_FILE_BASE_NAME:x>")
+    "two=[j] $<$<NOT:${debug}>:release> $<TARGET_FILE_BASE_NAME:x>" "three=j $<TARGET_FILE_BASE_NAME:x>"
+    "two=x/$<TARGET_FILE_BASE_NAME:x>.txt" "three=y/$<TARGET_FILE_BASE_NAME:x>.txt")
   string(REGEX MATCH "^([^=]*)=(.*)$" pair "${pair}")
   set(folder "${CMAKE_MATCH_1}")
   set(name "${CMAKE_MATCH_2}")
@@ -156,6 +158,13 @@ foreach(pair "one=a" "two=b" "three=c" "two=$<CONFIG>/c" "three=$<CONFIG>/d" "tw
   endif()
 endforeach()
 
+# Between two arguments, a comma in the path of the project must not look like the one that separates them.
+split(FILES "/a,b" "$<IF:${debug},c.txt,d,e.txt>"
+  "$<${debug}:/a$<COMMA>b/c.txt>;$<$<NOT:${debug}>:/a$<COMMA>b/d,e.txt>")
+split(VALUES "/a,b" "$<IF:${debug},c.txt,d,e.txt>" "$<IF:${debug},/a$<COMMA>b/c.txt,/a$<COMMA>b/d,e.txt>")
+split(ALL "/a,b" "$<${debug}:c$<CONFIG>.txt>;d.txt;e$<CONFIG>.txt"
+  "$<${debug}:/a$<COMMA>b/c$<CONFIG>.txt>;/a,b/d.txt;/a,b/e$<CONFIG>.txt")
+
 # What stands in the conditions, and what the values of $<CONFIG> are
 function(name_all text)
   _targets_condition_names(actual "${text}")
@@ -164,6 +173,7 @@ endfunction()
 name_all(a.txt a.txt)
 name_all("/r/$<CONFIG>/a" "/r/$<CONFIG>/a")
 name_all("$<TARGET_FILE:x>" "$<TARGET_FILE:x>")
+name_all("$<IF:${debug},/a$<COMMA>b/c,/a$<COMMA>b/$<CONFIG>>" "/a,b/c;/a,b/$<CONFIG>")
 name_all("$<${debug}:/r/$<LOWER_CASE:$<CONFIG>>/a>" "/r/$<LOWER_CASE:$<CONFIG>>/a")
 name_all("$<IF:${debug},/r/a,$<1:/r/b>>" "/r/a;/r/b")
 name_all("$<IF:${debug},a,b>/c.txt" "$<IF:${debug},a,b>/c.txt")
@@ -177,9 +187,34 @@ set(CMAKE_SYSTEM_NAME Linux)
 configure_all("a$<CONFIG>-$<PLATFORM_ID>/$<UPPER_CASE:$<CONFIG>>" "aRelease-Linux/RELEASE")
 configure_all("$<TARGET_NAME:x>/$<CONFIG>" "x/Release")
 configure_all("$<IF:$<CONFIG:debug,release>,a,b>/c" "a/c")
+configure_all("$<IF:${debug},/a$<COMMA>b/c,/a$<COMMA>b/d>" "/a,b/d")
+configure_all("/a$<COMMA>b/$<TARGET_FILE_BASE_NAME:x>.txt" "/a,b/*.txt")
 configure_all("a$<$<AND:$<NOT:${debug}>,$<BOOL:yes>>:_b>$<${debug}:_c>.txt" "a_b.txt")
 # A star stands for what is not known.
 configure_all("a$<TARGET_FILE_BASE_NAME:x>.txt" "a*.txt")
 configure_all("$<$<COMPILE_LANGUAGE:CXX>:b/>c-$<CONFIG>" "*c-Release")
 set(CMAKE_BUILD_TYPE "")
 configure_all("$<CONFIG>/a" "none/a")
+
+# Each configuration can have the file in another folder.
+function(_targets_configurations out)
+  set(${out} "Debug;Release;MinSizeRel" PARENT_SCOPE)
+endfunction()
+configure_all("$<CONFIG>/a" "Debug/a;Release/a;MinSizeRel/a")
+set(folders "${work}/one;${work}/two;${work}/three")
+set(name "h$<IF:${debug},_debug,_release>.txt")
+split(ALL "${folders}" "${name}" "$<IF:$<CONFIG:Release,MinSizeRel>,${work}/two/${name},${work}/one/${name}>")
+split(ALL "${folders}" "$<1:${name}>"
+  "$<1:$<IF:$<CONFIG:Release,MinSizeRel>,${work}/two/${name},${work}/one/${name}>>")
+set(name "$<CONFIG>/c")
+split(ALL "${folders}" "${name}"
+  "$<IF:$<CONFIG:Release>,${work}/two/$<CONFIG>/c,${work}/three/$<CONFIG>/c>")
+split(ALL "${work}/two;NONE" "${name}" "$<IF:$<CONFIG:Release>,${work}/two/$<CONFIG>/c,$<CONFIG>/c>")
+split(ALL "${folders}" "a;b" "${work}/one/a;${work}/two/b")
+# The name of a file that a rule makes counts more than one with a star.
+set(name "i$<TARGET_FILE_BASE_NAME:x>.txt")
+split(ALL "${folders}" "${name}" "${work}/one/${name}")
+set_property(GLOBAL PROPERTY "_targets_made_by_${work}/three/${name}" Rule)
+split(ALL "${folders}" "${name}" "${work}/three/${name}")
+set_property(GLOBAL PROPERTY "_targets_made_by_${work}/three/a" Rule)
+split(ALL "${folders}" "a" "${work}/one/a")
