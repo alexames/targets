@@ -234,6 +234,11 @@ elseif(SCENARIO STREQUAL "search")
   # A build directory keeps the program that it has found when a later configure has another PATH. But a
   # ccache that has come since replaces sccache. After a refusal, the next configure searches again.
   set(CMAKE_FIND_USE_CMAKE_SYSTEM_PATH FALSE)  # Only PATH counts.
+  get_cmake_property(entries CACHE_VARIABLES)  # The test can have run here before.
+  list(FILTER entries INCLUDE REGEX "^_targets_compiler_cache_")
+  foreach(entry IN LISTS entries)
+    unset(${entry} CACHE)
+  endforeach()
   function(search_on path)
     set(folders ${path})
     list(TRANSFORM folders PREPEND "${CMAKE_CURRENT_BINARY_DIR}/")
