@@ -29,10 +29,13 @@
 | has a `PUBLIC` header outside of `HEADER_DIR` in a library with `INSTALL` or `EXPORT` | move it, or add its folder to `INCLUDES PUBLIC`. The package used to lack this header without a word. |
 | has `NO_DEFAULT_FLAGS` in a rule | check the C++ standard. It is that of the project now. The keyword used to drop it. |
 | has `SOVERSION` without `VERSION` | remove it if the library should keep its name. It used to be ignored. |
+| has a list in quotes under `ARGS` or `COMMAND`, as in `ARGS "${flags}"` | leave out the quotes. In quotes, it is a single argument now. |
+| has a `project()` in a folder below `SOURCE_ROOT` | add the folders below it there. `targets_import_all()` leaves to each project what of it belongs to the build. |
 | starts programs in the debugger of Visual Studio | set `WORKING_DIRECTORY` for those that need another folder than their own. |
 | has a rule and a folder of the same name, and lists it under `DATA` or `FILES` | write `./<folder>` for the folder. The name alone stands for the files of the rule. |
 | calls `targets_import_all()` with a folder | leave the folder out, or call `import_all(<folder>)`. It used to be ignored. |
 | makes an alias for an `embed_binary()` or `flatbuffer_cpp_library()` | remove it if it is the [label](API.md#labels-and-directories) of the library, such as `Engine::Assets::Images`. The rules make that one themselves now. |
+| calls `cmake_regenerate.py --include-dir <folder>` | add the target that has the folder: `--include-dir <folder>=<target>`. |
 | calls `targets_split_visibility(EXECUTABLE ...)` with `PRIVATE` | leave out the word there, too. |
 | calls `targets_deploy_claude_skills()` | call [`targets_deploy_skills()`](API.md#targets_deploy_skills), which knows more agents. |
 

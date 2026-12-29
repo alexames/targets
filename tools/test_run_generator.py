@@ -14,6 +14,8 @@ import run_generator
 
 SCRIPT = pathlib.Path(run_generator.__file__)
 COPY = "import sys; open(sys.argv[2], 'w').write(open(sys.argv[1]).read())"
+# For tests that name drives. One of them could be on a network.
+without_disk = mock.patch.multiple("os.path", exists=lambda path: False, isdir=lambda path: False)
 
 
 class Base(unittest.TestCase):
@@ -375,13 +377,13 @@ class Apart(Base):
         self.assertEqual(self.made()["three"], "")
         # Something has written to the folder of the rule since.
         code = "import os, sys; os.makedirs(os.path.dirname(sys.argv[1]), exist_ok=True); open(sys.argv[1], 'w')"
-        for before, after in (("a", "a/b"), ("a/b", "a")):
-            with self.subTest(before=before):
-                self.generate(code, "folder=all", "local=1", arguments=[f"all/{before}"])
+        for before, after, local in (("a", "a/b", ["local=1"]), ("a/b", "a", ["local=1"]), ("a/b", "a", [])):
+            with self.subTest(before=before, local=local):
+                self.generate(code, "folder=all", *local, arguments=[f"all/{before}"])
                 self.write(self.here / f"all/{before}", "theirs")
                 here = f"{self.here.as_posix()}/all"
                 self.assertIn(f"{here}/{before} is in the way of {here}/{after}, and", self.generate(
-                    code, "folder=all", "local=1", arguments=[f"all/{after}"], status=1))
+                    code, "folder=all", *local, arguments=[f"all/{after}"], status=1))
                 self.assertEqual([path.read_text() for path in (self.here / "all").rglob("*") if path.is_file()],
                                  ["theirs"])
                 run_generator.remove(self.here / "all")
@@ -501,6 +503,7 @@ class Apart(Base):
         self.assertEqual(self.made(), {"out.txt": "['-I../../src/', '../../src/other/one/a.txt', "
                                                   "'../../src/src tree/two/b.txt']\n"})
 
+    @without_disk
     def test_inputs_with_nothing_but_the_root_in_common(self):
         root = "S:" if os.name == "nt" else ""
         layout = Paths.layout(None, f"{root}/src", f"{root}/build", inputs=[
@@ -510,6 +513,7 @@ class Apart(Base):
         self.assertEqual(layout.rewrite(f"-I={root}/one/a;{root}/two;{root}/alone.txt;{root}/three"),
                          f"-I=../../ext/a;../../ext1;../../ext2/alone.txt;{root}/three")
 
+    @without_disk
     def test_many_inputs_from_elsewhere(self):
         root = "S:" if os.name == "nt" else ""
         inputs = [f"{root}/data/{number % 50}/{number}.txt" for number in range(1000)]
@@ -1000,20 +1004,17 @@ class Paths(unittest.TestCase):
             with self.subTest(text):
                 self.assertEqual(layout.restore(text, "/tmp/run"), expected)
 
-    # The next two must not look at the drives that they name. One could be on a network.
     @unittest.skipUnless(os.name == "nt", "Windows paths")
-    @mock.patch("os.path.exists", return_value=False)
-    @mock.patch("os.path.isdir", return_value=False)
-    def test_build_at_the_root_of_a_drive(self, *_):
+    @without_disk
+    def test_build_at_the_root_of_a_drive(self):
         layout = self.layout("C:/src", "D:/", directory="D:/")
         self.assertEqual([layout.rewrite(text) for text in ("D:/a.txt", "-ID:/sub/b", "C:/src/c")],
                          ["a.txt", "-Isub/b", "../src/c"])
         self.assertEqual(layout.real("bin/a.txt"), "D:/a.txt")
 
     @unittest.skipUnless(os.name == "nt", "Windows paths")
-    @mock.patch("os.path.exists", return_value=False)
-    @mock.patch("os.path.isdir", return_value=False)
-    def test_rewrite_on_windows(self, *_):
+    @without_disk
+    def test_rewrite_on_windows(self):
         layout = self.layout("C:/My Src", "D:/build", outputs=["D:/build/sub/a b.h"], arguments=["C:/"])
         for text, expected in {
                 r"c:\my src\a": r"..\..\src\a", "/IC:/My Src/a": "/I../../src/a",

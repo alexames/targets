@@ -208,7 +208,8 @@ function(_targets_generated_sources PREFIX CONTEXT)
           "project().")
       elseif(NOT extension MATCHES
              "^([Hh]|[Hh][Hh]|[Hh][Pp]|[Hh][Pp][Pp]|[Hh][Xx][Xx]|[Hh][+][+]|inl|inc|ipp|tcc|tpp)$"
-             AND ("${file}" IN_LIST byproducts OR extension MATCHES "^(|a|so|dylib|lib|dll|exe)$"))
+             AND ("${file}" IN_LIST byproducts OR extension STREQUAL ""
+                  OR name MATCHES "[.](a|dylib|lib|dll|exe|so([.][0-9]+)*)$"))
         continue()
       endif()
       list(APPEND headers "${file}")
@@ -1307,6 +1308,10 @@ endfunction()
 # cpp_library() call. The settings of the project apply, except for the ones that report
 # problems: nobody can fix generated code.
 function(_targets_generated_library RULE ITEM ROOT)
+  _targets_property(languages GLOBAL PROPERTY ENABLED_LANGUAGES)
+  if("C" IN_LIST languages AND NOT "CXX" IN_LIST languages)
+    message(FATAL_ERROR "${RULE}: '${ITEM}' is a library of C++. Add CXX to the LANGUAGES of project().")
+  endif()
   set(TARGETS_LEGACY_KEYWORDS OFF)
   _targets_parse_cpp_rule(3 LIBRARY "" "" "")
   set(args_TARGET "${ITEM}")

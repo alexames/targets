@@ -78,6 +78,13 @@ function(_targets_discover_gtest target folder)
   if(CMAKE_VERSION VERSION_EQUAL 3.31.0)
     set(CMAKE_ROOT "${CMAKE_BINARY_DIR}/_targets/cmake")
   endif()
+  if("${args_ARGS}" MATCHES "(^|;)(--gtest_[^;]*[\\];-[^;]*)")
+    # Google Test prints its help for a flag that it does not know, and then reports success.
+    string(REPLACE "\\;" ";" argument "${CMAKE_MATCH_2}")
+    message(FATAL_ERROR
+      "cpp_test: '${target}' has the argument '${argument}' under ARGS. A list in quotes is a single "
+      "argument. Leave out the quotes, so that the program gets each flag by itself.")
+  endif()
   if(CMAKE_VERSION VERSION_LESS 3.31 AND "${args_ARGS}" MATCHES "^;|;;|;$|[\\];")
     message(WARNING
       "cpp_test: '${target}' has ARGS with an empty argument or a semicolon. For Google Test, that "

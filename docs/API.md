@@ -564,7 +564,7 @@ keeps its labels when another one embeds it.
 
 | Function | |
 | --- | --- |
-| `targets_import_all()` | Import every directory below `SOURCE_ROOT` that has a `CMakeLists.txt`, except for build directories. This is what most projects need. |
+| `targets_import_all()` | Import every directory below `SOURCE_ROOT` that has a `CMakeLists.txt`, except for build directories. This is what most projects need. A directory with a `project()` adds those below it by itself. |
 | `import_all(<dir>)` | The same for a directory in there. |
 | `import_subdirectory(<dir>)` | Import one directory, relative to `SOURCE_ROOT`, unless that has happened. |
 | `import_dependencies(<target> "<label>;...")` | Import what these labels name. The rules call it for you. |

@@ -371,10 +371,12 @@ class Step:
 
     def make_way(self, result, place):
         """Remove a file where a result needs a folder, or a folder where it is a file, if the rule has
-        made that before."""
-        former = set(map(fold, self.made_before(place)))
-        for path in walk(place) if os.path.isdir(place) else [place]:
-            if fold(path) not in former:
+        made that before. A file in the folder that something else has written since is not its own."""
+        former = {fold(path): state for path, state in self.made_before(place).items()}
+        folder = os.path.isdir(place)
+        for path in walk(place) if folder else [place]:
+            state = former.get(fold(path))
+            if state is None or folder and rewritten(identity(path), state):
                 raise Failure(in_the_way(path, result))
         remove(place)
 

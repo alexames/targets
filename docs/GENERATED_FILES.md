@@ -182,9 +182,10 @@ The name of a rule stands for all files that it makes.
 Declare the rule first. Headers are included by their path in `OUTPUTS`: with
 `OUTPUTS enums/color.h`, write `#include "enums/color.h"`.
 
-Under `SOURCES`, a source can also include a file of another kind, such as a table `tokens.def`. The
-project has to use the languages of the files to compile: without `C` under `LANGUAGES` of `project()`, a
-rule that makes `parser.c` is an error.
+Under `SOURCES`, a source can also include a file of another kind, such as a table `tokens.def`. With
+`PUBLIC`, a package has these files beside the headers. List one that no source includes, such as a log,
+under `BYPRODUCTS` of the rule. The project has to use the languages of the files to compile: without `C`
+under `LANGUAGES` of `project()`, a rule that makes `parser.c` is an error.
 
 A rule does not belong under `DEPENDENCIES`, which lists libraries. When several targets need the
 same generated code, put it in one library and depend on that, so it is compiled once.

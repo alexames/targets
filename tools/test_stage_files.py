@@ -233,6 +233,17 @@ class StageFiles(unittest.TestCase):
         self.write("source/data/a.txt", "a")
         self.assertIn("data/a.txt goes to bin/data/a.txt, where a folder with other files is", self.stage(1))
 
+    def test_a_file_outside_of_the_build_becomes_a_folder(self):
+        command = self.command(name="build/_targets/lists/main")
+        self.run_script(command)
+        (self.root / "source/data/a.txt").unlink()
+        self.write("source/data/a.txt/deep/c.txt", "c")
+        self.assertIn("a.txt/deep/c.txt goes to bin/data/a.txt/deep/c.txt, but bin/data/a.txt is a file. Delete it",
+                      self.run_script(command, 1))
+        (self.root / "bin/data/a.txt").unlink()
+        self.run_script(command)
+        self.assertEqual(self.copies(), {"data/a.txt/deep/c.txt": "c", "data/deep/b.txt": "b", "one.txt": "1"})
+
     def test_a_file_of_two_targets_becomes_a_folder(self):
         names = ("lists/main", "lists/other")
         for name in names:

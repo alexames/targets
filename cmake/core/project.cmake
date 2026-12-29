@@ -178,6 +178,9 @@ function(_targets_forget_former_defaults)
       "TARGETS_STAGE_RUNTIME_DLLS;ON;^Copy dependency runtime DLLs"
       "TARGETS_SCAN_FOR_MODULES;OFF;^Leave module-import scanning")
     list(POP_FRONT entry variable default help)
+    # Read it on every system, or CMake reports an option as unused that only some of them need.
+    string(REPLACE "MSVC_" "" key "${variable}")
+    set(value "${${variable}}${${key}}")
     if(DEFINED CACHE{${variable}} AND "$CACHE{${variable}}" STREQUAL default)
       _targets_property(description CACHE ${variable} PROPERTY HELPSTRING)
       if(description MATCHES "${help}")

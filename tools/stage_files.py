@@ -292,7 +292,7 @@ class Stage:
                 both = origin(source, path), mark(copied)
                 if copied is None or self.record.get(target) != both:
                     if copied is None:
-                        patiently(copy, path, target, private)
+                        self.add(path, target, private)
                     elif not patiently(is_same, path, target):
                         self.check(path, target, copied)
                         patiently(copy, path, target, private)
@@ -321,6 +321,19 @@ class Stage:
     def remember(self, copies):
         write_text(self.record_path, "".join(
             f"{source}\t{copied}\t{target}\n" for target, (source, copied) in copies.items()))
+
+    @staticmethod
+    def add(path, target, private):
+        """Make a copy where nothing is so far."""
+        try:
+            patiently(copy, path, target, private)
+        except (FileExistsError, FileNotFoundError, NotADirectoryError):
+            place = target
+            while not os.path.lexists(full(place)):
+                place = os.path.dirname(place)
+            if os.path.isdir(full(place)):
+                raise
+            raise Problem(f"{unix(path)} goes to {target}, but {place} is a file. Delete it") from None
 
     def check(self, path, target, copied):
         """Stop if the place of a copy is not for this one."""

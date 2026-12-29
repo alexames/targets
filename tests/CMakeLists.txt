@@ -1436,12 +1436,14 @@ foreach(scenario IN LISTS scenarios)
     --build-options -Dscenario=${scenario} -DCMAKE_BUILD_TYPE=Release
     --test-command "${CMAKE_CTEST_COMMAND}" -C Release --output-on-failure)
 endforeach()
+# Some settings have an effect on one system only. That is no reason for a warning elsewhere.
 add_test(NAME configure_order COMMAND "${CMAKE_COMMAND}" -Dscenario=order
+  -DTARGETS_MSVC_EDIT_AND_CONTINUE=OFF -DTARGETS_EDIT_AND_CONTINUE=OFF -DTARGETS_STAGE_RUNTIME_DLLS=OFF
   -S "${CMAKE_CURRENT_LIST_DIR}/integration/configure"
   -B "${CMAKE_CURRENT_BINARY_DIR}/configure_order")
 set_tests_properties(configure_order PROPERTIES
   PASS_REGULAR_EXPRESSION "'Fallback'[ \t\r\n]+is[ \t\r\n]+declared[ \t\r\n]+already"
-  FAIL_REGULAR_EXPRESSION "CMake[ \t\r\n]+Error")
+  FAIL_REGULAR_EXPRESSION "CMake[ \t\r\n]+Error;not[ \t\r\n]+used")
 add_test(NAME configure_cache COMMAND "${CMAKE_COMMAND}" -Dscenario=cache
   -S "${CMAKE_CURRENT_LIST_DIR}/integration/configure"
   -B "${CMAKE_CURRENT_BINARY_DIR}/configure_cache")
@@ -1523,6 +1525,7 @@ foreach(kind input source header data resource file)
   add_error_test(genrule_errors conditional_${kind}
     "The rule Header is in a condition: .*put the condition around the files under its OUTPUTS")
 endforeach()
+add_error_test(genrule_errors language_of_library "embed_binary: 'X' is a library of C[+][+]. Add CXX to the")
 add_error_test(genrule_errors language
   "Parser under SOURCES, which makes parser.c[.] .*does not use the language C[.] Add C to the LANGUAGES")
 add_error_test(genrule_errors schema_rule "Header under SCHEMAS, which makes no such file")
@@ -1549,6 +1552,8 @@ add_error_test(rule_errors target_as_data "write [$]<TARGET_FILE:Tool>")
 add_error_test(rule_errors data_of_objects "cannot have data. Its type is OBJECT_LIBRARY")
 add_error_test(rule_errors resources_of_interface "cannot have data. Its type is INTERFACE_LIBRARY")
 add_error_test(rule_errors literal "LITERAL is the last word of the list DEFINITIONS")
+add_error_test(rule_errors gtest_arguments
+  "argument '--gtest_shuffle;--gtest_repeat=2' under ARGS[.] A list in quotes is a single argument")
 add_error_test(rule_errors static_program "which cannot be marked STATIC or SHARED")
 add_error_test(rule_errors import_elsewhere "Choose the folder with targets_configure[(]SOURCE_ROOT")
 add_error_test(rule_errors no_source_root "targets_import_all: there is no directory")

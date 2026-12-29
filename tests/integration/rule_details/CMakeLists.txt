@@ -57,6 +57,17 @@ foreach(pair "Reads_one=0" "Labels=fast;small")
   endif()
 endforeach()
 
+# Sources can include all that a rule makes, except for libraries, names without an extension, and other
+# kinds of files under BYPRODUCTS.
+genrule(TARGET Made TOOL cmake OUTPUTS made.h made.def made.txt made.lib libmade.so libmade.so.1.2 MADE
+  BYPRODUCTS more.h made.log ARGUMENTS -E touch <OUTPUTS> more.h made.log)
+cpp_library(TARGET Offers SOURCES PUBLIC Made PRIVATE part.cpp)
+get_property(headers TARGET Offers PROPERTY TARGETS_PUBLIC_HEADERS)
+list(TRANSFORM headers REPLACE "^.*/" "")
+if(NOT headers STREQUAL "made.h;made.def;made.txt;more.h")
+  message(SEND_ERROR "Offers has the headers ${headers}")
+endif()
+
 # A project can write its own install rules for a library with the folder of its headers.
 cpp_library(TARGET Exported HEADER_DIR include SOURCES PUBLIC exported/exported.h
   INCLUDES PUBLIC include/ $<INSTALL_INTERFACE:include;include/exported>)

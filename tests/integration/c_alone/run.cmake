@@ -1,5 +1,5 @@
 # Build a project without C++ with most of the settings, in the directory of its sources. Two such
-# builds make the same program, and a warning ends one.
+# builds make the same program, except with Clang. A warning ends one.
 cmake_minimum_required(VERSION 3.20)
 file(REMOVE_RECURSE "${work}")
 
@@ -19,6 +19,8 @@ foreach(place one another/place)
   if(NOT printed MATCHES "LTO: ON" AND NOT printed MATCHES "requested LTO")
     message(FATAL_ERROR "LTO is off without a word:\n${printed}")
   endif()
+  # What Clang makes with these settings depends on the folder, as docs/API.md says.
+  string(REGEX MATCH "identification is (Apple)?Clang [0-9.]+\r?\n" clang "${printed}")
   run("${CMAKE_COMMAND}" --build "${tree}" --config RelWithDebInfo)
   file(READ "${tree}/program-RelWithDebInfo.txt" program)
   run("${program}")
@@ -29,7 +31,7 @@ foreach(place one another/place)
   list(APPEND sums "${sum}")
 endforeach()
 list(REMOVE_DUPLICATES sums)
-if(sums MATCHES ";")
+if(sums MATCHES ";" AND NOT clang)
   message(SEND_ERROR "The programs of two builds differ")
 endif()
 
