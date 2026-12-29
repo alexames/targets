@@ -70,6 +70,13 @@ endfunction()
 # LITERAL makes a value of the next word, even of one that is spelled like a keyword. It stays
 # in the list for the platform filter, which runs next and removes it.
 function(_targets_split_access CONTEXT TYPE VAR_NAME)
+  if("${ARGN}" STREQUAL "")
+    foreach(name BARE PUBLIC PRIVATE)
+      set(${name}_${VAR_NAME} "" PARENT_SCOPE)
+    endforeach()
+    set(${VAR_NAME}_GROUPED FALSE PARENT_SCOPE)
+    return()
+  endif()
   set(BARE "")
   set(PUBLIC "")
   set(PRIVATE "")

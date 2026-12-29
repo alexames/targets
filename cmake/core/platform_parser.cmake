@@ -123,9 +123,14 @@ endmacro()
 # Filter a token list by the current build platform. Convenience wrapper
 # around _targets_parse_platforms_for.
 function(_targets_parse_platforms OUT_VAR)
-  _targets_get_current_platform(_current)
   cmake_parse_arguments(PARSE_ARGV 1 _given "" "" "")
-  _targets_parse_platforms_for(_result "${_current}" ${_given_UNPARSED_ARGUMENTS})
+  set(_result "${_given_UNPARSED_ARGUMENTS}")
+  set(_result_OTHER "")
+  # Most lists have none of the words, and each rule has many lists.
+  if("${_result}" MATCHES "(^|;)(WINDOWS|LINUX|MACOS|ANDROID|EMSCRIPTEN|DEFAULT|LITERAL)(;|$)")
+    _targets_get_current_platform(_current)
+    _targets_parse_platforms_for(_result "${_current}" ${_given_UNPARSED_ARGUMENTS})
+  endif()
   set(${OUT_VAR} "${_result}" PARENT_SCOPE)
   set(${OUT_VAR}_OTHER "${_result_OTHER}" PARENT_SCOPE)
 endfunction()
