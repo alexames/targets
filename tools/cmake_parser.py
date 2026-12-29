@@ -294,8 +294,7 @@ class CMakeScript:
     def conditions(self) -> "Dict[int, tuple[str, ...]]":
         """What can leave out each of the calls(), by the id() of the statement.
 
-        These are the if() blocks around it, and those before it with a return(). A check such as
-        if(NOT TARGET Core) is none, because it only leaves out what is there already.
+        These are the if() blocks around it, and those before it with a return().
         """
         result = {}
         blocks: List[str] = []
@@ -312,8 +311,16 @@ class CMakeScript:
             elif statement.command == "return" and blocks:
                 returns.append(f"the return() in {blocks[-1]}")
             result[id(statement)] = tuple(condition for condition in blocks + returns
-                                          if not re.fullmatch(r"if\(NOT TARGET \S+\)", condition))
+                                          if not _is_guard(condition, statement))
         return result
+
+
+def _is_guard(condition: str, statement: Statement) -> bool:
+    """Whether a condition only leaves out a target, or a directory, that is there already."""
+    match = re.fullmatch(r'(?:if\(NOT |the (?:else\(\) of|return\(\) in) if\()TARGET "?([^\s"]+)"?\)', condition)
+    return match is not None and (
+        statement.command in ("add_subdirectory", "import_subdirectory")
+        or match[1].split("::")[-1] in {strip_quotes(token.value) for token in statement.arguments})
 
 
 # =============================================================================
@@ -1563,7 +1570,7 @@ def parse(contents: str) -> CMakeScript:
 
 
 def parse_targets(
-    contents: str,
+    contents: Union[str, CMakeScript],
     cmake_lists_path: str = "",
     unreadable: "Optional[List[CMakeParseError]]" = None
 ) -> List[Union[CppBinary, CppLibrary, FlatbuffersCppTarget]]:
@@ -1571,7 +1578,7 @@ def parse_targets(
     Parse a CMake script and extract all C++ targets.
 
     Args:
-        contents: The CMake script content
+        contents: The CMake script content, or what parse() makes of it
         cmake_lists_path: Path to the CMakeLists.txt directory
         unreadable: Gets an error for each call that says too little about its target, such as
             cpp_binary(${arguments}). Without this, the first one is raised.
@@ -1581,7 +1588,8 @@ def parse_targets(
         a function or macro of the script declares
     """
     targets = []
-    for statement in parse(contents).calls():
+    script = parse(contents) if isinstance(contents, str) else contents
+    for statement in script.calls():
         try:
             target = parse_target(cmake_lists_path, statement)
         except CMakeParseError as error:

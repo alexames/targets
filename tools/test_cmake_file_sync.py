@@ -536,10 +536,11 @@ LIBRARY = ('cpp_library(\n  TARGET Lib\n  SOURCES\n    PUBLIC lib.h\n    PRIVATE
 class TestWholeRuns(unittest.TestCase):
     """The whole script, in a repository with changes that are not committed."""
 
-    def git(self, *arguments):
-        subprocess.run(['git', '-c', 'user.name=T', '-c', 'user.email=t@example.com',
-                        '-c', 'commit.gpgsign=false', *arguments],
-                       cwd=self.root, check=True, capture_output=True)
+    def git(self, *arguments, **environment):
+        """Run git, and return what it prints."""
+        return subprocess.run(['git', '-c', 'user.name=T', '-c', 'user.email=t@example.com',
+                               '-c', 'commit.gpgsign=false', *arguments], cwd=self.root, check=True,
+                              capture_output=True, encoding='utf-8', env={**os.environ, **environment}).stdout
 
     def write(self, files):
         """Write files, named from the folder of the library."""
@@ -644,7 +645,20 @@ class TestWholeRuns(unittest.TestCase):
             self.move('old.cpp', 'new.cpp')
             (self.root / 'Source/Lib/new.cpp').unlink()
 
-        self.check(change, LIBRARY.replace('      old.cpp\n', ''))
+        for name in ('old.cpp', 'new.cpp'):
+            self.check(change, LIBRARY.replace('      old.cpp\n', ''), before=LIBRARY.replace('old.cpp', name))
+
+    def test_a_new_name_can_have_the_same_letters(self):
+        before = LIBRARY.replace('old.cpp', 'old.cpp parts/part.cpp')
+
+        def change():
+            self.move('old.cpp', 'Old.cpp')
+            self.move('parts', 'other')
+            self.move('other', 'Parts')
+
+        for arguments in (), ('--renames-only',):
+            self.check(change, before.replace('old', 'Old').replace('parts', 'Parts'), *arguments, before=before,
+                       files={'parts/part.cpp': '// part\n' + OLD})
 
     def test_a_new_name_can_be_listed_already(self):
         before = LIBRARY.replace('old.cpp\n', 'old.cpp\n      new.cpp\n')
@@ -690,8 +704,8 @@ class TestWholeRuns(unittest.TestCase):
                    says='Lib: there is no folder .*Include, so its files are not checked')
 
     def test_only_what_git_once_had_is_gone(self):
-        before = LIBRARY.replace(
-            'old.cpp\n', 'old.cpp\n      older.cpp first.cpp renamed.cpp branch.cpp\n      new.cpp\n')
+        before = LIBRARY.replace('old.cpp\n', 'old.cpp\n      Older.cpp first.cpp renamed.cpp branch.cpp '
+                                 'merged.cpp\n      new.cpp\n')
 
         def change():
             self.git('checkout', '-q', '-b', 'branch')
@@ -702,15 +716,59 @@ class TestWholeRuns(unittest.TestCase):
             self.git('commit', '-q', '-m', 'One file less')
             self.git('checkout', '-q', '-')
             self.git('merge', '-q', '--no-ff', '-m', 'Branch', 'branch')
+            self.git('checkout', '-q', '-b', 'other')
+            self.git('commit', '-q', '--allow-empty', '-m', 'Nothing')
+            self.git('checkout', '-q', '-')
+            self.git('merge', '-q', '--no-ff', '--no-commit', 'other')
+            self.write({'merged.cpp': 'int merged;\n'})
+            self.git('add', '-A')
+            self.git('commit', '-q', '-m', 'Another branch, and one file more')
             self.move('first.cpp', 'renamed.cpp')
             self.git('commit', '-q', '-m', 'Another name')
-            self.git('rm', '-q', 'Source/Lib/older.cpp', 'Source/Lib/renamed.cpp')
-            self.git('commit', '-q', '-m', 'Two files less')
+            self.git('rm', '-q', *(f'Source/Lib/{name}.cpp' for name in ('older', 'renamed', 'merged')))
+            self.git('commit', '-q', '-m', 'Three files less')
             (self.root / 'Source/Lib/old.cpp').unlink()
 
         self.check(change, LIBRARY.replace('old.cpp', 'new.cpp'), before=before,
                    files={'older.cpp': OLD, 'first.cpp': 'int first;\n'},
-                   says='Lib: These missing files stay listed, because git has never had them: new.cpp')
+                   says='Lib: These missing files stay listed, because git finds no commit that has them: new.cpp')
+
+    def test_a_shallow_clone_does_not_know_what_is_gone(self):
+        def change():
+            self.git('rm', '-q', 'Source/Lib/old.cpp')
+            self.git('commit', '-q', '-m', 'One file less')
+            self.git('-c', 'core.autocrlf=false', 'clone', '-q', '--depth', '1', self.root.absolute().as_uri(), 'clone')
+            self.root = self.root / 'clone'
+
+        self.check(change, says='Lib: These missing files stay listed, because this shallow clone has no commit '
+                                'with them: old.cpp')
+
+    def test_a_damaged_history_does_not_tell_what_is_gone(self):
+        def change():
+            self.git('rm', '-q', 'Source/Lib/old.cpp')
+            self.git('commit', '-q', '-m', 'One file less')
+            commit = self.git('rev-parse', 'HEAD~1').strip()
+            path = self.root / '.git/objects' / commit[:2] / commit[2:]
+            path.chmod(0o600)
+            path.unlink()
+
+        self.check(change, says='because git cannot read all commits: old.cpp')
+
+    def test_a_repository_without_a_commit(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            self.root = Path(tmpdir)
+            self.git('init', '-q')
+            self.write({'CMakeLists.txt': LIBRARY, 'Include/lib.h': '', 'lib.cpp': ''})
+            self.assertRegex(self.sync(), 'because git finds no commit that has them: old.cpp')
+            self.assertEqual(self.text(), LIBRARY)
+
+    def test_a_hook_can_have_another_index(self):
+        def change():
+            shutil.copy(self.root / '.git/index', self.root / '.git/next')
+            self.git('mv', 'Source/Lib/old.cpp', 'Source/Lib/new.cpp', **environment)
+
+        environment = {'GIT_INDEX_FILE': '.git/next'}
+        self.check(change, LIBRARY.replace('old.cpp', 'new.cpp'), environment=environment)
 
     def test_a_folder_outside_of_git_is_left_alone(self):
         before = LIBRARY.replace('  SOURCES', '  SOURCE_DIR ../../../sdk/src\n  SOURCES')
@@ -764,13 +822,16 @@ class TestWholeRuns(unittest.TestCase):
         """What a repository says does not count for the files of another one."""
         allow = ('-c', 'protocol.file.allow=always')
         before = LIBRARY.replace('old.cpp\n', 'old.cpp kept.cpp\n      vendor/lapi.c vendor/ldo.c\n'
+                                 '      vendor/lgc.c\n'
                                  '      vendor/config.c vendor/deep/zlib.c\n      gone.cpp\n'
                                  '      version.cpp\n')
         with tempfile.TemporaryDirectory() as tmpdir:
             deep = Path(tmpdir) / 'deep'
             self.start(deep, {'../../zlib.c': OLD})
             module = Path(tmpdir) / 'module'
-            self.start(module, {'../../lapi.c': OLD, '../../ldo.c': OLD, '../../.gitignore': 'config.c\n'})
+            self.start(module, {'../../lapi.c': OLD, '../../ldo.c': OLD, '../../lgc.c': '// gc\n' + OLD,
+                                '../../.gitignore': 'config.c\n'})
+            self.git('rm', '-q', '-r', 'Source')
             self.git(*allow, 'submodule', 'add', '-q', '../deep', 'deep')
             self.git('commit', '-q', '-m', 'Deep')
             self.start(Path(tmpdir) / 'project', {
@@ -781,13 +842,16 @@ class TestWholeRuns(unittest.TestCase):
             self.git('rm', '-q', 'lapi.c')
             self.git('commit', '-q', '-m', 'One file less')
             (self.root / 'ldo.c').unlink()
+            self.git('mv', 'lgc.c', 'gc.c')
             self.root = project
             for name in ('gone.cpp', 'old.cpp', 'kept.cpp'):
                 (self.root / 'Source/Lib' / name).unlink()
             self.git('update-index', '--skip-worktree', 'Source/Lib/old.cpp')
             self.git('update-index', '--assume-unchanged', 'Source/Lib/kept.cpp')
-            output = self.sync()
-            after = before.replace('      vendor/lapi.c vendor/ldo.c\n', '').replace('      gone.cpp\n', '')
+            # A hook gets this, and the index of the project is not that of the submodule.
+            output = self.sync(environment={'GIT_INDEX_FILE': str(self.root / '.git/index')})
+            after = before.replace('      vendor/lapi.c vendor/ldo.c\n', '').replace('lgc.c', 'gc.c').replace(
+                '      gone.cpp\n', '')
             self.assertEqual(self.text(), after, output)
             for says in ('git ignores them: vendor/config.c, version.cpp|git ignores them: version.cpp, vendor/config.c',
                          'the submodule .*/Source/Lib/vendor/deep is not checked out: vendor/deep/zlib.c',
@@ -797,7 +861,7 @@ class TestWholeRuns(unittest.TestCase):
             self.git('submodule', 'deinit', '-q', '-f', '--all')
             output = self.sync()
             self.assertRegex(output, 'because the submodule .*/Source/Lib/vendor is not checked out: '
-                                     'vendor/config.c, vendor/deep/zlib.c')
+                                     'vendor/gc.c, vendor/config.c, vendor/deep/zlib.c')
             self.assertRegex(output, 'because git ignores them: version.cpp\n')
             self.assertEqual(self.text(), after)
 
@@ -854,12 +918,14 @@ class TestWholeRuns(unittest.TestCase):
 
     def test_a_moved_folder_leaves_files_behind(self):
         before = LIBRARY.replace(
-            'old.cpp\n', '../Shared/shared.cpp\n      gone.cpp lost.cpp\n      new.cpp\n      kept.cpp\n')
+            'old.cpp\n', '../Shared/shared.cpp\n      gone.cpp lost.cpp older.cpp\n      new.cpp\n      kept.cpp\n')
         with tempfile.TemporaryDirectory() as tmpdir:
             self.start(Path(tmpdir), {'CMakeLists.txt': before, '../Shared/shared.cpp': 'int shared;\n',
-                                      'gone.cpp': 'int gone;\n', 'lost.cpp': 'int lost;\n',
+                                      'gone.cpp': 'int gone;\n', 'lost.cpp': 'int lost;\n', 'older.cpp': '',
                                       'kept.cpp': 'int kept;\n' + OLD})
             (self.root / 'Source/Core').mkdir()
+            self.git('rm', '-q', 'Source/Lib/older.cpp')
+            self.git('commit', '-q', '-m', 'One file less')
             self.git('rm', '-q', 'Source/Lib/lost.cpp')
             self.git('mv', 'Source/Lib', 'Source/Core/Lib')
             (self.root / 'Source/Core/Lib/gone.cpp').unlink()
@@ -870,9 +936,9 @@ class TestWholeRuns(unittest.TestCase):
                           'name', output)
             self.assertRegex(output, 'because git has moved the CMakeLists.txt away from .*/Source/Lib, where '
                                      'they still exist: ../Shared/shared.cpp')
-            self.assertRegex(output, 'because git has never had them: new.cpp')
+            self.assertRegex(output, 'because git finds no commit that has them: new.cpp')
             self.assertEqual((self.root / 'Source/Core/Lib/CMakeLists.txt').read_text(),
-                             before.replace('      gone.cpp lost.cpp\n', ''))
+                             before.replace('      gone.cpp lost.cpp older.cpp\n', ''))
 
     def test_files_of_a_moved_folder_can_have_new_names(self):
         before = (LIBRARY.replace('old.cpp\n', 'old.cpp\n      parts/part.cpp\n').replace(
@@ -986,13 +1052,13 @@ class TestGetGitStatus(unittest.TestCase):
         self.assertEqual(status.renames['x.hpp'], 'y.hpp')
 
     def test_parse_deleted_files(self):
-        mock_output = " D one.cpp\0D  two.cpp\0 M three.cpp\0RD five.cpp\0four.cpp\0"
+        mock_output = " D one.cpp\0D  two.cpp\0 M three.cpp\0RD five.cpp\0four.cpp\0CD six.cpp\0seven.cpp\0"
 
         with patch('cmake_file_sync.run_git_command') as mock_run:
             mock_run.return_value = MagicMock(returncode=0, stdout=mock_output, stderr='')
             status = get_git_status()
 
-        self.assertEqual(status.deleted, {'one.cpp', 'two.cpp', 'four.cpp'})
+        self.assertEqual(status.deleted, {'one.cpp', 'two.cpp', 'four.cpp', 'five.cpp', 'six.cpp'})
         self.assertEqual(status.renames, {})
 
     def test_git_failure(self):

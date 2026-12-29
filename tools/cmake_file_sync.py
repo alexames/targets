@@ -39,7 +39,7 @@ import subprocess
 import sys
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Dict, Iterable, List, Optional, Set, Tuple, Union
+from typing import Dict, FrozenSet, Iterable, List, Optional, Set, Tuple, Union
 
 from cmake_parser import (
     CPP_TEST_SINGLE_VALUE,
@@ -51,6 +51,7 @@ from cmake_parser import (
     CppTarget,
     FlatbuffersCppTarget,
     CMakeParseError,
+    CMakeScript,
     Token,
     add_project_settings,
     escape_unprintable_output,
@@ -114,6 +115,26 @@ class GitError(Exception):
     pass
 
 
+@functools.lru_cache(maxsize=None)
+def _find_local_variables() -> FrozenSet[str]:
+    """The names of the environment variables that are about a single repository."""
+    names = subprocess.run(['git', 'rev-parse', '--local-env-vars'], capture_output=True, text=True,
+                           check=False).stdout.split()
+    return frozenset(names) - {'GIT_CONFIG_PARAMETERS', 'GIT_CONFIG_COUNT'}
+
+
+def _environment_in(folder: Optional[Path]) -> Optional[Dict[str, str]]:
+    """The environment for git in a folder, or None for that of this process.
+
+    A hook gets variables such as GIT_INDEX_FILE, which name parts of its own repository. A submodule
+    must not see them.
+    """
+    if (folder is None or not any(name.startswith('GIT_') for name in os.environ)
+            or find_repository(folder) == find_repository(Path.cwd())):
+        return None
+    return {name: value for name, value in os.environ.items() if name not in _find_local_variables()}
+
+
 def run_git_command(args: List[str], cwd: Optional[Path] = None,
                     text_input: Optional[str] = None) -> subprocess.CompletedProcess:
     """
@@ -139,6 +160,7 @@ def run_git_command(args: List[str], cwd: Optional[Path] = None,
             encoding='utf-8',
             errors='surrogateescape',
             cwd=cwd,
+            env=_environment_in(cwd),
             check=False
         )
         return result
@@ -183,13 +205,13 @@ def get_git_status(repo_path: Optional[Path] = None) -> GitStatus:
         # The old name of a renamed or copied file follows as a field of its own.
         if index_status in 'RC' or worktree_status in 'RC':
             old_path = next(fields, '')
-            # If the new file is gone, too, the old one is as good as deleted.
-            if 'R' in (index_status, worktree_status):
-                if worktree_status == 'D':
+            if worktree_status == 'D':  # The new file is gone, too.
+                status.deleted.add(filename)
+                if index_status == 'R':
                     status.deleted.add(old_path)
-                else:
-                    status.renames[old_path] = filename
-                    logger.debug(f"Detected rename: {old_path} -> {filename}")
+            elif 'R' in (index_status, worktree_status):
+                status.renames[old_path] = filename
+                logger.debug(f"Detected rename: {old_path} -> {filename}")
         elif 'D' in (index_status, worktree_status):
             status.deleted.add(filename)
 
@@ -285,6 +307,11 @@ def _find_not_checked_out(repository: Path) -> Tuple[Dict[str, str], List[str]]:
     return files, submodules
 
 
+def find_missing_submodules(repository: Path) -> List[str]:
+    """The full paths of the submodules of a repository that are not checked out."""
+    return _find_not_checked_out(repository)[1]
+
+
 def why_not_checked_out(path: str, repository: Path) -> str:
     """
     Tell why git left out a file that a commit has.
@@ -301,7 +328,7 @@ def why_not_checked_out(path: str, repository: Path) -> str:
     return f"the submodule {module} is not checked out" if module else files.get(path, "")
 
 
-def find_former(repository: Path, paths: Iterable[str]) -> Set[str]:
+def find_former(repository: Path, paths: Iterable[str]) -> Tuple[Set[str], str]:
     """
     Find the files that a commit has had.
 
@@ -310,19 +337,29 @@ def find_former(repository: Path, paths: Iterable[str]) -> Set[str]:
         paths: Full paths of files in it
 
     Returns:
-        Those that the last commit or one before it has added, as far as this checkout has the history
+        Those that the last commit or one before it has added, and why the others are none of them
     """
     top = repository.as_posix().rstrip('/') + '/'
-    names = ''.join(f":(top,literal){path[len(top):]}\n" for path in paths)
+    names = ''.join(f":(top,literal,icase){path[len(top):]}\n" for path in paths)
+    reason = "git finds no commit that has them"
     try:
         result = run_git_command(
             ['-c', 'log.showRoot=true', '-c', 'log.showSignature=false', 'log', '--stdin', '--format=',
-             '--name-only', '-z', '--no-renames', '--full-history', '--diff-filter=A'],
+             '--name-only', '-z', '-m', '--no-renames', '--full-history', '--diff-filter=A'],
             cwd=repository, text_input=f"HEAD\n--\n{names}")
+        had = {normalize_path(top + name) for name in result.stdout.split('\0')}
+        found = {path for path in paths if normalize_path(path) in had}
+        if len(found) < len(set(paths)):
+            answer = run_git_command(['rev-parse', '--is-shallow-repository', '--verify', '-q', 'HEAD'],
+                                     cwd=repository)
+            if answer.stdout.startswith('true'):
+                reason = "this shallow clone has no commit with them"
+            elif result.returncode and not answer.returncode:  # There are commits.
+                reason = "git cannot read all commits"
+        return found, reason
     except GitError as e:
         logger.debug(f"Could not ask git about {repository}: {e}")
-        return set()
-    return {top + name for name in result.stdout.split('\0')}.intersection(paths)
+        return set(), reason
 
 
 # =============================================================================
@@ -800,14 +837,19 @@ def keep_doubtful(cmake_dir: Path, target: Union[CppTarget, FlatbuffersCppTarget
     places: Dict[Path, Dict[str, Set[str]]] = {}
     for path, old in files.items():
         if path not in doubts and has_git and not gone.intersection(map(normalize_path, (path, old))):
-            doubts[path] = "git has never had them"
             for repository, name in map(locate_in_git, (path, old)):
                 if repository is not None:
                     places.setdefault(repository, {}).setdefault(name, set()).add(path)
+    found: Set[str] = set()
     for repository, paths in places.items():
-        for name in find_former(repository, paths):
-            for path in paths[name]:
-                doubts.pop(path, None)
+        former_files, reason = find_former(repository, paths)
+        for name, listed in paths.items():
+            if name in former_files:
+                found.update(listed)
+            else:
+                doubts.update(dict.fromkeys(listed, reason))
+    for path in found:
+        doubts.pop(path, None)
 
     kept: Dict[str, List[str]] = {}
     for _, entries, directory in changes.lists():
@@ -959,6 +1001,12 @@ def remove_tokens_from_content(content: str, tokens: List[Token]) -> str:
     )
 
 
+@functools.lru_cache(maxsize=None)
+def parse_once(content: str) -> CMakeScript:
+    """Parse a CMakeLists.txt, which several steps look at."""
+    return parse(content)
+
+
 def read_targets(cmake_dir: Path, content: str,
                  result: 'SyncResult') -> List[Union[CppTarget, FlatbuffersCppTarget]]:
     """Parse the targets of a CMakeLists.txt, with the HEADER_DIR that their project sets.
@@ -972,7 +1020,7 @@ def read_targets(cmake_dir: Path, content: str,
         The other targets
     """
     unreadable: List[CMakeParseError] = []
-    targets = parse_targets(content, str(cmake_dir), unreadable)
+    targets = parse_targets(parse_once(content), str(cmake_dir), unreadable)
     result.skipped = [str(error) for error in unreadable]
     add_project_settings(targets, cmake_dir)
     return targets
@@ -981,7 +1029,7 @@ def read_targets(cmake_dir: Path, content: str,
 def find_outputs(content: str) -> Set[str]:
     """The files that the build makes with the rules of a CMakeLists.txt, also in functions."""
     outputs: Set[str] = set()
-    for statement in parse(content).statements:
+    for statement in parse_once(content).statements:
         if statement.command in ("genrule", "targets_codegen"):
             try:
                 outputs.update(parse_genrule(statement).outputs)
@@ -1138,7 +1186,7 @@ def find_file_lists(target: Union[CppTarget, FlatbuffersCppTarget], cmake_dir: P
 
 
 def find_listed(cmake_files: Iterable[Path]) -> Set[str]:
-    """The normalized full paths of all files that some CMakeLists.txt files list."""
+    """The full paths of all files that some CMakeLists.txt files list."""
     listed: Set[str] = set()
     for cmake_path in cmake_files:
         try:
@@ -1149,8 +1197,10 @@ def find_listed(cmake_files: Iterable[Path]) -> Set[str]:
             continue
         for target in targets:
             for entries, _, _, directories in find_file_lists(target, cmake_path.parent):
-                listed.update(normalize_path(_real_path(entry, directory)) for entry in entries
-                              for directory in directories if directory is not None)
+                for directory in directories if entries else []:
+                    if directory is not None:
+                        folder = Path(real_path(directory))
+                        listed.update(os.path.abspath(folder / entry).replace('\\', '/') for entry in entries)
     return listed
 
 
@@ -1204,7 +1254,7 @@ def update_cmake_content(
         cmake_path: Path to CMakeLists.txt
         renames: Dictionary of old_path -> new_path renames
         content: Optional pre-loaded content (if None, reads from disk)
-        listed_elsewhere: What find_listed says about all CMakeLists.txt files
+        listed_elsewhere: The normalized paths that find_listed gives for all CMakeLists.txt files
 
     Returns:
         SyncResult with original and updated content
@@ -1276,7 +1326,7 @@ def update_cmake_content(
             logger.info(f"  {item.target.target}: {item.entry} is now {item.renamed}, which is listed "
                         f"already, so the old name can go")
             continue
-        if normalize_path(_real_path('.', item.new)) in (listed - leaving).union(listed_elsewhere):
+        if normalize_path(_real_path('.', item.new)) in listed.union(listed_elsewhere) - leaving:
             # Git also takes a new file for a renamed one if it is similar to one that is gone.
             logger.warning(f"  {item.target.target}: git reports that {item.entry} is now {item.renamed}, "
                            f"but another list has that file already. Change the entry or take it out")
@@ -1308,7 +1358,7 @@ def sync_cmake_file(
         git_status: Git status with rename information (optional)
         dry_run: If True, don't write changes
         renames_only: If True, only apply git renames, don't scan filesystem
-        listed_elsewhere: What find_listed says about all CMakeLists.txt files
+        listed_elsewhere: The normalized paths that find_listed gives for all CMakeLists.txt files
 
     Returns:
         SyncResult with details of changes made
@@ -1525,9 +1575,11 @@ def main() -> int:
 
     logger.info(f"Found {len(cmake_files)} CMakeLists.txt file(s)")
 
-    # Get the renames of all repositories
+    # Get the renames of all repositories, also of a submodule that has no CMakeLists.txt here
+    listed = find_listed(cmake_files)
     try:
-        git_status = get_status_of(path.parent for path in cmake_files)
+        git_status = get_status_of({*(path.parent for path in cmake_files),
+                                    *(Path(os.path.dirname(path)) for path in listed)})
     except GitError as e:
         logger.error(f"{e}. Without git, this tool would take renamed files for deleted ones, so it "
                      f"changes nothing")
@@ -1549,7 +1601,7 @@ def main() -> int:
     else:
         logger.info("Checking for missing files...")
     summary = SyncSummary()
-    listed = find_listed(cmake_files) if git_status.has_renames else set()
+    listed = set(map(normalize_path, listed))
 
     for cmake_path in cmake_files:
         result = sync_cmake_file(

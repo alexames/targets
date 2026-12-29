@@ -480,7 +480,7 @@ class TestDependenciesRange(unittest.TestCase):
                          'cpp_library(TARGET Dep SOURCES PUBLIC "Dep/Dep.hpp")\n')
         parse_cmake_directory(dep, self.root, self.registry)
         # The labels that nothing declares are those of libraries that are gone.
-        patch = mock.patch.object(TargetRegistry, 'is_gone', return_value=True)
+        patch = mock.patch.object(TargetRegistry, 'why_unsure', return_value=None)
         patch.start()
         self.addCleanup(patch.stop)
 
@@ -726,6 +726,11 @@ class TestDependenciesRange(unittest.TestCase):
                 self.assertIn('App: its DEPENDENCIES hold a comment, so its dependencies are left as '
                               'declared. Add Composer::Dep::Dep. Remove Composer::Gone::Gone.',
                               stderr.getvalue())
+
+    def test_a_comment_behind_the_block_stays(self):
+        text = ('cpp_binary(\n  TARGET App\n  SOURCES Lib.cpp\n  DEPENDENCIES\n      fmt::fmt\n{}'
+                '  # std::format needs GCC >= 13 -> WINDOWS\n  COPTS -g\n)\n')
+        self.assertEqual(self.rewrite(text.format('')), text.format('      Composer::Dep::Dep\n'))
 
     def test_targets_of_a_package(self):
         for package, targets, declared, expected in (
@@ -1044,6 +1049,44 @@ class TestWholeRuns(unittest.TestCase):
         self.check(' DEPENDENCIES App::Old::Json App::Core::Core', says=self.UNDECLARED + 'App::Old::Json')
 
     @unittest.skipUnless(shutil.which('git'), 'needs git')
+    def test_a_library_can_move_out_of_sight(self):
+        project = self.root
+        self.root = project / 'module'
+        self.write('CMakeLists.txt', 'add_library(json STATIC json.cpp)\n'
+                   'add_library(App::Json::Json ALIAS json)\n')
+        self.commit()
+        self.root = project / 'project'
+        self.setup_project()
+        libraries = {'Json': 'cpp_library(TARGET Json SOURCES PUBLIC json/json.h)\n',
+                     'Zip': 'cpp_library(TARGET Zip SOURCES PUBLIC ${headers})\n',
+                     'Data': 'flatbuffer_cpp_library(TARGET Data SCHEMAS data/one.fbs)\n'}
+        for name, text in libraries.items():
+            self.write(f'Source/{name}/CMakeLists.txt', text)
+        self.commit()
+        self.git('rm', '-q', *(f'Source/{name}/CMakeLists.txt' for name in libraries))
+        allow = ('-c', 'protocol.file.allow=always')
+        self.git(*allow, 'submodule', 'add', '-q', '../module', 'External/json')
+        self.git('commit', '-q', '-m', 'Json has a repository of its own')
+        before, core = ' DEPENDENCIES {} App::Core::Core', '#include "core/core.h"\n'
+        self.check(before.format('App::Json::Json'))
+        # An ignored folder can have a library, too. A header that is still included speaks for that.
+        for label, header in (('App::Zip::Zip', 'some.h'), ('App::Data::Data', 'Data/data/one_generated.h'),
+                              ('App::Data::Data', 'data/one.fbs')):
+            with self.subTest(header=header):
+                self.check(before.format(label), main=f'#include <{header}>\n' + core,
+                           says=f'{self.UNDECLARED}{label} (main.cpp still includes {header})\n')
+        self.check(before.format('App::Data::Data'), ' DEPENDENCIES App::Core::Core',
+                   main='#include <curl/curl.h>\n' + core, says=self.GONE + 'App::Data::Data')
+        self.git('submodule', 'deinit', '-q', '-f', '--all')
+        self.assertIn('External/json is not checked out)', self.check(
+            before.format('App::Data::Data'), says=self.UNDECLARED + 'App::Data::Data (the submodule '))
+        self.git('rm', '-q', '-f', 'External/json', '.gitmodules')
+        self.write('CMakeLists.txt', 'project(App LANGUAGES CXX)\ntargets_configure(SOURCE_ROOT .)\n')
+        self.check(' DEPENDENCIES App::Source::Data::Data App::Source::Core::Core',
+                   main='#include "Source/Data/data/one_generated.h"\n' + core,
+                   says='one_generated.h)\n'.join(('(main.cpp still includes Source/Data/data/', '')))
+
+    @unittest.skipUnless(shutil.which('git'), 'needs git')
     def test_what_is_not_checked_out_is_not_gone(self):
         project = self.root
         self.root = project / 'module'
@@ -1284,6 +1327,8 @@ class TestWholeRuns(unittest.TestCase):
                 (library.format(' DEPENDENCIES PUBLIC ${libraries}'), 'App::Net::Net'),
                 # These do not.
                 (library.format(' DEPENDENCIES PUBLIC Threads::Threads ws2_32 PRIVATE fmt::fmt'), ''),
+                ('set(libraries CURL::libcurl)\nset(libraries ws2_32)\n'
+                 + library.format(' DEPENDENCIES PUBLIC ${libraries}'), ''),
                 (links.format('PRIVATE CURL::libcurl'), '')):
             with self.subTest(text=text):
                 self.write('Source/Net/CMakeLists.txt', text)
@@ -1309,15 +1354,79 @@ class TestWholeRuns(unittest.TestCase):
                 program = f'{before}cpp_binary(TARGET Player SOURCES main.cpp{{}})\n{after}'
                 self.check(program.format(''), program.format(needed))
         for core in ('if(NOT TARGET Core)\n' + text + 'endif()\n', 'if(A)\n  set(a b)\nendif()\n' + text,
+                     'if(TARGET "App::Core::Core")\n  return()\nendif()\n' + text,
+                     'if(TARGET Core)\n  set(a b)\nelse()\n' + text + 'endif()\n',
                      'if(WIN32)\n' + text + 'else()\n' + text + 'endif()\n',
+                     'if(WIN32)\n' + text + 'elseif(APPLE)\n' + text + 'else()\n' + text + 'endif()\n',
+                     'if(WIN32)\n' + text + '  return()\nendif()\n' + text,
+                     'if(WIN32)\n' + text + 'endif()\nif(NOT WIN32)\n' + text + 'endif()\n',
                      'function(name)\n  if(A)\n    return()\n  endif()\nendfunction()\n' + text):
             with self.subTest(core=core):
                 self.write('Source/Core/CMakeLists.txt', core)
                 self.check('', needed)
+        for core, condition in (
+                ('if(WIN32)\n' + text + 'elseif(APPLE)\n' + text + 'endif()\n', 'if(WIN32) and elseif(APPLE)'),
+                ('if(A)\nif(WIN32)\n' + text + 'else()\n' + text + 'endif()\nendif()\n', 'if(A)'),
+                ('if(A)\n' + text + 'else()\nif(B)\n' + text + 'endif()\nendif()\n',
+                 'if(A) and the else() of if(A)'),
+                ('if(NOT TARGET Qt::Core2)\n' + text + 'endif()\n', 'if(NOT TARGET Qt::Core2)')):
+            with self.subTest(core=core):
+                self.write('Source/Core/CMakeLists.txt', core)
+                self.check('', says=says.format(condition))
         self.write('Source/Core/CMakeLists.txt', 'if(BUILD_TESTING)\n' + text + 'endif()\n')
         self.check('', says=says.format('if(BUILD_TESTING)'))
         test = 'cpp_test(TARGET Player SOURCES main.cpp{})\n'
         self.check(test.format(''), test.format(needed))
+
+    def test_a_directory_that_a_condition_can_leave_out(self):
+        top = 'project(App LANGUAGES CXX)\n{}add_subdirectory(Source/Player)\n'
+        needed = ' DEPENDENCIES App::Core::Core'
+        says = "'core/core.h': add App::Core::Core. Mind that {} can leave it out"
+
+        def check(text, condition='', name='CMakeLists.txt'):
+            with self.subTest(text=text):
+                self.write(name, text)
+                self.check('', None if condition else needed, says=condition and says.format(condition))
+
+        for command in ('add_subdirectory(Source/Core)', 'add_subdirectory("${CMAKE_CURRENT_SOURCE_DIR}/Source/Core" c)',
+                        'import_subdirectory(Core)', 'import_subdirectory(Source/Core)'):
+            check(top.format(f'if(WIN32)\n  {command}\nendif()\n'), 'if(WIN32)')
+            check(top.format(f'if(NOT TARGET Other)\n  {command}\nendif()\n'))
+            check(top.format(f'if(WIN32)\n  {command}\nelse()\n  {command}\nendif()\n'))
+        add = 'if(WIN32)\n  add_subdirectory(Source/Core)\nendif()\n'
+        for command in ('targets_import_all()', 'import_all(.)', 'import_all(Core/..)'):
+            check(top.format(f'{add}{command}\n'))
+            # A label imports the directory, too.
+            check(top.format(f'if(APPLE)\n  {command}\nendif()\n'))
+        check(top.format(f'{add}if(APPLE)\n  targets_import_all()\nendif()\n'), 'if(WIN32) and if(APPLE)')
+        check(top.format(add + 'import_all(Player)\n'), 'if(WIN32)')
+        # The project below decides by itself.
+        check(top.format('targets_import_all()\n'))
+        self.write('Source/Core/CMakeLists.txt', 'project(Core)\nif(A)\n  add_subdirectory(Source/Deep)\nendif()\n')
+        self.write('Source/Core/Source/Deep/CMakeLists.txt', 'cpp_library(TARGET Deep SOURCES PUBLIC deep.h)\n')
+        self.write('Source/Core/Source/Deep/Include/deep.h')
+        self.check('', main='#include "deep.h"\n', says='add Core::Deep::Deep. Mind that if(A) can leave it out')
+
+    def test_the_directories_around_a_directory_count(self):
+        self.write('CMakeLists.txt', 'project(App LANGUAGES CXX)\nadd_subdirectory(Source)\n')
+        self.write('Source/Net/Core/CMakeLists.txt', 'cpp_library(TARGET Deep SOURCES PUBLIC deep/deep.h)\n')
+        self.write('Source/Net/Core/Include/deep/deep.h')
+        deep = ' DEPENDENCIES App::Net::Core::Deep'
+        for text in ('if(A)\n  return()\nendif()\nadd_subdirectory(Net)\n',
+                     'if(A)\n  add_subdirectory(Net)\nendif()\n'):
+            for inner in ('add_subdirectory(Core)\n', 'if(B)\n  add_subdirectory(Core)\nendif()\n'):
+                with self.subTest(text=text, inner=inner):
+                    self.write('Source/CMakeLists.txt', 'add_subdirectory(Player)\n' + text)
+                    self.write('Source/Net/CMakeLists.txt', inner)
+                    condition = 'if(B)' if 'B' in inner else 'the return() in if(A)' if 'return' in text else 'if(A)'
+                    self.check('', main='#include "deep/deep.h"\n',
+                               says=f'add App::Net::Core::Deep. Mind that {condition} can leave it out')
+                    # What leaves out both of them does not matter.
+                    self.write('Source/Net/CMakeLists.txt',
+                               inner.replace('  add', '  add_subdirectory(../Player)\n  add')
+                               if 'B' in inner else inner + 'add_subdirectory(../Player)\n')
+                    self.write('Source/CMakeLists.txt', text)
+                    self.check('', deep, main='#include "deep/deep.h"\n')
 
     def test_a_header_of_the_target_behind_a_variable(self):
         self.write('Source/Net/CMakeLists.txt', 'cpp_library(TARGET Net SOURCES PUBLIC config.h net/net.h)\n')
@@ -1330,6 +1439,7 @@ class TestWholeRuns(unittest.TestCase):
         says = "'config.h': add App::Net::Net, unless {} has such a file"
         rule = 'genrule(TARGET Config TOOL make.py OUTPUTS ${prefix}config.h)\n'
         for text, place in ((program.format(' ${files}'), '${files}'), (program.format(' Config'), 'Config'),
+                            (program.format(' ${files}') + 'set(files a.cpp)  # Too late\n', '${files}'),
                             (rule + program.format(' Config'), 'Config'),
                             (program.format(' INCLUDES . ${folder}'), '${folder}')):
             with self.subTest(text=text):
@@ -1417,11 +1527,54 @@ class TestWholeRuns(unittest.TestCase):
     def test_a_variable_counts_only_below_its_folder(self):
         text = 'set(libraries ws2_32)\ncpp_binary(TARGET Player SOURCES main.cpp DEPENDENCIES ${libraries}%s)\n'
         for folder, scope, known in (('Source/Editor', '', False), ('Source/Player/Deep', '', False),
-                                     ('Source', '', True), ('Source/Player/Deep', ' PARENT_SCOPE', True)):
+                                     ('Source', '', False), ('Source/Player/Deep', ' PARENT_SCOPE', True)):
             with self.subTest(folder=folder, scope=scope):
                 self.write(f'{folder}/CMakeLists.txt', f'set(libraries App::Core::Core{scope})\n')
                 self.check(text % '', None if known else text % ' App::Core::Core')
+                if folder == 'Source':  # Its value counts if there is no other one.
+                    self.check(text.replace('set(libraries', 'list(APPEND libraries') % '')
+                    self.check(text.split('\n')[1] % '' + '\n')
                 (self.root / folder / 'CMakeLists.txt').unlink()
+
+    def test_a_variable_has_its_value_at_the_call(self):
+        call = 'cpp_binary(TARGET Player SOURCES main.cpp DEPENDENCIES ${libraries}%s)\n'
+        other, core = 'set(libraries ws2_32)\n', 'set(libraries App::Core::Core)\n'
+        for before, known in ((core + other, False), (other + core, True),
+                              (core + 'if(A)\n  ' + other + 'endif()\n', True),
+                              (core + 'set(libraries ${libraries} ws2_32)\n', True),
+                              (core + 'set(all ${libraries})\n' + other + 'set(libraries ${all})\n', True),
+                              (core + 'set(all ${libraries})\n' + other, False),
+                              (other + 'function(fill)\n  set(libraries App::Core::Core PARENT_SCOPE)\n'
+                               'endfunction()\nfill()\n', True),
+                              ('function(fill)\n  set(libraries App::Core::Core PARENT_SCOPE)\nendfunction()\n'
+                               + other + 'fill()\n', True),
+                              (other + 'set(all ${libraries})\n' + core + 'set(libraries ${all})\n', False)):
+            for after in ('', core):
+                with self.subTest(before=before, after=after):
+                    text = before + call + after
+                    self.check(text % '', None if known else text % ' App::Core::Core')
+        # A folder above can have given it other values.
+        for before in ('', 'set(libraries ${libraries} ws2_32)\n'):
+            self.check(before + call % '' + other, says='unless ${libraries} names it')
+
+    def test_two_libraries_with_the_same_variable(self):
+        self.write('Source/Core/Include/net.h')
+        self.write('Source/Core/net.cpp', '#include "net.h"\n#include "core/core.h"\n')
+        core = 'set(headers core/core.h)\ncpp_library(TARGET Core SOURCES PUBLIC {})\n'
+        net = 'set(headers net.h)\ncpp_library(TARGET Net SOURCES PUBLIC ${{headers}} PRIVATE net.cpp{})\n'
+        name = 'Source/Core/CMakeLists.txt'
+        self.check(core.format('${headers}') + net.format(''), name=name, main='',
+                   says="Source/Core/net.cpp: 'core/core.h'")
+        self.check(core.format('core/core.h') + net.format(''),
+                   core.format('core/core.h') + net.format(' DEPENDENCIES PRIVATE Core'), name=name, main='')
+        # Another folder has the same variable, too.
+        self.write(name, core.format('core/core.h'))
+        for folder in ('Audio', 'Net'):
+            self.write(f'Source/Core/{folder}/net.cpp', '#include "net.h"\n#include "core/core.h"\n')
+            self.write(f'Source/Core/{folder}/Include/net.h')
+            self.check(net.format(''), net.format(' DEPENDENCIES PRIVATE App::Core::Core'),
+                       name=f'Source/Core/{folder}/CMakeLists.txt', main='')
+            (self.root / 'Source/Core' / folder / 'CMakeLists.txt').unlink()
 
     def test_an_expression_that_blanks_cut_into_pieces(self):
         self.check(' DEPENDENCIES $<$<CONFIG:Debug>:a::a b::b> $<$<CONFIG:Release>:c::c b::b>', says=(
