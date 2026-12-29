@@ -396,6 +396,12 @@ def negate(condition: Condition) -> Condition:
     return ("not" if kind == "is" else "is", *parts)
 
 
+def terms_of(condition: Condition) -> List[str]:
+    """What a condition asks for, one by one."""
+    kind, *parts = condition
+    return [term for part in parts for term in terms_of(part)] if kind in ("and", "or") else parts
+
+
 def evaluate(condition: Condition, known: Dict[str, bool]) -> Union[bool, str]:
     """Whether a condition holds, given some of its terms, or else one that this depends on."""
     kind, *parts = condition

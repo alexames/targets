@@ -1455,10 +1455,19 @@ class TestWholeRuns(unittest.TestCase):
                         'find_targets(DIRECTORY Source/Player)'):
             check(top.format(f'{add}{command}\n'), 'NOT WIN32')
         # The user gives the rest of these names, so they do not mean a folder that is there.
+        empty = 'set(MORE "" CACHE STRING "Something else")\n'
         for command in ('add_subdirectory(Source/Core/${MORE})', 'import_subdirectory("Core/${MORE}")', 'import_all(${MORE})',
                         'add_subdirectory("${PROJECT_SOURCE_DIR}/Source/Core/${MORE}")', 'find_targets(DIRECTORY ${MORE})',
-                        'find_targets(NAME CMakeLists.txt DIRECTORY Source/${MORE})'):
-            check(top.format(f'set(MORE "" CACHE STRING "Something else")\nif(MORE)\n  {command}\nendif()\n'))
+                        'find_targets(NAME CMakeLists.txt DIRECTORY Source/${MORE})', 'add_subdirectory(Source/Core/${MORE}/)'):
+            check(top.format(f'{empty}if(MORE)\n  {command}\nendif()\n'))
+        for asked in ('NOT MORE STREQUAL ""', 'WIN32 AND NOT "${MORE}" STREQUAL ""', 'EXISTS "${MORE}/CMakeLists.txt"'):
+            check(top.format(f'{empty}if({asked})\n  add_subdirectory(Source/Core/${{MORE}})\nendif()\n'))
+        # They do where a call with an empty variable runs.
+        for asked, missing in (('WIN32', 'NOT WIN32'), ('NOT MORE', 'MORE'), ('MORE OR WIN32', 'NOT MORE AND NOT WIN32'),
+                               ('MORE STREQUAL ""', 'NOT MORE STREQUAL ""')):
+            check(top.format(f'{empty}if({asked})\n  add_subdirectory(Source/Core/${{MORE}})\nendif()\n'), missing)
+        for command in ('import_all("${CMAKE_CURRENT_SOURCE_DIR}/Source/${MORE}")', 'find_targets(DIRECTORY Source/${MORE})'):
+            check(top.format(f'{empty}if(WIN32)\n  add_subdirectory(Source/Core)\nendif()\n{command}\n'))
         # But a slash at the end can be there on purpose, and so can a part that is empty.
         for text in ('set(where Source/Core)\nif(WIN32)\n  add_subdirectory(${where}/)\nendif()\n',
                      'if(WIN32)\n  foreach(where Source/Core/)\n    add_subdirectory(${where})\n  endforeach()\nendif()\n',

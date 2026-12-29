@@ -71,6 +71,7 @@ from cmake_parser import (
     resolve_entry,
     resolve_list_directory,
     strip_quotes,
+    terms_of,
     write_cmake_file,
 )
 from vcpkg_scanner import (
@@ -824,12 +825,13 @@ def expand(word: str, values: Dict[str, List[str]]) -> List[str]:
     return [before + value + other for value in found for other in more]
 
 
-def directories_of(word: str, values: Dict[str, List[str]]) -> List[str]:
-    """The directories that a word names. If it ends in a variable that is empty, as in Plugins/${EXTRA},
-    the user gives the last part, so this does not mean the folder Plugins."""
-    variable = word.rpartition('${')[2]
-    empty = variable[-1:] == '}' and values.get(variable[:-1]) == ['']
-    return [name for name in expand(word, values) if name and not (empty and name[-1] == '/')]
+def directories_of(word: str, values: Dict[str, List[str]], condition: Condition) -> List[str]:
+    """The directories that a word names in a call with a condition. If this does not hold while a variable is
+    empty, as if(EXTRA) with Plugins/${EXTRA}, the user gives that part, so the word does not mean Plugins."""
+    empty = {name for name in re.findall(r'\$\{(\w+)\}', word) if values.get(name) == ['']}
+    known = {term: term.endswith(' STREQUAL ""') for term in terms_of(condition)
+             if not empty.isdisjoint(re.findall(r'\w+', term))}
+    return [] if known and evaluate(condition, known) is False else list(filter(None, expand(word, values)))
 
 
 def projects_around(folder: Path) -> List[Project]:
@@ -1659,7 +1661,7 @@ def _note_directories(script: CMakeScript, here: Path, registry: TargetRegistry)
         written = [strip_quotes(token.value) for token in statement.arguments]
         words = [expand(word, values) for word in written]
         first, rest = words[0] if words else [], [word for each in words[1:] for word in each]
-        folders = directories_of(written[0], values) if written else []
+        folders = directories_of(written[0], values, call.condition) if written else []
         # A label of the project gives a directory below the source root.
         starts = [here] if command != 'import_subdirectory' or root is None else [root, here]
         if command in ADDING_COMMANDS:
@@ -1672,7 +1674,8 @@ def _note_directories(script: CMakeScript, here: Path, registry: TargetRegistry)
                 registry.imports.append((absolute(folder), project, call))
         elif command == 'find_targets':
             place = dict(zip(written, written[1:])).get('DIRECTORY', '.')
-            for folder in filter(None, (resolve_list_directory(here, name) for name in directories_of(place, values))):
+            for folder in filter(None, (resolve_list_directory(here, name)
+                                        for name in directories_of(place, values, call.condition))):
                 registry.imports.append((absolute(folder), None, call))
         elif not first:
             continue
