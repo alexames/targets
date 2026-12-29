@@ -725,11 +725,9 @@ def run_in_place(step, folder):
     step.find_foreign()
     previous = {}
 
-    def give_back(results):
-        """What something else has written since the rule made it stays, unless the tool made it again."""
-        again = set(map(fold, results))
-        for path in step.rewritten:
-            if path in previous and fold(path) not in again:
+    def give_back(path):
+        with contextlib.suppress(PermissionError):  # Those after this one go back, too.
+            if os.path.lexists(previous.get(path, "")):
                 os.makedirs(os.path.dirname(path), exist_ok=True)
                 move(previous[path], path)
                 step.foreign[fold(path)] = identity(path)
@@ -738,11 +736,20 @@ def run_in_place(step, folder):
             if os.path.lexists(path):
                 previous[path] = f"{folder}/{index}"
                 move(path, previous[path])
+    except BaseException:
+        # Another program can have one open. The tool has not run, so everything stays as it was.
+        for path in previous:
+            if not os.path.lexists(path):
+                give_back(path)
+        step.forget_foreign()
+        raise
+    try:
         for root in step.folders:
             # A tool can insist on making a folder itself.
             for parent, _, _ in os.walk(root, topdown=False):
                 if not os.listdir(parent):
-                    os.rmdir(parent)
+                    with contextlib.suppress(PermissionError):  # Another program is in there.
+                        os.rmdir(parent)
         for path in (*map(os.path.dirname, step.outputs), step.directory, *step.folders):
             os.makedirs(path, exist_ok=True)
         if step.depfile:
@@ -768,10 +775,15 @@ def run_in_place(step, folder):
                 with contextlib.suppress(PermissionError):  # Another program has it open.
                     discard(path, step.folders)
         finally:
-            give_back(())
+            for path in step.rewritten:
+                give_back(path)
             remove(step.stamp)
         raise
-    give_back(results)
+    # What something else has written since the rule made it stays, unless the tool made it again.
+    again = set(map(fold, results))
+    for path in step.rewritten:
+        if fold(path) not in again:
+            give_back(path)
     for path in results:
         if (path in previous and os.path.islink(path) == os.path.islink(previous[path])
                 and same(path, previous[path])):

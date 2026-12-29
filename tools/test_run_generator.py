@@ -753,26 +753,44 @@ class Local(Base):
         self.generate(code, *fields, arguments=["whole"])
         self.assertEqual(sorted(self.made()), ["all/theirs", "all/whole"])
 
-    def test_an_edited_result_beside_one_that_is_open(self):
-        code = "import sys; [open('all/' + name, 'w').write('made') for name in sys.argv[1]]"
+    def test_edited_results_and_one_that_is_open(self):
+        code = "import sys; [open('all/' + name, 'w').write(name) for name in sys.argv[1]]; sys.exit(len(sys.argv) - 2)"
         fields = ["folder=all", "local=1"]
-        self.generate(code, *fields, arguments=["abc"])
-        self.write(self.here / "all/a", "edited")
-        busy = f"{self.here.as_posix()}/all/b"
 
-        def refuse(action):
-            def act(path, *others):
-                if path == busy:
-                    raise PermissionError(errno.EACCES, "Access is denied", path)
-                return action(path, *others)
-            return act
-        parameters = self.parameters(code, *fields, arguments=["bc"])
-        with mock.patch("os.replace", refuse(os.replace)), mock.patch("os.remove", refuse(os.remove)), \
-                mock.patch("time.sleep"), mock.patch.object(run_generator, "report"):
-            self.assertEqual(run_generator.main(parameters.as_posix()), 1)
-        self.assertEqual(self.made(), {"all/a": "edited", "all/b": "made"})
-        self.generate(code, *fields, arguments=["bc"])
-        self.assertEqual(self.made(), {"all/a": "edited", "all/b": "made", "all/c": "made"})
+        def fail(busy, *arguments):
+            """Another program opens a file before the tool runs, or while it runs if that fails by itself."""
+            def refuse(action):
+                def act(*paths, **options):
+                    if paths[len(arguments[1:]) and -1] == f"{self.here.as_posix()}/all/{busy}":
+                        raise PermissionError(errno.EACCES, "Access is denied", busy)
+                    return action(*paths, **options)
+                return act
+            parameters = self.parameters(code, *fields, arguments=arguments)
+            with mock.patch.multiple(os, replace=refuse(os.replace), remove=refuse(os.remove)), \
+                    mock.patch("time.sleep"), mock.patch.object(run_generator, "report") as report:
+                self.assertEqual(run_generator.main(parameters.as_posix()), 1)
+            return str(report.call_args)
+        self.generate(code, *fields, arguments=["abcd"])
+        for name in "bc":
+            self.write(self.here / "all" / name, "edited")
+        former = self.made()
+        for name in "abcd":
+            self.assertIn("Access is denied", fail(name, "ae"))
+            self.assertEqual(self.made(), former)
+        fail("a", "abe", "failure")
+        self.assertEqual(self.made(), {"all/a": "a", "all/b": "edited", "all/c": "edited"})
+        fail("b", "abe", "failure")
+        self.assertEqual(self.made()["all/c"], "edited")
+        self.generate(code, *fields, arguments=["be"])
+        self.assertEqual(self.made(), {"all/b": "b", "all/c": "edited", "all/e": "e"})
+
+    def test_a_folder_that_is_in_use(self):
+        fields = ["folder=all", "local=1"]
+        self.generate("import os; os.mkdir('all/deep'); open('all/deep/a', 'w')", *fields)
+        parameters = self.parameters("open('all/deep/b', 'w')", *fields)
+        with mock.patch("os.rmdir", side_effect=PermissionError):
+            self.assertEqual(run_generator.main(parameters.as_posix()), 0)
+        self.assertEqual(self.made(), {"all/deep/b": ""})
 
     def test_failure_leaves_no_result(self):
         self.write(self.here / "out.txt", "old")
