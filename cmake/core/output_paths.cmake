@@ -63,21 +63,25 @@ function(_targets_config_suffix OUT_VAR)
 endfunction()
 
 # Report whether the custom commands of this directory can have a DEPFILE. For a directory with a space
-# in its name, CMake 3.20 writes a Makefile that has no rule for the file.
+# in its name, CMake 3.20 writes a Makefile that has no rule for the file. It does not evaluate generator
+# expressions there either, so configurations that build at the same time would share a file.
 function(_targets_takes_depfile OUT_VAR)
   file(RELATIVE_PATH folder "${CMAKE_BINARY_DIR}" "${CMAKE_CURRENT_BINARY_DIR}")
   set(result TRUE)
   if(CMAKE_VERSION VERSION_LESS 3.21 AND NOT CMAKE_GENERATOR MATCHES "Ninja"
      AND (NOT CMAKE_GENERATOR MATCHES "Makefiles" OR folder MATCHES " "))
     set(result FALSE)
+  elseif(CMAKE_VERSION VERSION_LESS 3.21 AND NOT "${CMAKE_CROSS_CONFIGS}" STREQUAL "")
+    set(result FALSE)
   endif()
   set(${OUT_VAR} "${result}" PARENT_SCOPE)
 endfunction()
 
-# Choose the DEPFILE of a custom command, for the command and the tool that writes it. CMake 3.20 does
-# not evaluate generator expressions there, so all configurations share a file.
+# Choose the DEPFILE of a custom command, for the command and the tool that writes it. With CMake 3.20,
+# configurations that build one after the other share a file.
 function(_targets_depfile OUT_VAR PATH)
-  if(CMAKE_VERSION VERSION_LESS 3.21)
+  _targets_takes_depfile(takes_depfile)
+  if(CMAKE_VERSION VERSION_LESS 3.21 AND takes_depfile)
     string(REPLACE "$<CONFIG>" "${CMAKE_BUILD_TYPE}" PATH "${PATH}")
   endif()
   set(${OUT_VAR} "${PATH}" PARENT_SCOPE)

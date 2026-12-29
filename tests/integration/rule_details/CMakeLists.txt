@@ -59,7 +59,7 @@ endforeach()
 
 # Sources can include all that a rule makes, except for libraries, names without an extension, and other
 # kinds of files under BYPRODUCTS.
-genrule(TARGET Made TOOL cmake OUTPUTS made.h made.def made.txt made.lib libmade.so libmade.so.1.2 MADE
+genrule(TARGET Made TOOL cmake OUTPUTS made.h made.def made.txt made.lib libmade.so libmade.so.1.2 NOTES
   BYPRODUCTS more.h made.log ARGUMENTS -E touch <OUTPUTS> more.h made.log)
 cpp_library(TARGET Offers SOURCES PUBLIC Made PRIVATE part.cpp)
 get_property(headers TARGET Offers PROPERTY TARGETS_PUBLIC_HEADERS)
