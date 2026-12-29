@@ -129,8 +129,15 @@ jobs:
         with:
           python-version: '3.8'
 
-      - name: Install ccache and Ninja
-        run: sudo apt-get update && sudo apt-get install -y ccache ninja-build && ccache --version
+      # The rules do not use the old sccache that Ubuntu has.
+      - name: Install compiler caches and Ninja
+        run: |
+          sudo apt-get update && sudo apt-get install -y ccache ninja-build && ccache --version
+          curl -fsSL -o sccache.tar.gz \
+            https://github.com/mozilla/sccache/releases/download/v0.23.0/sccache-v0.23.0-x86_64-unknown-linux-musl.tar.gz
+          mkdir -p "$HOME/sccache"
+          tar -xzf sccache.tar.gz -C "$HOME/sccache" --strip-components=1
+          echo "$HOME/sccache" >> "$GITHUB_PATH"
 
       - name: Confirm that these versions are the ones on PATH
         shell: bash
@@ -328,20 +335,27 @@ jobs:
       - name: Setup CMake
         uses: lukka/get-cmake@latest
 
-      # compiler_cache_cross_checkout skips where no cache binary is installed, so without
-      # this the cross-checkout claim goes unmeasured on every runner. The version query turns
-      # a shim that installed but cannot run into a failed job rather than a silent skip.
-      - name: Install ccache (Linux)
+      # The tests of the compiler caches skip where the program is not installed, so without
+      # this their claims go unmeasured on every runner. The version query turns
+      # a shim that installed but cannot run into a failed job rather than a silent skip. The rules do
+      # not use the old sccache that Ubuntu has.
+      - name: Install compiler caches (Linux)
         if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y ccache && ccache --version
+        run: |
+          sudo apt-get update && sudo apt-get install -y ccache && ccache --version
+          curl -fsSL -o sccache.tar.gz \
+            https://github.com/mozilla/sccache/releases/download/v0.23.0/sccache-v0.23.0-x86_64-unknown-linux-musl.tar.gz
+          mkdir -p "$HOME/sccache"
+          tar -xzf sccache.tar.gz -C "$HOME/sccache" --strip-components=1
+          echo "$HOME/sccache" >> "$GITHUB_PATH"
 
-      - name: Install ccache (macOS)
+      - name: Install compiler caches (macOS)
         if: runner.os == 'macOS'
-        run: brew install ccache && ccache --version
+        run: brew install ccache sccache && ccache --version
 
-      - name: Install ccache (Windows)
+      - name: Install compiler caches (Windows)
         if: runner.os == 'Windows'
-        run: choco install ccache -y --no-progress && ccache --version
+        run: choco install ccache sccache -y --no-progress && ccache --version
 
       # The tests configure projects of their own, so these have to reach all of them.
       - name: Select Ninja and MSVC

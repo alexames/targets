@@ -604,7 +604,7 @@ targets_enable_compiler_cache(
 | Argument | |
 | --- | --- |
 | `PROGRAM` | Name or path of the program. Default: `ccache`, then `sccache`. |
-| `BASE_DIR` | Directory below which the cache treats paths as relative. Default: the closest directory that holds both the source and the build directory. |
+| `BASE_DIR` | Directory below which ccache treats paths as relative. Default: the closest directory that holds both the source and the build directory. |
 | `REQUIRED` | Fail when no program is found. Otherwise a warning says that the build is not cached. |
 
 It fills `CMAKE_C_COMPILER_LAUNCHER` and `CMAKE_CXX_COMPILER_LAUNCHER`, which CMake copies to a
@@ -612,32 +612,36 @@ target when the target is created. So call it after `project()` and **before** t
 top-level `CMakeLists.txt`.
 
 **Sharing between checkouts.** The launcher carries the settings, so a fresh checkout needs no
-setup: `ccache base_dir=<dir> hash_dir=false`, or the same through `cmake -E env` for sccache and for
-ccache before 4.8. Two checkouts share entries when each has its build directory in the same place relative
-to its sources, such as `build/` inside each. A debug build served from the cache can name the
-directory of the compile that filled it. Your own configuration of the cache counts for everything else,
-such as its size or a namespace.
+setup: `ccache base_dir=<dir> hash_dir=false`, or the same through `cmake -E env` for ccache before 4.8.
+Two checkouts share entries when each has its build directory in the same place relative to its sources,
+such as `build/` inside each. A debug build served from the cache can name the directory of the compile
+that filled it. Your own configuration of the cache counts for everything else, such as its size or a
+namespace.
 
-With MSVC and clang-cl, the launcher also has `depend_mode=true` for ccache before 4.14.4, and
-`SCCACHE_DIRECT=false` for sccache. Without that, they give an old object after some edits of a header:
-one with an indented `#include`, or, with ccache, one that is precompiled.
+With MSVC and clang-cl, the launcher also has `depend_mode=true` for ccache before 4.14.4. With MSVC, it
+has `SCCACHE_DIRECT=false` for sccache. Without that, they give an old object after some edits of a header:
+one with an indented `#include`, or, with ccache, one that is precompiled. With sccache, this has a price:
+an edit that only moves lines, such as a new comment, can bring back an object with the old line numbers,
+and a debugger then stops in the wrong line. ccache does not have this problem.
 
 **When compiles are not cached**, a warning says so, and the variable `TARGETS_COMPILER_CACHE` is empty.
 Otherwise it holds the path of the program. This happens when no program is found, and with Visual
 Studio and Xcode, which ignore compiler launchers. Use Ninja there. It also happens with cl and ccache
 before 4.14.4 if letters beyond ASCII are in the messages of cl, as in Japanese, or in the paths of the
-build, as in `C:\Users\José`.
+build, as in `C:\Users\José`. sccache has to be version 0.11 or later, and 0.20 for clang-cl, because
+earlier ones can miss edits of headers.
 
 Files of a target that uses [C++ modules](#c-modules) are never cached, because ccache does not notice a
-change of the modules that they import. With GCC and sccache, the same goes for targets with precompiled
-headers. A message lists these targets.
+change of the modules that they import. The same goes for targets with precompiled headers, with GCC and
+sccache as well as with clang-cl and ccache. A message lists these targets.
 
 `cmake -DTARGETS_COMPILER_CACHE=OFF` compiles without the cache in one build directory, whatever the
 project asks for. `AUTO` and `REQUIRED` turn it on.
 
 **When entries are not shared**, another message says why:
 
-- sccache is older than version 0.22.
+- The program is sccache. Its setting `SCCACHE_BASEDIRS` also takes the folder out of string literals, so
+  a checkout would get objects with the paths of another one, such as that of its test data.
 - `BASE_DIR` does not hold the source tree.
 - ccache 4.12.2 up to 4.14 can give a checkout an object that was compiled from the headers of
   another, under MSVC. Each build directory then keeps its entries to itself.
@@ -646,10 +650,16 @@ project asks for. `AUTO` and `REQUIRED` turn it on.
 Some things get in the way without a warning. ccache does not cache compiles with
 `PRECOMPILE_HEADERS`, unless [its settings](https://ccache.dev/manual/latest.html#_precompiled_headers)
 allow it. With clang-cl, it caches nothing of C++23, and checkouts do not share what is `REPRODUCIBLE`.
-And the files that CMake writes for `UNITY_BUILD` name the sources by their full paths, so
+sccache caches nothing with `PRECOMPILE_HEADERS` under MSVC and clang-cl, and nothing `REPRODUCIBLE` under
+clang-cl. And the files that CMake writes for `UNITY_BUILD` name the sources by their full paths, so
 checkouts do not share them. From CMake 4.0 on, `PROPERTIES UNITY_BUILD_RELOCATABLE ON` changes that.
 If only a folder elsewhere has letters beyond ASCII, such as an include directory of another package,
 ccache can stop with `Illegal byte sequence` under cl. `chcp 65001` in the console prevents that.
+
+**New headers.** A cache looks at the headers that a compile has read. It does not notice a new one that
+`__has_include()` would find now, or that hides another one of the same name, and gives the object from
+before. ccache [documents this](https://ccache.dev/manual/latest.html#_the_direct_mode). If your code relies
+on such a header, also change a file that includes it, or turn off `direct_mode` in the settings of ccache.
 
 **Existing launchers.** A launcher that you set yourself for C or C++ is left alone. One that an earlier
 configure got from this function is brought up to date, for example after an upgrade moved ccache.
@@ -938,8 +948,8 @@ compiles without the [compiler cache](#targets_enable_compiler_cache).
 
 With `targets_configure(REPRODUCIBLE)`, the same sources and the same compiler give the same
 objects, libraries and programs: when you build again, when somebody else builds in another
-folder, and with a [compiler cache](#targets_enable_compiler_cache) as well as without one. This covers
-every configuration except Debug.
+folder, and with a [compiler cache](#targets_enable_compiler_cache) as well as without one, except after some
+[new headers](#targets_enable_compiler_cache). This covers every configuration except Debug.
 
 - MSVC compiles with `/experimental:deterministic` and `/pathmap`, puts debug information in the
   objects (`/Z7`), and archives and links with `/Brepro`, without incremental linking.
@@ -972,7 +982,7 @@ These files still depend on the folder, on the time or on the computer:
 | `SANITIZERS` | Everything, with GCC and Clang. |
 | `PRECOMPILE_HEADERS` | The precompiled header, and with MSVC also objects, static libraries and import libraries. |
 | `UNITY_BUILD`, before CMake 4.0 | Objects and static libraries with MSVC. Debug information with Clang. |
-| MSVC | `.pdb` files. Objects and static libraries with debug information, between a build with a compiler cache and one without. With the NMake generator everything, if the path of a folder has a space. |
+| MSVC | `.pdb` files. Objects and static libraries with debug information, between a build with a compiler cache and one without. With sccache also line numbers, after an edit that only moved lines. With the NMake generator everything, if the path of a folder has a space. |
 | MASM and NASM | Objects and static libraries. With NASM on Linux and macOS, also programs. |
 | A library that no rule made, such as one of `FetchContent` | The library. With debug information or `__FILE__`, also the programs that link it. |
 | A `=` in the path of a folder | Everything |

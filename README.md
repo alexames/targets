@@ -239,11 +239,11 @@ by its full path.
 **One place for results.** Builds write [below the build directory](docs/API.md#build-output-locations)
 only, and never into the source tree.
 
-**Compiler cache.** `COMPILER_CACHE AUTO` uses ccache or sccache, and sets it up so that checkouts share
-their objects. In the project that these rules were built for, a second checkout got 486 of 486
-objects from the cache, and a full build took 1m30s instead of 4m13s. This needs Ninja or
-Makefiles, because Visual Studio and Xcode do not run compiler launchers. A
-[warning](docs/API.md#targets_enable_compiler_cache) tells you when a build is not cached.
+**Compiler cache.** `COMPILER_CACHE AUTO` uses ccache, and sets it up so that checkouts share their
+objects. In the project that these rules were built for, a second checkout got 486 of 486 objects from
+the cache, and a full build took 1m30s instead of 4m13s. Without ccache it takes sccache, which keeps
+checkouts apart. This needs Ninja or Makefiles, because Visual Studio and Xcode do not run compiler
+launchers. A [warning](docs/API.md#targets_enable_compiler_cache) tells you when a build is not cached.
 
 **Generated files** are cached in the same way with `genrule(CACHEABLE)`.
 

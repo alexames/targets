@@ -542,12 +542,13 @@ function(_targets_apply_common_target_defaults TARGET)
     # Where the format is a target property, CMake takes care of the rest. Otherwise it hands a
     # precompiled header on to another target without the files that go with /ZI.
     _targets_setting(edit_and_continue EDIT_AND_CONTINUE ON)
-    if(CMAKE_CXX_COMPILER_LAUNCHER)
+    set(launchers "${CMAKE_C_COMPILER_LAUNCHER}${CMAKE_CXX_COMPILER_LAUNCHER}")
+    if(NOT launchers STREQUAL "")
       _targets_embed_debug_info(${TARGET} ON)
     elseif(reproducible)
       _targets_embed_debug_info(${TARGET} OFF)
     endif()
-    if(NOT CMAKE_CXX_COMPILER_LAUNCHER
+    if(launchers STREQUAL ""
        AND edit_and_continue
        AND NOT CMAKE_${language}_COMPILER_ARCHITECTURE_ID MATCHES "^(ARM|ARM64|ARM64EC)$")
       set(per_config "$<TARGET_PROPERTY:INTERPROCEDURAL_OPTIMIZATION_DEBUG>")

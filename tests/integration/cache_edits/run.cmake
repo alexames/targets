@@ -1,7 +1,8 @@
 # An edit has to reach the program with a compiler cache in between, whether the object before it came
 # from this checkout or from another one. These are the edits that ccache or sccache does not see by
 # itself, depending on the version: of a header whose #include stands behind blanks, of a header in a
-# precompiled header, and of a C++ module that another file imports.
+# precompiled header, and of a C++ module that another file imports. A path in a string stays that of its
+# own checkout.
 #
 # CACHE is the program to use, ccache or sccache.
 cmake_minimum_required(VERSION 3.20)
@@ -39,12 +40,15 @@ function(build checkout number)
     file(COPY "${CMAKE_CURRENT_LIST_DIR}/project/" DESTINATION "${source}")
     file(WRITE "${source}/indented.cpp"
       "#if 1\n  #include \"indented.h\"\n#endif\nint main() { return INDENTED; }\n")
+    file(WRITE "${source}/reading.cpp" "#include <fstream>\n#include \"place.h\"\n"
+      "int main() { int number = 0; std::ifstream(PLACE \"/number.txt\") >> number; return number; }\n")
     file(WRITE "${source}/precompiled.cpp" "int main() { return COMMON; }\n")
     file(WRITE "${source}/plain.cpp" "#include \"common.h\"\nint main() { return COMMON; }\n")
     file(WRITE "${source}/numbers.cpp" "module numbers;\n")
     file(WRITE "${source}/math.cpp" "int add(int a, int b) { return a + b; }\n")
     file(WRITE "${source}/imported.cpp" "import numbers;\nint main() { return number; }\n")
   endif()
+  file(WRITE "${source}/number.txt" "${number}\n")
   file(WRITE "${source}/indented.h" "#pragma once\n#define INDENTED ${number}\n")
   file(WRITE "${source}/common.h" "#pragma once\n#define COMMON ${number}\n")
   file(WRITE "${source}/numbers.cppm"
@@ -71,16 +75,24 @@ endfunction()
 build(one 1)
 build(one 2)
 count_hits(before)
+file(REMOVE_RECURSE "${WORK_DIR}/one/build")
+build(one 2)
+count_hits(again)
 build(two 2)  # from the entries of the first
 count_hits(after)
 build(two 3)
 build(one 4)
 
-# Checkouts share entries, unless this version cannot do that.
+if(NOT again GREATER before)
+  message(FATAL_ERROR "A new build directory got nothing from the cache.")
+endif()
+# Checkouts share entries, unless this program or version cannot do that without mixing up their paths.
 run("${cache_program}" --version)
-if(output MATCHES "ccache version 4[.]1(2[.][2-9]|3)|sccache 0[.](1?[0-9]|2[01])[.]")
-  message(STATUS "This version shares nothing between checkouts.")
-elseif(NOT after GREATER before)
+if(output MATCHES "ccache version 4[.]1(2[.][2-9]|3)|^sccache")
+  if(NOT after EQUAL again)
+    message(FATAL_ERROR "The second checkout got objects of the first one, which have its paths.")
+  endif()
+elseif(NOT after GREATER again)
   message(FATAL_ERROR "The second checkout got nothing from the cache.")
 endif()
 if(CACHE STREQUAL "sccache")

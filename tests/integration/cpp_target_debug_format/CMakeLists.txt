@@ -46,12 +46,17 @@ include(Targets)
 
 if(SCENARIO MATCHES "^launcher_")
   # Any non-empty value is a configured launcher as far as cpp_target is concerned, and
-  # nothing ever runs this one: the scenario configures and never builds.
+  # nothing ever runs this one: the scenario configures and never builds. One for C alone counts, too.
   set(CMAKE_CXX_COMPILER_LAUNCHER "${CMAKE_COMMAND}")
+  if(SCENARIO STREQUAL "launcher_edit_and_continue_off")
+    set(CMAKE_CXX_COMPILER_LAUNCHER "")
+    set(CMAKE_C_COMPILER_LAUNCHER "${CMAKE_COMMAND}")
+  endif()
 else()
   # CMake initializes this from the environment variable of the same name, so a developer
   # with a machine-wide ccache would otherwise trip the launcher-free assertions below.
   set(CMAKE_CXX_COMPILER_LAUNCHER "")
+  set(CMAKE_C_COMPILER_LAUNCHER "")
 endif()
 
 if(SCENARIO MATCHES "user_format")

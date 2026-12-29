@@ -1107,8 +1107,8 @@ if(TARGETS_TEST_NINJA)
   endif()
 
   # The two ways a cache can be wired in and still never hit, which the rule warns about
-  # rather than leaving silent: a BASE_DIR the sources are not under, and an older sccache, which
-  # cannot share entries. Both keep the launcher -- the cost is hits, not
+  # rather than leaving silent: a BASE_DIR the sources are not under, and sccache, whose checkouts
+  # share no entries. Both keep the launcher -- the cost is hits, not
   # correctness -- so the PASS expression proves the warning fired and the FAIL expression
   # keeps a tripped assertion from hiding behind it.
   add_test(
@@ -1138,20 +1138,20 @@ if(TARGETS_TEST_NINJA)
     FAIL_REGULAR_EXPRESSION "CMake[ \t\r\n]+Error")
 
   add_test(
-    NAME compiler_cache_sccache_warning
+    NAME compiler_cache_sccache_message
     COMMAND "${CMAKE_COMMAND}"
       -G Ninja
       "-DCMAKE_MAKE_PROGRAM=${TARGETS_TEST_NINJA}"
-      -DSCENARIO=sccache_warning
+      -DSCENARIO=sccache_message
       -S "${CMAKE_CURRENT_LIST_DIR}/integration/compiler_cache"
-      -B "${CMAKE_CURRENT_BINARY_DIR}/integration/compiler_cache_sccache_warning"
+      -B "${CMAKE_CURRENT_BINARY_DIR}/integration/compiler_cache_sccache_message"
   )
-  set_tests_properties(compiler_cache_sccache_warning PROPERTIES
+  set_tests_properties(compiler_cache_sccache_message PROPERTIES
     PASS_REGULAR_EXPRESSION "share[ \t\r\n]+no[ \t\r\n]+entries[ \t\r\n]+of[ \t\r\n]+sccache"
     FAIL_REGULAR_EXPRESSION "CMake[ \t\r\n]+Error")
 
-  foreach(scenario versions sccache namespace layouts modes embedded former default_base_dir
-      no_compiler)
+  foreach(scenario versions sccache precompiled namespace layouts modes embedded former
+      default_base_dir no_compiler)
     add_test(NAME compiler_cache_${scenario} COMMAND "${CMAKE_COMMAND}"
       -G Ninja "-DCMAKE_MAKE_PROGRAM=${TARGETS_TEST_NINJA}" -DSCENARIO=${scenario}
       -S "${CMAKE_CURRENT_LIST_DIR}/integration/compiler_cache"

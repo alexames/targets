@@ -33,7 +33,7 @@ function(_targets_owns_launcher out launcher)
   _targets_property(programs GLOBAL PROPERTY _targets_cache_programs)
   foreach(program IN LISTS programs _targets_cache_program ITEMS "$CACHE{TARGETS_COMPILER_CACHE}")
     if(program AND program IN_LIST launcher
-       AND launcher MATCHES "(CCACHE_NOHASHDIR=1|hash_dir=false|SCCACHE_BASEDIRS=)")
+       AND launcher MATCHES "(CCACHE_NOHASHDIR=1|hash_dir=false)")
       set(${out} TRUE PARENT_SCOPE)
     endif()
   endforeach()
@@ -164,16 +164,16 @@ endfunction()
 # Keep the objects of a REPRODUCIBLE target apart from those of checkouts with another layout. The
 # options that map paths name the directories that they take out of the result, so they must not tell
 # two checkouts apart. ccache never looks at those of GCC and Clang, and has to be told for MSVC. An
-# option of the project itself is spelled /pathmap: and counts. sccache leaves its base directory out
-# of all options and compares the rest, which needs no help.
+# option of the project itself is spelled /pathmap: and counts. sccache keeps all checkouts apart.
 #
 # But the names that the options give do count. They depend on where the build tree is, seen from the
 # sources: a library can be built by itself and as a part of something bigger.
 function(_targets_separate_cache_entries TARGET)
+  get_filename_component(program_name "${_targets_cache_program}" NAME_WE)
   foreach(language C CXX)
     _targets_property(launcher TARGET ${TARGET} PROPERTY ${language}_COMPILER_LAUNCHER)
     _targets_owns_launcher(ours "${launcher}")
-    if(NOT ours OR launcher MATCHES "SCCACHE_BASEDIRS=")
+    if(NOT ours OR program_name MATCHES "^sccache")
       continue()
     endif()
     set(settings "")
@@ -201,12 +201,10 @@ function(_targets_compile_modules_directly)
     "are not cached, because they use C++ modules" ${offering})
 endfunction()
 
-# The same for precompiled headers with GCC and sccache. It looks at the text behind the preprocessor,
-# which does not show an edit of a macro, and so it gives the older header.
-function(_targets_compile_precompiled_directly)
+# The same for precompiled headers, with the compilers that MESSAGE is about.
+function(_targets_compile_precompiled_directly MESSAGE)
   _targets_compile_directly("C;CXX" "PRECOMPILE_HEADERS;PRECOMPILE_HEADERS_REUSE_FROM"
-    INTERFACE_PRECOMPILE_HEADERS
-    "are not cached, because sccache misses changes of their precompiled headers")
+    INTERFACE_PRECOMPILE_HEADERS "${MESSAGE}")
 endfunction()
 
 # Compile targets without the cache that have one of the properties OWN, or get the property OFFERED
@@ -272,8 +270,7 @@ function(_targets_compile_directly LANGUAGES OWN OFFERED MESSAGE)
       _targets_owns_launcher(ours "${launcher}")
       if(ours)
         # Whatever is in front, such as the include checks, stays.
-        string(REGEX REPLACE "(^|;)[^;]*;-E;env;(CCACHE_BASEDIR|SCCACHE_BASEDIRS)=.*" "" launcher
-          "${launcher}")
+        string(REGEX REPLACE "(^|;)[^;]*;-E;env;CCACHE_BASEDIR=.*" "" launcher "${launcher}")
         string(REGEX REPLACE "(^|;)[^;]*;(base_dir=[^;]*;)?hash_dir=false(;.*|$)" "" launcher
           "${launcher}")
         set_property(TARGET "${item}" PROPERTY ${language}_COMPILER_LAUNCHER "${launcher}")
@@ -447,32 +444,44 @@ function(targets_enable_compiler_cache)
     list(APPEND compilers MSVC)  # clang-cl calls itself Clang, and works like cl here.
   endif()
 
-  # sccache and ccache before 4.8 take settings from the environment only.
+  # ccache before 4.8 takes settings from the environment only. Another program can be a wrapper of it.
   set(environment "CCACHE_BASEDIR=${base_dir}" "CCACHE_NOHASHDIR=1")
   get_filename_component(program_name "${program}" NAME_WE)
   if(program_name MATCHES "^sccache")
-    set(sccache_version 0)
-    if(version_text MATCHES "^sccache ([0-9]+([.][0-9]+)*)")
-      set(sccache_version "${CMAKE_MATCH_1}")
+    # Before these versions, it gives the dependency file or the messages of another source, or none, so
+    # that an edit of a header goes unnoticed.
+    set(needed 0.11)
+    if(MSVC AND "Clang" IN_LIST compilers)
+      set(needed 0.20)
     endif()
-    if(sccache_version VERSION_GREATER_EQUAL 0.22)
-      set(environment "SCCACHE_BASEDIRS=${base_dir}")
-    else()
-      # An entry of another checkout would come with a dependency file that names the headers there, so
-      # that later edits go unnoticed.
+    if(version_text MATCHES "^sccache ([0-9]+([.][0-9]+)*)" AND CMAKE_MATCH_1 VERSION_LESS needed)
       message(WARNING
-        "targets_enable_compiler_cache: "
-        "checkouts share no entries of sccache before version 0.22. Install a newer one, or ccache, "
-        "to share them.")
+        "targets_enable_compiler_cache: sccache ${CMAKE_MATCH_1} can miss edits of headers, so this build "
+        "tree compiles without a cache. Install sccache ${needed} or later, or ccache.")
+      _targets_return_compiler_cache()
+      return()
     endif()
-    if("MSVC" IN_LIST compilers)
-      # Its direct mode, which exists for MSVC since 0.20, misses headers whose #include stands behind
-      # blanks, as ccache does below.
-      list(APPEND environment "SCCACHE_DIRECT=false")
+    # It ignores these. Its own SCCACHE_BASEDIRS also takes the folder out of string literals, so a checkout
+    # could get an object with the paths of another one, such as that of its test data.
+    message(STATUS
+      "targets_enable_compiler_cache: checkouts share no entries of sccache. ccache can do that.")
+    if("${CMAKE_C_COMPILER_ID};${CMAKE_CXX_COMPILER_ID}" MATCHES "MSVC")
+      # Its direct mode misses headers whose #include stands behind blanks, as ccache does below. That is
+      # not so with clang-cl. Without this mode, it looks at a text of cl that has no paths, so
+      # checkouts need another way to stay apart. This one keeps what the user has set.
+      list(APPEND environment "SCCACHE_DIRECT=false"
+        "SCCACHE_C_CUSTOM_CACHE_BUSTER=$ENV{SCCACHE_C_CUSTOM_CACHE_BUSTER}${CMAKE_SOURCE_DIR}")
     endif()
     if("GNU" IN_LIST compilers OR compilers STREQUAL ";")
-      cmake_language(DEFER DIRECTORY "${CMAKE_SOURCE_DIR}" CALL _targets_compile_precompiled_directly)
+      # It looks at the text behind the preprocessor, which does not show an edit of a macro.
+      cmake_language(DEFER DIRECTORY "${CMAKE_SOURCE_DIR}" CALL _targets_compile_precompiled_directly
+        "are not cached, because sccache misses changes of their precompiled headers")
     endif()
+  elseif(MSVC AND "Clang" IN_LIST compilers)
+    # Clang writes the times of files into a precompiled header, and stops when they are others, as in a
+    # build tree that is made again.
+    cmake_language(DEFER DIRECTORY "${CMAKE_SOURCE_DIR}" CALL _targets_compile_precompiled_directly
+      "are not cached, because clang-cl refuses precompiled headers of an earlier build")
   endif()
 
   # Up to 4.14.3, ccache asks the preprocessor of MSVC for the headers. It misses each one whose
