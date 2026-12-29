@@ -1460,11 +1460,13 @@ class TestWholeRuns(unittest.TestCase):
                         'add_subdirectory("${PROJECT_SOURCE_DIR}/Source/Core/${MORE}")', 'find_targets(DIRECTORY ${MORE})',
                         'find_targets(NAME CMakeLists.txt DIRECTORY Source/${MORE})', 'add_subdirectory(Source/Core/${MORE}/)'):
             check(top.format(f'{empty}if(MORE)\n  {command}\nendif()\n'))
-        for asked in ('NOT MORE STREQUAL ""', 'WIN32 AND NOT "${MORE}" STREQUAL ""', 'EXISTS "${MORE}/CMakeLists.txt"'):
+        for asked in ('NOT MORE STREQUAL ""', 'WIN32 AND NOT "${MORE}" STREQUAL ""', 'NOT "" STREQUAL MORE', '"${MORE}" STREQUAL Net'):
             check(top.format(f'{empty}if({asked})\n  add_subdirectory(Source/Core/${{MORE}})\nendif()\n'))
         # They do where a call with an empty variable runs.
         for asked, missing in (('WIN32', 'NOT WIN32'), ('NOT MORE', 'MORE'), ('MORE OR WIN32', 'NOT MORE AND NOT WIN32'),
-                               ('MORE STREQUAL ""', 'NOT MORE STREQUAL ""')):
+                               *((term, f'NOT {term}') for term in (
+                                   'MORE STREQUAL ""', '"" STREQUAL "${MORE}"', 'MORE STREQUAL [[]]', 'DEFINED MORE',
+                                   'MORE MATCHES "^$"', 'EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/Source/Core/${MORE}"'))):
             check(top.format(f'{empty}if({asked})\n  add_subdirectory(Source/Core/${{MORE}})\nendif()\n'), missing)
         for command in ('import_all("${CMAKE_CURRENT_SOURCE_DIR}/Source/${MORE}")', 'find_targets(DIRECTORY Source/${MORE})'):
             check(top.format(f'{empty}if(WIN32)\n  add_subdirectory(Source/Core)\nendif()\n{command}\n'))

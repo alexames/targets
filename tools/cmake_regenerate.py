@@ -828,9 +828,15 @@ def expand(word: str, values: Dict[str, List[str]]) -> List[str]:
 def directories_of(word: str, values: Dict[str, List[str]], condition: Condition) -> List[str]:
     """The directories that a word names in a call with a condition. If this does not hold while a variable is
     empty, as if(EXTRA) with Plugins/${EXTRA}, the user gives that part, so the word does not mean Plugins."""
+    def is_empty(text: str) -> bool:
+        return [''] in (values.get(text), expand(strip_quotes(text), values))
+
     empty = {name for name in re.findall(r'\$\{(\w+)\}', word) if values.get(name) == ['']}
-    known = {term: term.endswith(' STREQUAL ""') for term in terms_of(condition)
-             if not empty.isdisjoint(re.findall(r'\w+', term))}
+    known = {}
+    for term in terms_of(condition):
+        sides = [is_empty(side) for side in term.split(' STREQUAL ')]
+        if any(sides) and not empty.isdisjoint(re.findall(r'\w+', term)):
+            known[term] = len(sides) == 2 and all(sides)
     return [] if known and evaluate(condition, known) is False else list(filter(None, expand(word, values)))
 
 
