@@ -388,6 +388,41 @@ class Apart(Base):
                                  ["theirs"])
                 run_generator.remove(self.here / "all")
 
+    def test_a_run_that_stops_because_of_a_file_changes_nothing(self):
+        code = ("import os, sys\n"
+                "for name in sys.argv[1:]:\n"
+                "  os.makedirs(os.path.dirname(name), exist_ok=True); open(name, 'w').write('made')")
+        for local in ([], ["local=1"]):
+            for blocked, fields in (("all/c", []), ("more/a", ["folder=more"])):
+                with self.subTest(local=local, blocked=blocked):
+                    self.here.mkdir(exist_ok=True)
+                    self.generate(code, "folder=all", *local, arguments=["all/a", "all/b"])
+                    theirs = {"all/c/x" if blocked == "all/c" else "more": "theirs"}
+                    self.write(self.here / list(theirs)[0], "theirs")
+                    # A tool that works in place notices the folder all/c by itself.
+                    printed = self.generate(
+                        code, "folder=all", *fields, *local, arguments=["all/a", "all/d", blocked], status=1)
+                    self.assertIn("all/c" if local and not fields else "is in the way of", printed)
+                    # One result that the user edits, and one that the rule has never made
+                    theirs.update({"all/a": "edited", "all/d": "written"})
+                    for name in ("all/a", "all/d"):
+                        self.write(self.here / name, theirs[name])
+                    self.generate(code, "folder=all", *local, arguments=["all/b"])
+                    self.assertEqual(self.made(), {**theirs, "all/b": "made"})
+                    for path in (self.here, self.binary / "_targets"):
+                        run_generator.remove(path)
+
+    def test_an_edited_result_that_the_tool_makes_with_another_case(self):
+        code = "import sys; [open('all/' + name, 'w').write('made') for name in sys.argv[1]]"
+        for local in ([], ["local=1"]):
+            with self.subTest(local=local):
+                self.generate(code, "folder=all", *local, arguments=["ab"])
+                self.write(self.here / "all/a", "edited")
+                self.generate(code, "folder=all", *local, arguments=["Ab"])
+                self.assertEqual({name: text for name, text in self.made().items() if text == "made"},
+                                 {"all/A": "made", "all/b": "made"})
+                run_generator.remove(self.here / "all")
+
     def test_configurations_whose_results_have_different_sizes(self):
         code = ("import os, sys; os.makedirs(os.path.dirname(sys.argv[1]) or '.', exist_ok=True)\n"
                 "open(sys.argv[1], 'w').write(sys.argv[2])")

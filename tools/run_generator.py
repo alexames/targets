@@ -371,22 +371,24 @@ class Step:
             return self.made_before(folder) if any(walk(folder)) else {}
         return {path: [state] for path, state in made.items()}
 
-    def make_way(self, result, place):
-        """Remove a file where a result needs a folder, or a folder where it is a file, if the rule has
-        made that before. A file that something else has written since is not its own."""
+    def check_way(self, result, place):
+        """Stop at a file where a result needs a folder, or at a folder where it is a file, unless the
+        rule has made that before. A file that something else has written since is not its own."""
         former = {}
         for path, states in self.made_before(place).items():
             former.setdefault(fold(path), []).extend(states)
         for path in walk(place) if os.path.isdir(place) else [place]:
             if fold(path) not in former or rewritten(identity(path), former[fold(path)]):
                 raise Failure(in_the_way(path, result))
+
+    def make_way(self, result, place):
+        """Remove what is in the way of a result."""
+        self.check_way(result, place)
         remove(place)
 
     def make_folder(self, folder, result=None):
         """Make a folder for a result, or one that is a result itself."""
-        place = folder
-        while not os.path.lexists(place):
-            place = os.path.dirname(place)
+        place = existing(folder)
         if not os.path.isdir(place):
             self.make_way(result or folder, place)
         os.makedirs(folder, exist_ok=True)
@@ -725,8 +727,9 @@ def run_in_place(step, folder):
 
     def give_back(results):
         """What something else has written since the rule made it stays, unless the tool made it again."""
+        again = set(map(fold, results))
         for path in step.rewritten:
-            if path in previous and path not in results:
+            if path in previous and fold(path) not in again:
                 os.makedirs(os.path.dirname(path), exist_ok=True)
                 move(previous[path], path)
                 step.foreign[path] = identity(path)
@@ -828,6 +831,13 @@ def align(paths):
             os.utime(path, ns=(changed, changed))
 
 
+def existing(path):
+    """The path itself, or else the closest folder or file above it that exists."""
+    while not os.path.lexists(path):
+        path = os.path.dirname(path)
+    return path
+
+
 def discard(path, folders):
     """Delete a file, and the folders that have nothing else in them, up to one of those listed."""
     remove(path)
@@ -848,6 +858,12 @@ def publish(step, results, temporary):
     it is made from.
     """
     made = {folder: [path for path in results if below(path, folder)] for folder in step.folders}
+    # Before anything changes, because the notes below tell nothing about the files until all is done
+    for path in (*step.folders, *results):
+        place = existing(path)
+        needs_file = place == path and path not in step.folders
+        if os.path.isdir(place) == needs_file and results.get(path) != path:
+            step.check_way(path, place)
     for folder in step.folders:
         step.make_folder(folder)
         old = step.own(folder)
