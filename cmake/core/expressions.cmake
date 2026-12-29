@@ -68,9 +68,9 @@ endfunction()
 # - FOLDERS: As FILES, but a slash at the end of a name stays. It means something to install(DIRECTORY),
 #   and nothing anywhere else.
 # In each configuration, a relative name counts from the first of ROOTS that has the file, or else from the
-# last one. If that is NONE, the name stays as it is. Without ROOTS, all names stay. The entries have no
-# semicolons, so they can be in any list. $<SEMICOLON> stands for those in the arguments of other
-# expressions. <out>_names is set to what stands in the conditions.
+# last one. If that is NONE, the name stays as it is. Without ROOTS, all names stay, with their slashes. The
+# entries have no semicolons, so they can be in any list. $<SEMICOLON> stands for those in the arguments of
+# other expressions. <out>_names is set to what stands in the conditions.
 function(_targets_split_conditions out kind roots)
   # CMake reads an expression from its first bracket on. So put a number in place of each one that has
   # arguments, the innermost ones first. A comma or a semicolon that is left separates something.
@@ -122,18 +122,13 @@ function(_targets_split_conditions out kind roots)
           list(APPEND files ${files_${inner}})
           list(APPEND names ${names_${inner}})
         elseif(NOT file STREQUAL "")
-          set(slash "([^:/])/+$")
-          if(kind STREQUAL "FOLDERS" AND file MATCHES "${slash}")
-            _targets_complete_name(file)
-          else()
-            string(REGEX REPLACE "${slash}" "\\1" file "${file}")
-            _targets_complete_name(file)
-            string(REGEX REPLACE "${slash}" "\\1" file "${file}")  # A dot at the end leaves one.
+          if(NOT kind STREQUAL "FOLDERS" AND NOT "${roots}" STREQUAL "")
+            _targets_drop_slashes(file)
           endif()
-          if(NOT kind STREQUAL "FOLDERS")
-            # Inside of an expression, it can only go from the value of a condition, as in a$<c:/b/>.
-            set(signs "<>${open}${close}")
-            string(REGEX REPLACE "([${signs}][^${signs},]*[^${signs},:/])/+(>+)$" "\\1\\2" file "${file}")
+          string(REGEX MATCH "/$" slash "${file}")
+          _targets_complete_name(file)
+          if("${slash}" STREQUAL "")
+            string(REGEX REPLACE "([^:/])/+$" "\\1" file "${file}")  # A dot at the end leaves one.
           endif()
           list(APPEND files "${file}")
           if(index LESS count)
@@ -201,6 +196,36 @@ macro(_targets_unfold VAR)
   string(REPLACE ";" "$${open}SEMICOLON${close}" ${VAR} "${${VAR}}")
 endmacro()
 
+# Remove the slashes at the end of a name, and from the values of a condition that it ends in, as in
+# a/$<IF:c,b/,d/>. The same condition can stand somewhere else as well, so what replaces this one has a
+# number with a zero in front.
+function(_targets_drop_slashes VAR)
+  string(REGEX REPLACE "([^:/])/+$" "\\1" name "${${VAR}}")
+  if(name MATCHES "${number}$")
+    set(last "${CMAKE_MATCH_1}")
+    set(part "${part_${last}}")
+    set(head "")
+    if(part MATCHES "^(IF:[^,]*,)([^,]*),(.*)$")
+      set(head "${CMAKE_MATCH_1}")
+      set(first "${CMAKE_MATCH_2}")
+      set(value "${CMAKE_MATCH_3}")
+      _targets_drop_slashes(first)
+      string(APPEND head "${first},")
+    elseif(part MATCHES "^((${condition}):)(.*)$")
+      set(head "${CMAKE_MATCH_1}")
+      set(value "${CMAKE_MATCH_3}")
+    endif()
+    if(NOT "${head}" STREQUAL "")
+      _targets_drop_slashes(value)
+      set(whole "$<${head}${value}>")
+      _targets_unfold(whole)
+      set(whole_0${last} "${whole}" PARENT_SCOPE)
+      string(REGEX REPLACE "[0-9]+${end}$" "0${last}${end}" name "${name}")
+    endif()
+  endif()
+  set(${VAR} "${name}" PARENT_SCOPE)
+endfunction()
+
 # Report the path of a relative name in folder. CMake cannot normalize one that has an expression in it.
 function(_targets_join_path out folder name)
   while("${name}" MATCHES "^([.][.]?)/+(.*)$")
@@ -229,6 +254,9 @@ function(_targets_complete_name VAR)
   endwhile()
   _targets_unfold(name)
   if("${roots}" STREQUAL "" OR IS_ABSOLUTE "${head}" OR head MATCHES "^[${open}\"]")
+    if(IS_ABSOLUTE "${name}" AND rest STREQUAL name AND NOT "${roots}" STREQUAL "")
+      cmake_path(NORMAL_PATH name)
+    endif()
     set(${VAR} "${name}" PARENT_SCOPE)
     return()
   endif()
@@ -340,7 +368,7 @@ function(_targets_in_configurations out text)
   if("${configurations}" STREQUAL "")
     _targets_configurations(configurations)
   endif()
-  set(texts "")
+  set(texts "")  # With a semicolon in front of each. list(APPEND) loses an empty one if it is the first.
   foreach(configuration IN LISTS configurations)
     if(configuration STREQUAL "-")
       set(configuration "")
@@ -366,8 +394,9 @@ function(_targets_in_configurations out text)
       endwhile()
       set(known "${one}")
     endif()
-    list(APPEND texts "${known}")
+    string(APPEND texts ";${known}")
   endforeach()
+  string(SUBSTRING "${texts}" 1 -1 texts)
   list(REMOVE_DUPLICATES texts)
   set(${out} "${texts}" PARENT_SCOPE)
 endfunction()

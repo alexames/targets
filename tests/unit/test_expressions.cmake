@@ -138,9 +138,15 @@ split(ALL "/r" "$<CONFIG>" "$<$<NOT:$<STREQUAL:$<CONFIG>,>>:/r/$<CONFIG>>")
 split(ALL "/r" "$<CONFIG>/" "$<$<NOT:$<STREQUAL:$<CONFIG>,>>:/r/$<CONFIG>>")
 split(ALL NONE "$<${debug}:a;$<CONFIG>>;b/$<CONFIG>" "$<${debug}:a>;$<${debug}:$<CONFIG>>;b/$<CONFIG>")
 
-# A slash at the end of a name goes away, but not one that is part of an argument.
-split(ALL "" "a/;$<CONFIG>/b//;$<${debug}:c/;d,e/>;f$<${debug}:/g/>;/;$<${debug}:C:/>"
+# A slash at the end of a name goes away with the roots, but not one that is part of an argument.
+set(name "a/;$<CONFIG>/b//;$<${debug}:c/>;$<${debug}:d,e/>;f$<${debug}:/g/>;/;$<${debug}:C:/>")
+split(ALL "" "${name}" "${name}")
+split(ALL NONE "a/;$<CONFIG>/b//;$<${debug}:c/;d,e/>;f$<${debug}:/g/>;/;$<${debug}:C:/>"
   "a;$<CONFIG>/b;$<${debug}:c>;$<${debug}:d,e>;f$<${debug}:/g>;/;$<${debug}:C:/>")
+split(ALL /r "a/$<IF:${debug},b/,c,d//>;a$<${debug}:/$<CONFIG>/>;a/$<IF:${debug},b$<0:/c/>,$<1:d/>>"
+  "/r/a/$<IF:${debug},b,c,d>;/r/a$<${debug}:/$<CONFIG>>;/r/a/$<IF:${debug},b$<0:/c>,$<1:d>>")
+split(ALL /r "a$<${debug}:/b/>c$<${debug}:/b/>;$<${debug}:x$<IF:0,/c/,/d/>>"
+  "/r/a$<${debug}:/b/>c$<${debug}:/b>;$<${debug}:/r/x$<IF:0,/c,/d>>")
 split(VALUES /r "$<IF:${debug},a/,b/>" "$<IF:${debug},/r/a,/r/b>")
 split(FILES /r "$<IF:${debug},a/,b/>" "$<${debug}:/r/a>;$<${other}:/r/b>")
 split(FOLDERS /r "a/;$<${debug}:b/;c>;$<IF:${debug},d,e/>;f$<${debug}:/g/>"
@@ -148,8 +154,12 @@ split(FOLDERS /r "a/;$<${debug}:b/;c>;$<IF:${debug},d,e/>;f$<${debug}:/g/>"
 split(ALL /r/s "$<${debug}:.;./;..;../>" "$<${debug}:/r/s>;$<${debug}:/r/s>;$<${debug}:/r>;$<${debug}:/r>")
 split(FOLDERS /r/s "$<${debug}:.;./;..;../>" "$<${debug}:/r/s>;$<${debug}:/r/s/>;$<${debug}:/r>;$<${debug}:/r/>")
 foreach(name IN ITEMS "$<${debug}:a/>b" "$<JOIN:a,/>" "$<JOIN:a,b/>" "$<PATH:GET_PARENT_PATH,/a/b/>")
-  split(ALL "" "${name}" "${name}")
+  split(ALL NONE "${name}" "${name}")
+  split(ALL /r "a/${name}" "/r/a/${name}")
 endforeach()
+# The rule that makes a file is looked up by the path without dots.
+split(ALL /r "$<${debug}:/a/../b/./c/>;$<${debug}:/a/../$<CONFIG>>" "$<${debug}:/b/c>;$<${debug}:/a/../$<CONFIG>>")
+split(FOLDERS /r "$<${debug}:/a/../b/./c/>" "$<${debug}:/b/c/>")
 
 # The first folder that has the file counts, or else the last one.
 set(CMAKE_BUILD_TYPE Release)
@@ -192,7 +202,7 @@ name_all("$<TARGET_FILE:x>" "$<TARGET_FILE:x>")
 name_all("$<IF:${debug},/a$<COMMA>b/c,/a$<COMMA>b/$<CONFIG>>" "/a,b/c;/a,b/$<CONFIG>")
 name_all("$<${debug}:/r/$<LOWER_CASE:$<CONFIG>>/a>" "/r/$<LOWER_CASE:$<CONFIG>>/a")
 name_all("$<IF:${debug},/r/a,$<1:/r/b>>" "/r/a;/r/b")
-name_all("$<IF:${debug},/r/a/,/r/$<CONFIG>/>" "/r/a;/r/$<CONFIG>")
+name_all("$<IF:${debug},/r/a/,/r/$<CONFIG>/>" "/r/a/;/r/$<CONFIG>/")
 name_all("$<IF:${debug},a,b>/c.txt" "$<IF:${debug},a,b>/c.txt")
 name_all("$<${debug}:$<IF:$<BOOL:x>,a,b>/c.txt>" "$<IF:$<BOOL:x>,a,b>/c.txt")
 name_all("$<$<NOT:$<STREQUAL:$<CONFIG>,>>:/r/$<CONFIG>>" "/r/$<CONFIG>")
@@ -218,6 +228,9 @@ function(_targets_configurations out)
   set(${out} "Debug;Release;MinSizeRel" PARENT_SCOPE)
 endfunction()
 configure_all("$<CONFIG>/a" "Debug/a;Release/a;MinSizeRel/a")
+configure_all("$<$<NOT:${debug}>:$<CONFIG>/a>" ";Release/a;MinSizeRel/a")
+configure_all("$<${debug}:a>" "a;")
+configure_all("$<0:a>" "")
 set(folders "${work}/one;${work}/two;${work}/three")
 set(name "h$<IF:${debug},_debug,_release>.txt")
 split(ALL "${folders}" "${name}" "$<IF:$<CONFIG:Release,MinSizeRel>,${work}/two/${name},${work}/one/${name}>")

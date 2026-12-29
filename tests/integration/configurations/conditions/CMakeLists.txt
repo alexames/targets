@@ -15,12 +15,14 @@ genrule(TARGET Apart TOOL ../write.cmake OUTPUTS "$<IF:${debug},apart/one/x.txt,
 # is the same in every configuration.
 genrule(TARGET Same TOOL ../write.cmake OUTPUTS "same$<$<NOT:0>:_everywhere>.txt" ARGUMENTS same <OUTPUT>)
 genrule(TARGET Level TOOL ../write.cmake OUTPUTS $<CONFIG>/level.txt ARGUMENTS $<CONFIG> <OUTPUT>)
-genrule(TARGET Quality TOOL ../write.cmake OUTPUTS "$<IF:${debug},low,high>.txt" ARGUMENTS $<CONFIG> <OUTPUT>)
+genrule(TARGET lists TOOL ../write.cmake OUTPUTS "$<IF:${debug},low,high>.txt" ARGUMENTS $<CONFIG> <OUTPUT>)
 # A slash at the end of a folder leaves out its name only under DIRECTORIES of a package.
 genrule(TARGET Help TOOL ../write.cmake OUTPUT_DIRECTORIES $<CONFIG>/help
   ARGUMENTS help $<CONFIG>/help/topics.html)
 genrule(TARGET Pages TOOL ../write.cmake OUTPUT_DIRECTORIES $<CONFIG>/pages/
   ARGUMENTS page $<CONFIG>/pages/start.html)
+genrule(TARGET Sheets TOOL ../write.cmake OUTPUT_DIRECTORIES "$<CONFIG>$<IF:${debug},/low/,/high/>"
+  ARGUMENTS sheet "$<CONFIG>/$<IF:${debug},low,high>/sheet.txt")
 cpp_binary(TARGET Conditions
   SOURCES main.cpp Made Mixed "$<${debug}:$<TARGET_OBJECTS:Objects>;only.h;$<1:debug.cpp>;>"
     "$<IF:${debug},debug/kind.h;debug/first.h,release/kind.h;release.cpp;more.cpp>"
@@ -31,7 +33,10 @@ cpp_binary(TARGET Conditions
     "$<IF:${debug},c.txt;d.txt,e.txt>" "$<$<IN_LIST:$<CONFIG>,Release;MinSizeRel>:f.txt>"
     "$<IF:${debug},other,plain>/config.txt" "${CMAKE_CURRENT_BINARY_DIR}/$<CONFIG>/help/"
     "$<${debug}:${CMAKE_CURRENT_BINARY_DIR}/Debug/level.txt>" "$<JOIN:${CMAKE_CURRENT_SOURCE_DIR};a.txt,/>"
+    "$<${debug}:${CMAKE_CURRENT_BINARY_DIR}/../conditions/low.txt>" "lists/$<IF:${debug},low/,high/>" Sheets
   PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${PROJECT_BINARY_DIR}/conditions/bin/$<CONFIG>")
+# A rule has the name of this folder. The slash says that the folder is meant.
+targets_resources(TARGET Conditions DIRECTORIES "$<${debug}:lists/>")
 
 # Rules make these files. The sources have a similar one, in a folder with the name of the first rule.
 set_property(TARGET Plugin PROPERTY LISTED "${CMAKE_CURRENT_SOURCE_DIR}/a.txt" /nowhere/b.txt)
