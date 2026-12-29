@@ -1563,6 +1563,7 @@ add_error_test(rule_errors literal "LITERAL is the last word of the list DEFINIT
 add_error_test(rule_errors gtest_arguments
   "argument '--gtest_shuffle;--gtest_repeat=2' under ARGS[.] A list in quotes is a single argument")
 add_error_test(rule_errors gtest_condition "argument '[$]<[$]<CONFIG:Debug>:--gtest_shuffle;--gtest_repeat=2>'")
+add_error_test(rule_errors gtest_and_other "argument '[$]<[$]<CONFIG:Debug>:--gtest_shuffle;mine>'")
 add_error_test(rule_errors static_program "which cannot be marked STATIC or SHARED")
 add_error_test(rule_errors import_elsewhere "Choose the folder with targets_configure[(]SOURCE_ROOT")
 add_error_test(rule_errors no_source_root "targets_import_all: there is no directory")
