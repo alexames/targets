@@ -126,6 +126,8 @@ foreach(name IN ITEMS "$<CONFIG>/a" "a/$<CONFIG>.txt" "$<LOWER_CASE:$<CONFIG>>.t
   split(ALL /r "${name}" "/r/${name}")
 endforeach()
 split(ALL /r "./$<CONFIG>/a" "/r/$<CONFIG>/a")
+split(ALL /r/s "../$<CONFIG>/a" "/r/$<CONFIG>/a")
+split(ALL /r/s/t "$<${debug}:.//..//./../x$<CONFIG>.txt>;.x$<CONFIG>" "$<${debug}:/r/x$<CONFIG>.txt>;/r/s/t/.x$<CONFIG>")
 foreach(name IN ITEMS "$<TARGET_FILE:x>" "$<TARGET_FILE_DIR:x>/a.txt" "$<TARGET_OBJECTS:x>" "$<${debug}:/d/>a"
     "$<FILTER:$<TARGET_PROPERTY:x,FILES>,INCLUDE,a.txt>" "$<GENEX_EVAL:$<TARGET_PROPERTY:x,FILES>>"
     "$<REMOVE_DUPLICATES:$<TARGET_PROPERTY:x,FILES>>" "$<LOWER_CASE:/A.txt>" "$<INSTALL_INTERFACE:a>")
@@ -194,7 +196,7 @@ configure_all("a$<$<AND:$<NOT:${debug}>,$<BOOL:yes>>:_b>$<${debug}:_c>.txt" "a_b
 configure_all("a$<TARGET_FILE_BASE_NAME:x>.txt" "a*.txt")
 configure_all("$<$<COMPILE_LANGUAGE:CXX>:b/>c-$<CONFIG>" "*c-Release")
 set(CMAKE_BUILD_TYPE "")
-configure_all("$<CONFIG>/a" "none/a")
+configure_all("$<LOWER_CASE:$<CONFIG>>a$<${debug}:_d>$<$<CONFIG:>:_e>" "a_e")
 
 # Each configuration can have the file in another folder.
 function(_targets_configurations out)

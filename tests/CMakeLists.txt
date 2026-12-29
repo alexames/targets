@@ -1498,6 +1498,7 @@ add_error_test(genrule_errors custom_data
 add_error_test(genrule_errors file_as_tool "write ./CMakeLists.txt")
 add_error_test(genrule_errors other_directory "makes all of the folder [^,]+/around, but the build directory")
 add_error_test(genrule_errors same_output "CMakeLists.h, and so does genrule: 'X' for")
+add_error_test(genrule_errors same_output_each "CMakeLists.h, and so does genrule: 'X' for [^,]+CMakeLists.txt[.] Call Stack")
 add_error_test(genrule_errors made_twice "header.h, and so does genrule: 'Header'")
 add_error_test(genrule_errors made_twice_in_release "header.h, and so does genrule: 'Header'")
 get_property(several GLOBAL PROPERTY GENERATOR_IS_MULTI_CONFIG)

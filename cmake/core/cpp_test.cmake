@@ -86,7 +86,8 @@ function(_targets_discover_gtest target folder)
   # In this way, an argument can be empty, or a keyword of gtest_discover_tests().
   set(arguments "")
   foreach(word IN LISTS args_ARGS)
-    if("${word}" MATCHES "(^|[:,])--gtest_[^;]*;|;--gtest_")
+    string(REGEX REPLACE "[$]<JOIN:[^<>]*>" "" text "${word}")  # The list in this one becomes a single text.
+    if("${text}" MATCHES "(^|[:,])--gtest_[^;]*;|;--gtest_")
       # Google Test prints its help for a flag that it does not know, and then reports success.
       message(FATAL_ERROR
         "cpp_test: '${target}' has the argument '${word}' under ARGS. A list in quotes is a single "

@@ -320,9 +320,9 @@ function(_targets_stage_data CONTEXT TARGET SOURCE_DIR)
   endforeach()
   _targets_absolute_files(paths "${SOURCE_DIR}" ${paths})
   foreach(path IN LISTS paths)
-    # A directory is classified only when it exists at configure time; a not-yet-generated
-    # entry is treated as a file and copied at build time (when it should exist).
-    if(IS_DIRECTORY "${path}")
+    # What does not exist yet, and what no rule makes, counts as a file.
+    _targets_is_folder(folder "${path}")
+    if(folder)
       list(APPEND dirs "${path}")
     else()
       list(APPEND files "${path}")

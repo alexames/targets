@@ -421,8 +421,8 @@ targets_resources(
 )
 ```
 
-- Each file and folder keeps its name below `DESTINATION`, a folder beside the program. The files of
-  a [rule](GENERATED_FILES.md) keep their folders, too.
+- Each file and folder keeps its name below `DESTINATION`, a folder beside the program. A slash at the
+  end of a folder changes nothing. The files of a [rule](GENERATED_FILES.md) keep their folders, too.
 - `$<TARGET_FILE:Plugin>` stands for the program or shared library that the target `Plugin` makes. It is
   built first.
 - A file or folder that does not exist is an error, unless a rule before this one makes it.

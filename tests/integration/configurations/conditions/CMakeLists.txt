@@ -11,6 +11,14 @@ genrule(TARGET Made TOOL ../write.cmake OUTPUTS "$<${debug}:made/$<CONFIG>/part/
 genrule(TARGET Mixed TOOL ../write.cmake OUTPUTS "$<IF:${debug},mixed/trace.h;mixed/trace.cpp,mixed/none.cpp>"
   ARGUMENTS "#define TRACE \"trace \"" <OUTPUTS>)
 genrule(TARGET Apart TOOL ../write.cmake OUTPUTS "$<IF:${debug},apart/one/x.txt,apart/x.txt>" ARGUMENTS x <OUTPUT>)
+# These have an expression inside of a name, and those that take the files write them out.
+genrule(TARGET Level TOOL ../write.cmake OUTPUTS $<CONFIG>/level.txt ARGUMENTS $<CONFIG> <OUTPUT>)
+genrule(TARGET Quality TOOL ../write.cmake OUTPUTS "$<IF:${debug},low,high>.txt" ARGUMENTS $<CONFIG> <OUTPUT>)
+# A slash at the end of a folder leaves out its name only under DIRECTORIES of a package.
+genrule(TARGET Help TOOL ../write.cmake OUTPUT_DIRECTORIES $<CONFIG>/help
+  ARGUMENTS help $<CONFIG>/help/topics.html)
+genrule(TARGET Pages TOOL ../write.cmake OUTPUT_DIRECTORIES $<CONFIG>/pages
+  ARGUMENTS page $<CONFIG>/pages/start.html)
 cpp_binary(TARGET Conditions
   SOURCES main.cpp Made Mixed "$<${debug}:$<TARGET_OBJECTS:Objects>;only.h;$<1:debug.cpp>;>"
     "$<IF:${debug},debug/kind.h;debug/first.h,release/kind.h;release.cpp;more.cpp>"
@@ -19,7 +27,8 @@ cpp_binary(TARGET Conditions
   DEPENDENCIES Near
   DATA "$<${debug}:a.txt;$<TARGET_FILE:Plugin>;;$<$<NOT:0>:b.txt;folder>;>" Apart
     "$<IF:${debug},c.txt;d.txt,e.txt>" "$<$<IN_LIST:$<CONFIG>,Release;MinSizeRel>:f.txt>"
-    "$<IF:${debug},other,plain>/config.txt"
+    "$<IF:${debug},other,plain>/config.txt" "${CMAKE_CURRENT_BINARY_DIR}/$<CONFIG>/help/"
+    "$<${debug}:${CMAKE_CURRENT_BINARY_DIR}/Debug/level.txt>" "$<JOIN:${CMAKE_CURRENT_SOURCE_DIR};a.txt,/>"
   PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${PROJECT_BINARY_DIR}/conditions/bin/$<CONFIG>")
 
 # Rules make these files. The sources have a similar one, in a folder with the name of the first rule.
@@ -33,7 +42,8 @@ genrule(TARGET Part TOOL ../write.cmake OUTPUTS part_debug.txt ARGUMENTS -made <
 genrule(TARGET Reads TOOL ../join.cmake OUTPUTS $<CONFIG>/reads.txt ARGUMENTS <OUTPUT> <INPUTS>
   INPUTS $<CONFIG>/config.txt $<LOWER_CASE:$<CONFIG>>.txt "$<IF:${debug},either/d.txt,either/r.txt>"
     "$<FILTER:$<TARGET_PROPERTY:Plugin,LISTED>,INCLUDE,a.txt>" "part$<${debug}:_debug>.txt"
-    "settings$<${debug}:_debug>.txt")
-targets_package(NAME Conditions FILES Reads "$<${debug}:a.txt;$<TARGET_FILE:Plugin>;>" $<CONFIG>/config.txt
-    Apart "part$<${debug}:_debug>.txt" "settings$<${debug}:_debug>.txt"
-  DIRECTORIES "$<$<CONFIG:Release>:docs/>")
+    "settings$<${debug}:_debug>.txt" ../$<CONFIG>/name.txt)
+targets_package(NAME Conditions BINARIES INTO program Conditions
+  FILES Reads "$<${debug}:a.txt;$<TARGET_FILE:Plugin>;>" $<CONFIG>/config.txt
+    Apart "part$<${debug}:_debug>.txt" "settings$<${debug}:_debug>.txt" "$<IF:${debug},low.txt,high.txt>"
+  DIRECTORIES "$<$<CONFIG:Release>:docs/>" $<CONFIG>/pages/)

@@ -118,12 +118,20 @@ write_tool(second)
 build(by_path.txt --config Release)
 expect(by_path.txt "second\n")
 
-# The folder stays empty, gets a file and loses it.
+# The folder stays empty, gets a file and loses it. The same build copies it.
+file(READ "${build}/main-Release" program)
+get_filename_component(beside "${program}" DIRECTORY)
 foreach(words IN ITEMS " " "one" " ")
   file(WRITE "${source}/pages.txt" "${words}")
-  build(any --config Release)
+  pause()
+  run("${CMAKE_COMMAND}" --build "${build}" --config Release)
   string(STRIP "${words}" words)
   expect(listed.txt "${words}")
+  file(GLOB copies RELATIVE "${beside}" "${beside}/again/pages/*" "${beside}/read/pages/*")
+  if(NOT "${copies}" STREQUAL "${words}" AND NOT "${copies}" STREQUAL "again/pages/one;read/pages/one")
+    message(SEND_ERROR "For '${words}', there is '${copies}' beside the program.")
+  endif()
+  build("" --config Release)
 endforeach()
 # The tool reads a file no longer. That one changes, and goes away.
 file(WRITE "${source}/found.txt" "nothing\n")

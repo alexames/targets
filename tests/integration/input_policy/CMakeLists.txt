@@ -72,10 +72,11 @@ put(platform/elsewhere.h "#pragma once")
 put(platform/never.h "#define NEVER_HERE")
 put(platform/for_${CMAKE_CXX_COMPILER_ID}.h "#define NEVER_FOR_COMPILER")
 put(platform/native.h "#define NEVER_NATIVE")
+put(platform/seldom.h "#define NEVER_SELDOM")
 put(api/offer.h "#pragma once")
 put(api/offered.h "#define NEVER_OFFERED")
 string(CONCAT never "#include \"elsewhere.h\"|#include \"never.h\"|#include \"for_${CMAKE_CXX_COMPILER_ID}.h\"|"
-  "#include \"native.h\"|#include <offered.h>|#include <leaf.h>")
+  "#include \"native.h\"|#include \"seldom.h\"|#include <offered.h>|#include <leaf.h>")
 put(platform/use.cpp "#include <offer.h>|#ifdef NEVER|${never}|#else|#include \"here.h\"|#endif")
 put(platform/compile.cpp "#include ELSEWHERE|#include HEADER_OF_NEVER")
 _targets_get_current_platform(here)
@@ -90,6 +91,7 @@ target_sources(Offer PUBLIC "$<$<CONFIG:Never>:${root}/api/offered.h>")
 cpp_library(TARGET Platform SOURCE_DIR "${root}/platform" SOURCES PRIVATE use.cpp ${sources}
   DEPENDENCIES PRIVATE Offer ${elsewhere} Leaf)
 target_sources(Platform PRIVATE "$<$<CONFIG:Never>:${root}/platform/native.h>")
+target_sources(Platform PRIVATE "$<$<CONFIG:Seldom>:${root}/platform/seldom.h;${root}/platform/native.h>")
 cpp_library(TARGET PlatformCompiled SOURCE_DIR "${root}/platform" SOURCES PRIVATE compile.cpp ${sources}
   DEFINITIONS PRIVATE "ELSEWHERE=\"elsewhere.h\"" "HEADER_OF_NEVER=\"never.h\"")
 

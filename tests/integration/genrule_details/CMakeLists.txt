@@ -94,6 +94,9 @@ genrule(TARGET InFolder ALL TOOL cmake WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE
 genrule(TARGET Pages TOOL split.py INPUTS pages.txt OUTPUT_DIRECTORIES pages
   ARGUMENTS <INPUT> <OUTPUT_DIRECTORY>)
 genrule(TARGET Listed ALL TOOL list.py INPUTS Pages OUTPUTS listed.txt ARGUMENTS <INPUT> <OUTPUT>)
+# The same folder by its path. A program gets it with its name.
+targets_resources(TARGET Main DIRECTORIES "${CMAKE_CURRENT_BINARY_DIR}/pages/" DESTINATION read)
+targets_resources(TARGET Main DIRECTORIES "$<1:${CMAKE_CURRENT_BINARY_DIR}/pages/>" DESTINATION again)
 genrule(TARGET Found ALL LOCAL DEPFILE TOOL include.py INPUTS found.txt OUTPUTS found.txt
   ARGUMENTS <INPUT> <OUTPUT> <DEPFILE> ENVIRONMENT "LOG=${CMAKE_BINARY_DIR}/log.txt")
 

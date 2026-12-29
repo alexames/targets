@@ -125,8 +125,8 @@ elseif(SCENARIO STREQUAL "args")
   # NOT cpp_target's COMMAND_ARGUMENTS (VS debugger). Assert EXTRA_ARGS carries them and that
   # ARGS did not leak onto the target as debugger command arguments.
   cpp_test(TARGET ArgsTest SOURCE_DIR "${CMAKE_CURRENT_BINARY_DIR}" SOURCES "${_src}"
-    ARGS --shuffle --gtest_repeat=2)
-  _expect_match("EXTRA_ARGS;--shuffle;--gtest_repeat=2")
+    ARGS --shuffle --gtest_repeat=2 "--gtest_output=xml:$<JOIN:out;results,/>.xml")
+  _expect_match("EXTRA_ARGS;--shuffle;--gtest_repeat=2;--gtest_output=xml:[$]<JOIN:out;results,/>.xml")
   get_target_property(_dbg ArgsTest VS_DEBUGGER_COMMAND_ARGUMENTS)
   if(_dbg)
     message(FATAL_ERROR "args: ARGS must not set VS_DEBUGGER_COMMAND_ARGUMENTS, got '${_dbg}'")
