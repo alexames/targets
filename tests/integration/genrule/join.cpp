@@ -15,5 +15,5 @@ int main(int count, char** arguments) {
     out << name << '\n' << in.rdbuf();
   }
   std::ofstream(arguments[2]) << count - 3;
-  std::ofstream(std::getenv("LOG"), std::ios::app) << "join ";
+  std::ofstream(std::string(std::getenv("LOG")) + "/join", std::ios::app) << "join\n";
 }

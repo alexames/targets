@@ -18,5 +18,5 @@ const char* name({name} value) {{
   return "";
 }}
 """)
-with open(os.environ["LOG"], "a") as log:
-    log.write(f"{source.stem} ")
+with open(os.path.join(os.environ["LOG"], source.stem), "a") as log:
+    log.write(f"{source.stem}\n")

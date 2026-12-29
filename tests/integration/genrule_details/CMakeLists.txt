@@ -98,7 +98,7 @@ genrule(TARGET Listed ALL TOOL list.py INPUTS Pages OUTPUTS listed.txt ARGUMENTS
 targets_resources(TARGET Main DIRECTORIES "${CMAKE_CURRENT_BINARY_DIR}/pages/" DESTINATION read)
 targets_resources(TARGET Main DIRECTORIES "$<1:${CMAKE_CURRENT_BINARY_DIR}/pages/>" DESTINATION again)
 genrule(TARGET Found ALL LOCAL DEPFILE TOOL include.py INPUTS found.txt OUTPUTS found.txt
-  ARGUMENTS <INPUT> <OUTPUT> <DEPFILE> ENVIRONMENT "LOG=${CMAKE_BINARY_DIR}/log.txt")
+  ARGUMENTS <INPUT> <OUTPUT> <DEPFILE> ENVIRONMENT "LOG=${CMAKE_BINARY_DIR}/CMakeFiles")
 
 # All configurations write to the second folder of the first rule, and to both files of the second.
 genrule(TARGET Mixed ALL TOOL write.py OUTPUTS $<CONFIG>/mixed.txt OUTPUT_DIRECTORIES mixed
