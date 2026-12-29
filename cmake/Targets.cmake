@@ -4,6 +4,9 @@
 # License: MIT
 
 if(TARGETS_INCLUDED)
+    # A project around this one has loaded the rules, maybe from another copy.
+    include("${CMAKE_CURRENT_LIST_DIR}/core/version_check.cmake")
+    _targets_check_version()
     return()
 endif()
 set(TARGETS_INCLUDED TRUE)
@@ -26,6 +29,7 @@ list(APPEND CMAKE_MODULE_PATH "${TARGETS_CMAKE_DIR}")
 
 include("${TARGETS_CMAKE_DIR}/TargetsVersion.cmake")
 include("${TARGETS_CMAKE_DIR}/TargetsBootstrap.cmake")
+include("${TARGETS_CMAKE_DIR}/core/version_check.cmake")
 get_cmake_property(_targets_loaded _targets_loaded)
 _targets_check_version()
 include("${TARGETS_CMAKE_DIR}/core/project.cmake")

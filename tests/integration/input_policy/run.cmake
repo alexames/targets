@@ -12,7 +12,10 @@ elseif(generator MATCHES "Makefiles")
 endif()
 
 function(build item)
-  execute_process(COMMAND "${CMAKE_COMMAND}" --build "${work}" --target "${item}" --config Release ${ARGN}
+  if(generator MATCHES "NMake" AND EXISTS "${work}/${item}.txt")
+    file(READ "${work}/${item}.txt" item)  # It only goes on with what the command line names.
+  endif()
+  execute_process(COMMAND "${CMAKE_COMMAND}" --build "${work}" --target ${item} --config Release ${ARGN}
     RESULT_VARIABLE result OUTPUT_VARIABLE out ERROR_VARIABLE err)
   set(result "${result}" PARENT_SCOPE)
   # Ninja and MSBuild wrap or repeat long lines, so compare without line breaks.
@@ -79,9 +82,9 @@ expect("Transitive includes leaf[.]h: [^ ]+ requires a direct PRIVATE dependency
   "ByOption includes one[.]h: [^ ]+one[.]h requires a direct PRIVATE dependency on several"
   "UncheckedMissing includes unchecked/undeclared[.]h: [^ ]+ requires a direct PRIVATE dependency on Unchecked::Unchecked")
 
-# Visual Studio and Xcode run no compiler launcher, so only these generators follow a compile.
-# Before CMake 3.25, launchers are the same for all configurations.
-if(generator MATCHES "Makefiles|Ninja" AND
+# Visual Studio and Xcode run no compiler launcher, and NMake hides what cl includes, so only these
+# generators follow a compile. Before CMake 3.25, launchers are the same for all configurations.
+if(generator MATCHES "Makefiles|Ninja" AND NOT generator MATCHES "NMake" AND
    NOT (generator MATCHES "Multi-Config" AND CMAKE_VERSION VERSION_LESS 3.25))
   build(FailingCompile ${keep_going})
   if(NOT result)

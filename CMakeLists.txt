@@ -17,6 +17,12 @@ set(top_level ON)
 if(NOT CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
     set(top_level OFF)
     set(CMAKE_MODULE_PATH ${CMAKE_MODULE_PATH} "${CMAKE_CURRENT_SOURCE_DIR}/cmake" PARENT_SCOPE)
+    get_cmake_property(loaded _targets_loaded)
+    if(loaded OR TARGETS_INCLUDED)
+        # The rules are there already, and include(Targets) can find those of the other copy first.
+        include(cmake/core/version_check.cmake)
+        _targets_check_version()
+    endif()
 endif()
 
 option(TARGETS_BUILD_EXAMPLES "Build example projects" ${top_level})

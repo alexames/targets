@@ -1,6 +1,7 @@
 # Programs run the current code of a shared library after an edit that leaves its interface alone,
 # and so do the rules whose tool uses it.
 cmake_minimum_required(VERSION 3.20)
+unset(ENV{TARGETS_CODEGEN_CACHE_DIR})
 file(REMOVE_RECURSE "${work}")
 file(COPY "${CMAKE_CURRENT_LIST_DIR}/" DESTINATION "${work}/source")
 set(build "${work}/build")

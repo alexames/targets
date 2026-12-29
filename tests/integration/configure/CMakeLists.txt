@@ -294,6 +294,18 @@ elseif(scenario STREQUAL "sanitizers")
     add_test(NAME Use${kind} COMMAND Use${kind})
   endforeach()
 
+elseif(scenario STREQUAL "bad_cached_switch")
+  set(TARGETS_WERROR maybe CACHE STRING "")
+  cpp_library(TARGET Part SOURCES PRIVATE "${sources}/part.cpp")
+  message(FATAL_ERROR "ACCEPTED")
+
+elseif(scenario STREQUAL "bad_cached_program")
+  # The path of the program is PROGRAM of targets_enable_compiler_cache().
+  set(TARGETS_COMPILER_CACHE "${CMAKE_CURRENT_BINARY_DIR}/bin/ccache" CACHE STRING
+    "No help, variable specified on the command line.")
+  targets_configure(CXX_STANDARD 20)
+  message(FATAL_ERROR "ACCEPTED")
+
 elseif(scenario STREQUAL "bad_cache_mode")
   set(TARGETS_COMPILER_CACHE ccache CACHE STRING "")
   targets_configure(CXX_STANDARD 20)

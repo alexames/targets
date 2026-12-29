@@ -1150,7 +1150,8 @@ if(TARGETS_TEST_NINJA)
     PASS_REGULAR_EXPRESSION "share[ \t\r\n]+no[ \t\r\n]+entries[ \t\r\n]+of[ \t\r\n]+sccache"
     FAIL_REGULAR_EXPRESSION "CMake[ \t\r\n]+Error")
 
-  foreach(scenario versions sccache namespace layouts modes embedded former default_base_dir)
+  foreach(scenario versions sccache namespace layouts modes embedded former default_base_dir
+      no_compiler)
     add_test(NAME compiler_cache_${scenario} COMMAND "${CMAKE_COMMAND}"
       -G Ninja "-DCMAKE_MAKE_PROGRAM=${TARGETS_TEST_NINJA}" -DSCENARIO=${scenario}
       -S "${CMAKE_CURRENT_LIST_DIR}/integration/compiler_cache"
@@ -1456,6 +1457,8 @@ endfunction()
 add_error_test(configure before_project "call project[(][)] first")
 add_error_test(configure bad_switch "WERROR is 'sometimes'")
 add_error_test(configure bad_choice "Use one of: PRE_TEST, POST_BUILD")
+add_error_test(configure bad_cached_switch "TARGETS_WERROR is 'maybe' in the cache. Use ON or OFF.")
+add_error_test(configure bad_cached_program "/bin/ccache' in the cache. Use one of: AUTO, REQUIRED, OFF")
 add_error_test(configure bad_cache_mode
   "TARGETS_COMPILER_CACHE is 'ccache' in the cache. Use one of: AUTO, REQUIRED, OFF")
 add_error_test(configure unknown "unexpected arguments: CXX_STANDRD, 20")
@@ -1674,6 +1677,9 @@ add_test(NAME configurations COMMAND "${CMAKE_COMMAND}" "-Drepo=${PROJECT_SOURCE
   "-Dwork=${CMAKE_CURRENT_BINARY_DIR}/configurations"
   -P "${CMAKE_CURRENT_LIST_DIR}/integration/configurations/run.cmake")
 
+add_test(NAME c_alone COMMAND "${CMAKE_COMMAND}" "-Drepo=${PROJECT_SOURCE_DIR}"
+  "-Dwork=${CMAKE_CURRENT_BINARY_DIR}/c_alone"
+  -P "${CMAKE_CURRENT_LIST_DIR}/integration/c_alone/run.cmake")
 add_test(NAME package_names COMMAND "${CMAKE_COMMAND}"
   -S "${CMAKE_CURRENT_LIST_DIR}/integration/package_names"
   -B "${CMAKE_CURRENT_BINARY_DIR}/integration/package_names")

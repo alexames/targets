@@ -291,8 +291,15 @@ function(_targets_dummy_source OUT_VAR)
       "Targets package is incomplete -- dummy.cpp must ship beside the CMake modules.")
   endif()
   file(READ "${dummy_file}" text)
-  _targets_write_if_different("${CMAKE_BINARY_DIR}/_targets/dummy.cpp" "${text}")
-  set(${OUT_VAR} "${CMAKE_BINARY_DIR}/_targets/dummy.cpp" PARENT_SCOPE)
+  set(copy "${CMAKE_BINARY_DIR}/_targets/dummy.cpp")
+  _targets_main_language(language)
+  if(language STREQUAL "C")
+    # A file of C++ can be empty, and one of C cannot.
+    set(copy "${CMAKE_BINARY_DIR}/_targets/dummy.c")
+    set(text "typedef int targets_placeholder;\n")
+  endif()
+  _targets_write_if_different("${copy}" "${text}")
+  set(${OUT_VAR} "${copy}" PARENT_SCOPE)
 endfunction()
 
 # Stage a target's runtime DATA next to its built artifact so the program (or test) finds it at
@@ -511,7 +518,8 @@ function(_targets_apply_common_target_defaults TARGET)
   # MSVC compiler and linker flags. Each is scoped to the configurations and architectures
   # where it is valid: /ZI de-optimizes Release and applies only to x86/x64, and /SAFESEH:NO
   # is meaningful only on the x86 linker.
-  if(CMAKE_CXX_COMPILER_ID MATCHES "MSVC")
+  _targets_main_language(language)
+  if(CMAKE_${language}_COMPILER_ID MATCHES "MSVC")
     # UTF-8 source and execution character sets: safe in every configuration and
     # on every architecture.
     target_compile_options(${TARGET} PRIVATE "$<$<COMPILE_LANGUAGE:C,CXX>:/utf-8>")
@@ -542,7 +550,7 @@ function(_targets_apply_common_target_defaults TARGET)
     endif()
     if(NOT CMAKE_CXX_COMPILER_LAUNCHER
        AND edit_and_continue
-       AND NOT CMAKE_CXX_COMPILER_ARCHITECTURE_ID MATCHES "^(ARM|ARM64|ARM64EC)$")
+       AND NOT CMAKE_${language}_COMPILER_ARCHITECTURE_ID MATCHES "^(ARM|ARM64|ARM64EC)$")
       set(per_config "$<TARGET_PROPERTY:INTERPROCEDURAL_OPTIMIZATION_DEBUG>")
       string(CONCAT whole_program
         "$<IF:$<STREQUAL:${per_config},>,"
@@ -573,7 +581,7 @@ function(_targets_apply_common_target_defaults TARGET)
     # /SAFESEH:NO only affects the x86 (32-bit) linker: it is a silent no-op on x64,
     # invalid on ARM64, and ignored on static libraries (which are archived, not
     # linked). Restrict it to x86 linked images: executables, shared and module libraries.
-    if(CMAKE_CXX_COMPILER_ARCHITECTURE_ID STREQUAL "X86"
+    if(CMAKE_${language}_COMPILER_ARCHITECTURE_ID STREQUAL "X86"
        AND target_type MATCHES "^(EXECUTABLE|SHARED_LIBRARY|MODULE_LIBRARY)$")
       target_link_options(${TARGET} PRIVATE /SAFESEH:NO)
     endif()
@@ -585,9 +593,9 @@ endfunction()
 # docs/API.md is the reference for every keyword below.
 #
 # TYPE (required) is LIBRARY or EXECUTABLE and TARGET (required) is the target name. A
-# library is STATIC unless SHARED is given; a target with no compilable file of its own is
-# given the shipped placeholder translation unit, so every library this creates is a compiled
-# one and none is INTERFACE.
+# library is STATIC unless SHARED, OBJECT or INTERFACE is given. Any other target with no
+# compilable file of its own is given the shipped placeholder translation unit, so only INTERFACE
+# makes a library that compiles nothing.
 #
 # Paths in SOURCES are stored on the target as absolute paths resolved once, here: a PUBLIC
 # entry against HEADER_DIR and a PRIVATE entry against SOURCE_DIR. Nothing is re-resolved

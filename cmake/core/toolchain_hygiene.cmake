@@ -36,6 +36,14 @@ function(_targets_validate_warnings RULE LEVEL)
   endif()
 endfunction()
 
+# Report the language whose compiler stands for the toolchain: C++, or C in a project without C++.
+function(_targets_main_language out)
+  set(${out} CXX PARENT_SCOPE)
+  if("${CMAKE_CXX_COMPILER_ID}" STREQUAL "" AND NOT "${CMAKE_C_COMPILER_ID}" STREQUAL "")
+    set(${out} C PARENT_SCOPE)
+  endif()
+endfunction()
+
 # Report whether the toolchain can optimize at link time. CMake builds a small project to find
 # out, which takes seconds, so the cache keeps a good answer, as it does for the checks of
 # compiler flags. CONTEXT names the target that asks first.
@@ -47,7 +55,8 @@ function(_targets_supports_lto OUT_VAR CONTEXT)
   _targets_property(missing GLOBAL PROPERTY _targets_has_no_lto)
   if(NOT missing)
     include(CheckIPOSupported)
-    check_ipo_supported(RESULT works OUTPUT details LANGUAGES CXX)
+    _targets_main_language(language)
+    check_ipo_supported(RESULT works OUTPUT details LANGUAGES ${language})
     if(works)
       set(TARGETS_HAS_LTO TRUE CACHE INTERNAL "Whether the toolchain can optimize at link time")
       return()
@@ -79,10 +88,12 @@ function(_targets_apply_toolchain_hygiene)
   cmake_parse_arguments(PARSE_ARGV 0 h "" "${one_value_args}" "${multi_value_args}")
 
   # Assemblers have options of their own.
-  set(msvc "$<AND:$<CXX_COMPILER_ID:MSVC>,$<COMPILE_LANGUAGE:C,CXX>>")
-  set(gnu "$<AND:$<CXX_COMPILER_ID:GNU,Clang,AppleClang>,$<COMPILE_LANGUAGE:C,CXX,OBJC,OBJCXX>>")
+  _targets_main_language(language)
+  set(gnu_like "$<${language}_COMPILER_ID:GNU,Clang,AppleClang>")
+  set(msvc "$<AND:$<${language}_COMPILER_ID:MSVC>,$<COMPILE_LANGUAGE:C,CXX>>")
+  set(gnu "$<AND:${gnu_like},$<COMPILE_LANGUAGE:C,CXX,OBJC,OBJCXX>>")
   set(clang_cl FALSE)
-  if(MSVC AND CMAKE_CXX_COMPILER_ID STREQUAL "Clang")
+  if(MSVC AND CMAKE_${language}_COMPILER_ID STREQUAL "Clang")
     # It takes the options of cl. To it, -Wall means every warning that exists.
     set(clang_cl TRUE)
     set(msvc "$<COMPILE_LANGUAGE:C,CXX>")
@@ -140,7 +151,7 @@ function(_targets_apply_toolchain_hygiene)
       set(scope PRIVATE)
     endif()
     target_link_options(${h_TARGET} ${scope}
-      "$<$<CXX_COMPILER_ID:GNU,Clang,AppleClang>:-fsanitize=${_san_csv}>")
+      "$<${gnu_like}:-fsanitize=${_san_csv}>")
 
     if("address" IN_LIST h_SANITIZERS)
       # MSVC AddressSanitizer is incompatible with the Debug runtime checks (/RTC1, part of
@@ -156,9 +167,9 @@ function(_targets_apply_toolchain_hygiene)
 
     # On MSVC, report (once, at configure time) the sanitizers that will not be applied:
     # everything other than address is unsupported, and address itself is limited to
-    # non-Debug configurations (see above). CMAKE_CXX_COMPILER_ID is known at configure time,
-    # so these diagnostics fire only for an actual MSVC build.
-    if(CMAKE_CXX_COMPILER_ID MATCHES "MSVC")
+    # non-Debug configurations (see above). The compiler is known at configure time, so these
+    # diagnostics fire only for an actual MSVC build.
+    if(CMAKE_${language}_COMPILER_ID MATCHES "MSVC")
       _targets_property(reported GLOBAL PROPERTY _targets_reported_sanitizers)
       set_property(GLOBAL APPEND PROPERTY _targets_reported_sanitizers ${h_SANITIZERS})
       set(_unsupported ${h_SANITIZERS})
@@ -295,7 +306,7 @@ function(_targets_name_path out path names)
 endfunction()
 
 # Report the options that take the directories of this build out of what the compiler writes
-# (REPRODUCIBLE). COMPILER is its CMAKE_CXX_COMPILER_ID, and WORK the directory where it runs. The paths
+# (REPRODUCIBLE). COMPILER is its CMAKE_<LANG>_COMPILER_ID, and WORK the directory where it runs. The paths
 # in ODD need names of their own.
 function(_targets_path_maps OUT_VAR COMPILER WORK ODD)
   _targets_path_names(known "${WORK}")
@@ -429,7 +440,8 @@ function(_targets_finish_reproducible)
       set(compile "")
       set(link "")
       foreach(map IN LISTS maps)
-        if(map STREQUAL "-ffile-prefix-map=${CMAKE_SOURCE_DIR}=.")
+        if(map STREQUAL "-ffile-prefix-map=${CMAKE_SOURCE_DIR}=."
+           AND NOT CMAKE_SOURCE_DIR STREQUAL CMAKE_BINARY_DIR)
           # The GNU assembler maps the directory of a file, without a slash at its end.
           list(APPEND compile "$<$<AND:${shipped},$<COMPILE_LANGUAGE:ASM>>:${map}>")
         else()
@@ -469,29 +481,31 @@ function(_targets_make_reproducible TARGET)
   set(shipped "$<NOT:$<CONFIG:Debug>>")
   set(languages C,CXX,ASM,OBJC,OBJCXX)
   set(maps_names FALSE)
-  if(CMAKE_CXX_COMPILER_ID STREQUAL "MSVC")
+  _targets_main_language(main)
+  set(compiler "${CMAKE_${main}_COMPILER_ID}")
+  if(compiler STREQUAL "MSVC")
     set(maps_names TRUE)
     set(languages C,CXX)
     set(flags /experimental:deterministic)
   else()
-    include(CheckCXXCompilerFlag)
+    include(CheckCompilerFlag)
     set(flags -Wdate-time)
     if(MSVC)
       set(maps_names TRUE)
       list(APPEND flags /Brepro)
       # Otherwise, the debug information has the options, with all their paths.
-      check_cxx_compiler_flag(-gno-codeview-command-line TARGETS_HAS_NO_CODEVIEW_COMMAND_LINE)
+      check_compiler_flag(${main} -gno-codeview-command-line TARGETS_HAS_NO_CODEVIEW_COMMAND_LINE)
       if(TARGETS_HAS_NO_CODEVIEW_COMMAND_LINE)
         list(APPEND flags -gno-codeview-command-line)
       endif()
-    elseif(CMAKE_CXX_COMPILER_ID)
-      check_cxx_compiler_flag(-ffile-prefix-map=/from=/to TARGETS_HAS_FILE_PREFIX_MAP)
+    elseif(compiler)
+      check_compiler_flag(${main} -ffile-prefix-map=/from=/to TARGETS_HAS_FILE_PREFIX_MAP)
       set(maps_names ${TARGETS_HAS_FILE_PREFIX_MAP})
     endif()
-    if(CMAKE_CXX_COMPILER_ID MATCHES "Clang")
+    if(compiler MATCHES "Clang")
       # Debuggers put this in front of the paths of sources. With CXX=clang++ alone, C is a matter
       # for GCC, which does not have the option.
-      check_cxx_compiler_flag(-fdebug-compilation-dir=. TARGETS_HAS_DEBUG_COMPILATION_DIR)
+      check_compiler_flag(${main} -fdebug-compilation-dir=. TARGETS_HAS_DEBUG_COMPILATION_DIR)
       if(TARGETS_HAS_DEBUG_COMPILATION_DIR)
         set(gnu "")
         foreach(language C ASM OBJC OBJCXX)
@@ -508,7 +522,7 @@ function(_targets_make_reproducible TARGET)
   endforeach()
   set_property(GLOBAL APPEND PROPERTY _targets_reproducible_items "${TARGET}")
   if(maps_names)
-    set_property(GLOBAL PROPERTY _targets_mapping_compiler "${CMAKE_CXX_COMPILER_ID}")
+    set_property(GLOBAL PROPERTY _targets_mapping_compiler "${compiler}")
   endif()
   if(MSVC)
     set(flags /Brepro /INCREMENTAL:NO)
@@ -539,7 +553,7 @@ function(_targets_make_reproducible TARGET)
   if(APPLE)
     # The debug information stays in the objects, and the linker writes where they are.
     include(CheckLinkerFlag)
-    check_linker_flag(CXX "LINKER:-oso_prefix,/from/" TARGETS_HAS_OSO_PREFIX)
+    check_linker_flag(${main} "LINKER:-oso_prefix,/from/" TARGETS_HAS_OSO_PREFIX)
     if(TARGETS_HAS_OSO_PREFIX)
       get_filename_component(real "${CMAKE_BINARY_DIR}" REALPATH)  # The linker asks the system.
       target_link_options(${TARGET} PRIVATE "$<${shipped}:LINKER:-oso_prefix,${real}/>")
@@ -571,6 +585,18 @@ function(_targets_reproducible_commands)
     # This is for the archiver, and for the linker, which writes the times of the objects.
     set(prefix "<CMAKE_COMMAND> -E env ZERO_AR_DATE=1 ")
     list(APPEND steps LINK_EXECUTABLE CREATE_SHARED_LIBRARY CREATE_SHARED_MODULE)
+  elseif(MSVC AND CMAKE_GENERATOR MATCHES "Makefiles")
+    # There, the flags for a library come after its options. With /debug beside it, this one says
+    # nothing that the linker would not do anyway.
+    foreach(kind SHARED MODULE)
+      foreach(config IN LISTS CMAKE_BUILD_TYPE)
+        string(TOUPPER "CMAKE_${kind}_LINKER_FLAGS_${config}" variable)
+        if("${${variable}}" MATCHES "[/-][Dd][Ee][Bb][Uu][Gg]" AND NOT config STREQUAL "Debug")
+          string(REGEX REPLACE "(^| )[/-]INCREMENTAL( |$)" "\\2" flags "${${variable}}")
+          set(${variable} "${flags}" PARENT_SCOPE)
+        endif()
+      endforeach()
+    endforeach()
   elseif(CMAKE_AR AND NOT MSVC)
     _targets_property(help GLOBAL PROPERTY _targets_archiver_help)
     if("${help}" STREQUAL "")

@@ -235,6 +235,10 @@ add_dependencies(Failing Transitive Rogue Macro Escape PublicLeak WrongScope Nei
   PlainMissing PlainScope Shadow Standard Ambiguous OldMissing ByInclude ByOption UncheckedMissing)
 add_custom_target(FailingCompile)
 add_dependencies(FailingCompile Command CommandOfC PlatformCompiled PrecompiledRogue)
+foreach(item Failing FailingCompile)
+  get_target_property(parts ${item} MANUALLY_ADDED_DEPENDENCIES)
+  file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/${item}.txt" "${parts}")
+endforeach()
 
 # No target of the rules may land outside the folders of an IDE.
 enable_testing()

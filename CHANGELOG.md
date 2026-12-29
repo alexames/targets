@@ -147,6 +147,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   indented `#include`, and with GCC after an edit of a precompiled header.
 - Targets that use C++ modules compile without the compiler cache, which used to give them objects for
   an older module.
+- With MSVC and ccache, compiles in a folder such as `C:\Users\José` no longer stop with
+  `Illegal byte sequence`.
+- `WARNINGS`, `WERROR`, `SANITIZERS`, `LTO` and libraries that have only headers work in projects
+  without C++.
 - `COPTS` can make exceptions from `WARNINGS`, `WERROR` and `SANITIZERS`, such as
   `-Wno-unused-parameter`. The options used to come first, so Clang ignored that.
 - With clang-cl, `WARNINGS strict` gives `/W4`. It used to turn on every warning that Clang has.

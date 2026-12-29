@@ -175,6 +175,8 @@ class Apart(Base):
             self.generate(code, f"input={path.as_posix()}", "output=out.txt", "folder=more", "stamp=stamp", *more)
             return len(log.read_text())
         self.assertEqual([runs(), runs()], [1, 1])
+        os.utime(self.here / "stamp", ns=(10**18, 10**18))  # NMake does this after each run.
+        self.assertEqual(runs(), 1)
         path.write_text("22")
         self.assertEqual([runs(), runs()], [2, 2])
         (self.here / "out.txt").unlink()
@@ -182,6 +184,8 @@ class Apart(Base):
         (self.here / "more/b.txt").unlink()
         self.assertEqual([runs(), runs()], [4, 4])
         self.assertEqual([runs("env=A=1"), runs("env=A=1")], [5, 5])
+        (self.here / "stamp").unlink()
+        self.assertEqual([runs("env=A=1"), runs("env=A=1")], [6, 6])
 
     def test_a_configuration_without_results(self):
         for fields in (["output="], ["folder="], ["output=", "touch=1", "local=1"]):
@@ -191,6 +195,9 @@ class Apart(Base):
                 changed = (self.here / "stamp").stat().st_mtime_ns
                 self.generate("raise SystemExit(1)", "stamp=stamp", *fields)
                 self.assertEqual((self.here / "stamp").stat().st_mtime_ns, changed)
+                (self.here / "stamp").unlink()
+                self.generate("raise SystemExit(1)", "stamp=stamp", *fields)
+                self.assertEqual(self.made(), {"stamp": ""})
                 (self.here / "stamp").unlink()
 
     def test_a_rule_that_comes_back(self):

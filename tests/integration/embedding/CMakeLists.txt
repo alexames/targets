@@ -1,10 +1,21 @@
 # A project that takes Targets from a checkout or finds it installed, as mode says.
 cmake_minimum_required(VERSION 3.20)
 project(Parent LANGUAGES NONE)
+set(CMAKE_CXX_COMPILER_ID GNU)  # The settings of the compiler cache depend on it.
 
 if(mode STREQUAL "siblings")
   # Each directory loads the rules by itself.
   add_subdirectory(one)
+  add_subdirectory(two)
+  return()
+elseif(mode STREQUAL "nested")
+  # The second directory gets the variables of this one. Each has a copy of its own.
+  if(EXISTS "${first}/CMakeLists.txt")
+    add_subdirectory("${first}" targets)
+    include(Targets)
+  else()
+    include("${first}/cmake/Targets.cmake")
+  endif()
   add_subdirectory(two)
   return()
 elseif(mode STREQUAL "installed")

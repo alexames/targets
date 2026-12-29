@@ -88,6 +88,10 @@ def identity(path):
     return f"{status.st_size} {status.st_mtime_ns}"
 
 
+def checksum(text):
+    return f"{len(text)} {zlib.crc32(text.encode('utf-8', 'surrogateescape'))}"
+
+
 def rewritten(state, former):
     """Whether something else has written a file that had another identity() before. The time does not
     tell, because tools that copy or restore a build directory can change that of every file."""
@@ -218,7 +222,7 @@ class Step:
         self.arguments = []
         with text_file(filename) as file:
             parameters = file.read()
-        self.checksum = f"{len(parameters)} {zlib.crc32(parameters.encode('utf-8', 'surrogateescape'))}"
+        self.checksum = checksum(parameters)
         for line in parameters.split("\n"):
             key, _, value = line.partition("=")
             value = value.translate(SEPARATORS)
@@ -275,8 +279,14 @@ class Step:
                 *self.watched, *self.files()]
 
     def state(self, path):
-        """The identity() of a file. For the parameters, only the contents count."""
-        return self.checksum if path == self.filename else identity(path)
+        """The identity() of a file. For the parameters and the stamp, only the contents count. CMake gives
+        a new time to the one, and NMake to the other."""
+        if path == self.filename:
+            return self.checksum
+        if path == self.stamp:
+            text = read(path)
+            return "" if text is None else checksum(text)
+        return identity(path)
 
     def finished(self):
         """Whether this ran before and nothing that it read or made has changed since.
@@ -317,13 +327,13 @@ class Step:
             align(self.outputs)
         for note in (self.stamp, self.filename + ".made", self.filename + ".read"):
             if note:  # Writing the stamp gives it a new time.
-                write(note, listing({path: identity(path) if path in results else state
+                write(note, listing({path: self.state(path) if path in results else state
                                      for path, state in noted(note).items()}))
 
     def finish(self, made):
         if self.touch and self.discovered:
             write(self.filename + ".former", listing({**self.former(), **dict.fromkeys(self.discovered, "")}))
-        self.states.update((path, identity(path)) for path in (*self.discovered, self.stamp, self.depfile) if path)
+        self.states.update((path, self.state(path)) for path in (*self.discovered, self.stamp, self.depfile) if path)
         write(self.filename + ".made", listing({path: identity(path) for path in made}))
         write(self.filename + ".read", listing(self.states))
 

@@ -20,7 +20,7 @@ add_subdirectory(tools)
 add_subdirectory(plug)
 
 # The targets that programs, scripts and licenses come from. Nothing else needs them.
-genrule(TARGET Notices TOOL cmake INPUTS notes.txt OUTPUTS NOTICES
+genrule(TARGET NoticeText TOOL cmake INPUTS notes.txt OUTPUTS NOTICES
   ARGUMENTS -E copy <INPUT> <OUTPUT>)
 genrule(TARGET Table TOOL cmake INPUTS notes.txt OUTPUTS table.txt
   ARGUMENTS -E copy <INPUT> <OUTPUT>)
@@ -35,6 +35,6 @@ targets_package(NAME Suite
   DIRECTORIES docs scripts
   PROGRAMS Helpers
   EXCLUDE drafts/
-  LICENSE Notices
+  LICENSE NoticeText
   ARCHIVES ZIP)
 targets_package(NAME "Suite Manual" DIRECTORIES docs EXCLUDE drafts)

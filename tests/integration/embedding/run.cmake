@@ -22,16 +22,23 @@ math(EXPR minor "${CMAKE_MATCH_2}+1")
 set(refused "${CMAKE_MATCH_1}.${minor}\\;${major}.0")
 set(version "${CMAKE_MATCH_1}.0")
 
+file(COPY "${repo}/cmake" "${repo}/tools" "${repo}/CMakeLists.txt" DESTINATION "${work}/copy")
 foreach(mode subdirectory fetch siblings installed)
   run("${CMAKE_COMMAND}" -S "${CMAKE_CURRENT_LIST_DIR}" -B "${work}/${mode}" -Dmode=${mode}
     "-Drepo=${repo}" "-DCMAKE_PREFIX_PATH=${work}/prefix" -Dversion=${version} "-Drefused=${refused}"
     "-Dfirst=${repo}" "-Dsecond=${repo}")
 endforeach()
 
+foreach(direct ON OFF)
+  run("${CMAKE_COMMAND}" -S "${CMAKE_CURRENT_LIST_DIR}" -B "${work}/nested_${direct}" -Dmode=nested
+    "-Drepo=${repo}" "-Dfirst=${repo}" "-Dsecond=${work}/copy" -Ddirect=${direct})
+endforeach()
+
 # Two versions in one build do not work.
-file(COPY "${repo}/cmake" "${repo}/tools" DESTINATION "${work}/later")
+file(COPY "${work}/copy/" DESTINATION "${work}/later")
 file(WRITE "${work}/later/cmake/TargetsVersion.cmake" "set(TARGETS_VERSION 99.0.0)\n")
-file(WRITE "${work}/older/cmake/Targets.cmake" "function(_targets_install_target)
+file(WRITE "${work}/older/cmake/Targets.cmake" "set(TARGETS_INCLUDED TRUE)
+function(_targets_install_target)
 endfunction()
 function(cpp_library keyword name)
   add_library(\"\${name}\" INTERFACE)
@@ -41,13 +48,24 @@ foreach(pair "${repo}|${work}/later" "${repo}|${work}/older" "${work}/older|${re
   string(REPLACE "|" ";" pair "${pair}")
   list(GET pair 0 first)
   list(GET pair 1 second)
-  file(REMOVE_RECURSE "${work}/mixed")
-  execute_process(COMMAND "${CMAKE_COMMAND}" -S "${CMAKE_CURRENT_LIST_DIR}" -B "${work}/mixed"
-    -Dmode=siblings "-Drepo=${repo}" "-Dfirst=${first}" "-Dsecond=${second}"
-    RESULT_VARIABLE result OUTPUT_QUIET ERROR_VARIABLE printed)
-  if(result EQUAL 0 OR NOT printed MATCHES "loads[ \n]+two[ \n]+versions[ \n]+of[ \n]+Targets")
-    message(FATAL_ERROR "${first} and ${second} in one build: ${result}\n${printed}")
-  endif()
+  foreach(mode "siblings;OFF" "nested;OFF" "nested;ON")
+    list(POP_BACK mode direct)
+    if(mode STREQUAL "nested" AND second MATCHES "older")
+      continue()  # It does not look at what is there already.
+    endif()
+    file(REMOVE_RECURSE "${work}/mixed")
+    execute_process(COMMAND "${CMAKE_COMMAND}" -S "${CMAKE_CURRENT_LIST_DIR}" -B "${work}/mixed"
+      -Dmode=${mode} "-Drepo=${repo}" "-Dfirst=${first}" "-Dsecond=${second}" -Ddirect=${direct}
+      RESULT_VARIABLE result OUTPUT_QUIET ERROR_VARIABLE printed)
+    string(REGEX REPLACE "[ \n]+" " " printed "${printed}")
+    if(result EQUAL 0 OR NOT printed MATCHES "loads two versions of Targets: [^ ]+ from [^,]+, and ([^ ]+ from|an older one)")
+      message(FATAL_ERROR
+        "${first} and ${second} in one build, ${mode} ${direct}: ${result}\n${printed}")
+    endif()
+    if(second MATCHES "later" AND NOT printed MATCHES "99[.]0[.]0 from ${second}/cmake[.]")
+      message(FATAL_ERROR "The message does not name ${second}: ${printed}")
+    endif()
+  endforeach()
 endforeach()
 
 # The project installs its own files, and none of Targets.

@@ -607,7 +607,8 @@ targets_enable_compiler_cache(
 | `REQUIRED` | Fail when no program is found. Otherwise a warning says that the build is not cached. |
 
 It fills `CMAKE_C_COMPILER_LAUNCHER` and `CMAKE_CXX_COMPILER_LAUNCHER`, which CMake copies to a
-target when the target is created. So call it **before** the rules, in the top-level `CMakeLists.txt`.
+target when the target is created. So call it after `project()` and **before** the rules, in the
+top-level `CMakeLists.txt`.
 
 **Sharing between checkouts.** The launcher carries the settings, so a fresh checkout needs no
 setup: `ccache base_dir=<dir> hash_dir=false`, or the same through `cmake -E env` for sccache and for
@@ -622,8 +623,9 @@ one with an indented `#include`, or, with ccache, one that is precompiled.
 
 **When compiles are not cached**, a warning says so, and the variable `TARGETS_COMPILER_CACHE` is empty.
 Otherwise it holds the path of the program. This happens when no program is found, and with Visual
-Studio and Xcode, which ignore compiler launchers. Use Ninja there. It also happens with ccache before
-4.14.4 if the messages of cl have letters beyond ASCII, as in Japanese.
+Studio and Xcode, which ignore compiler launchers. Use Ninja there. It also happens with cl and ccache
+before 4.14.4 if letters beyond ASCII are in the messages of cl, as in Japanese, or in the paths of the
+build, as in `C:\Users\José`.
 
 Files of a target that uses [C++ modules](#c-modules) are never cached, because ccache does not notice a
 change of the modules that they import. With GCC and sccache, the same goes for targets with precompiled
@@ -632,18 +634,21 @@ headers. A message lists these targets.
 `cmake -DTARGETS_COMPILER_CACHE=OFF` compiles without the cache in one build directory, whatever the
 project asks for. `AUTO` and `REQUIRED` turn it on.
 
-**When entries are not shared**, another warning says why:
+**When entries are not shared**, another message says why:
 
 - sccache is older than version 0.22.
 - `BASE_DIR` does not hold the source tree.
 - ccache 4.12.2 up to 4.14 can give a checkout an object that was compiled from the headers of
   another, under MSVC. Each build directory then keeps its entries to itself.
+- The paths of the build have letters beyond ASCII, with cl and ccache 4.14.4 or later.
 
 Some things get in the way without a warning. ccache does not cache compiles with
 `PRECOMPILE_HEADERS`, unless [its settings](https://ccache.dev/manual/latest.html#_precompiled_headers)
 allow it. With clang-cl, it caches nothing of C++23, and checkouts do not share what is `REPRODUCIBLE`.
 And the files that CMake writes for `UNITY_BUILD` name the sources by their full paths, so
 checkouts do not share them. From CMake 4.0 on, `PROPERTIES UNITY_BUILD_RELOCATABLE ON` changes that.
+If only a folder elsewhere has letters beyond ASCII, such as an include directory of another package,
+ccache can stop with `Illegal byte sequence` under cl. `chcp 65001` in the console prevents that.
 
 **Existing launchers.** A launcher that you set yourself for C or C++ is left alone. One that an earlier
 configure got from this function is brought up to date, for example after an upgrade moved ccache.
@@ -838,7 +843,7 @@ GREETER_EXPORT std::string greeting();
 ```
 
 `WINDOWS_EXPORT_ALL_SYMBOLS` exports all functions without any macro. Global variables still need
-one.
+one. It cannot read what MSVC compiles for `LTO`, so give such a library `NO_LTO`.
 
 Each build copies the DLLs that a program needs beside it, so it starts without changes to `PATH`.
 This needs CMake 3.21. `targets_configure(STAGE_RUNTIME_DLLS OFF)` turns it off. On other systems,

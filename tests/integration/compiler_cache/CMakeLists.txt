@@ -11,6 +11,7 @@
 
 cmake_minimum_required(VERSION 3.20)
 project(TestCompilerCache LANGUAGES NONE)
+set(CMAKE_CXX_COMPILER_ID GNU)  # The settings depend on it.
 
 list(APPEND CMAKE_MODULE_PATH "${CMAKE_CURRENT_LIST_DIR}/../../../cmake")
 include(Targets)
@@ -139,6 +140,20 @@ elseif(SCENARIO STREQUAL "base_dir")
   set(_targets_compiler_cache_ccache_sccache "${program}" CACHE FILEPATH "" FORCE)
   targets_configure(COMPILER_CACHE AUTO CACHE_BASE_DIR ..)
   assert_exact_launcher("CACHE_BASE_DIR" "${program}" "base_dir=${outer_dir}" "hash_dir=false")
+  # REPRODUCIBLE names files in the same way, also in a build tree without a cache.
+  set(TARGETS_COMPILER_CACHE OFF CACHE STRING "" FORCE)
+  foreach(pair "..=${outer_dir}" "=${default_base_dir}")
+    string(REPLACE "=" ";" pair "${pair}")
+    list(GET pair 0 chosen)
+    list(GET pair 1 expected)
+    unset("_targets_${CMAKE_BINARY_DIR}_CACHE_BASE_DIR")
+    targets_enable_compiler_cache(BASE_DIR "${chosen}")
+    _targets_cache_base_dir(known)
+    if(NOT known STREQUAL expected)
+      message(FATAL_ERROR "base_dir: ${known} for '${chosen}', expected ${expected}")
+    endif()
+  endforeach()
+  unset(TARGETS_COMPILER_CACHE CACHE)
 
 elseif(SCENARIO STREQUAL "base_dir_case_normalized")
   # The case trap documented on targets_enable_compiler_cache(): an upper-cased path opens
@@ -273,6 +288,38 @@ elseif(SCENARIO STREQUAL "versions")
   targets_enable_compiler_cache(PROGRAM "${program}")
   assert_no_launcher("ccache 4.14.1 for Spanish messages")
 
+  # cl prints paths in the code page of the console, and ccache takes them for UTF-8. It stops when it
+  # has to use one with other letters: for a base directory, and in the depend mode.
+  set(CMAKE_CXX_CL_SHOWINCLUDES_PREFIX "Note: including file: ")
+  function(beyond_ascii compiler place)
+    set(CMAKE_CXX_COMPILER_ID ${compiler})
+    set(${place} "C:/Users/José/engine")
+    set(PROJECT_SOURCE_DIR "${CMAKE_SOURCE_DIR}")
+    foreach(version 4.14.1 4.14.4)
+      write_ccache(program "${compiler}/${version}" ${version})
+      targets_enable_compiler_cache(PROGRAM "${program}" BASE_DIR "${CMAKE_SOURCE_DIR}")
+      if(compiler STREQUAL "MSVC" AND version STREQUAL "4.14.1")
+        assert_no_launcher("ccache ${version} with letters beyond ASCII in ${place}")
+      elseif(compiler STREQUAL "MSVC")
+        assert_exact_launcher("ccache ${version} with letters beyond ASCII in ${place}" "${program}"
+          "hash_dir=false" "namespace=${CMAKE_BINARY_DIR}")
+      else()
+        assert_exact_launcher("ccache ${version} for ${compiler} with letters beyond ASCII"
+          "${program}" "base_dir=${CMAKE_SOURCE_DIR}" "hash_dir=false")
+      endif()
+    endforeach()
+    write_program(program "${compiler}/sccache" "sccache 0.23.0")
+    targets_enable_compiler_cache(PROGRAM "${program}")
+    if(NOT CMAKE_CXX_COMPILER_LAUNCHER MATCHES "SCCACHE_BASEDIRS=")
+      message(FATAL_ERROR "sccache with letters beyond ASCII: ${CMAKE_CXX_COMPILER_LAUNCHER}")
+    endif()
+  endfunction()
+  foreach(place CMAKE_SOURCE_DIR CMAKE_BINARY_DIR CMAKE_PREFIX_PATH)
+    beyond_ascii(MSVC ${place})
+  endforeach()
+  set(MSVC OFF)
+  beyond_ascii(GNU CMAKE_BINARY_DIR)
+
 elseif(SCENARIO STREQUAL "namespace")
   # A namespace of the user keeps objects apart, for example those of releases. ccache reads it from
   # the environment or a file, unless its command line has another.
@@ -326,10 +373,19 @@ elseif(SCENARIO STREQUAL "former")
   if(step STREQUAL "first")
     write_ccache(program bin 4.14)
     targets_enable_compiler_cache(PROGRAM "${program}")
+  elseif(step STREQUAL "0.15")
+    # What this version wrote
+    set(TARGETS_COMPILER_CACHE "${CMAKE_COMMAND}" CACHE FILEPATH
+      "Compiler cache wired in by targets_enable_compiler_cache()" FORCE)
+    foreach(language C CXX)
+      set(CMAKE_${language}_COMPILER_LAUNCHER "${CMAKE_COMMAND}" -E env
+        "CCACHE_BASEDIR=${CMAKE_SOURCE_DIR}" "CCACHE_NOHASHDIR=1" "${CMAKE_COMMAND}" CACHE STRING
+        "Compiler launcher set by targets_enable_compiler_cache()" FORCE)
+    endforeach()
   elseif(step STREQUAL "second")
     assert_no_launcher("former")
   else()
-    foreach(step first second)
+    foreach(step first second 0.15 second)
       execute_process(COMMAND "${CMAKE_COMMAND}" -G "${CMAKE_GENERATOR}"
         "-DCMAKE_MAKE_PROGRAM=${CMAKE_MAKE_PROGRAM}" -DSCENARIO=former -Dstep=${step}
         -S "${CMAKE_CURRENT_LIST_DIR}" -B "${CMAKE_BINARY_DIR}/tree"
@@ -422,7 +478,8 @@ elseif(SCENARIO STREQUAL "modes")
 
   # A changed setting reaches a launcher that an earlier configure installed, also one of 0.15,
   # which had the program in the cache under this name.
-  set(TARGETS_COMPILER_CACHE "${new}" CACHE FILEPATH "" FORCE)
+  set(TARGETS_COMPILER_CACHE "${new}" CACHE FILEPATH
+    "Compiler cache wired in by targets_enable_compiler_cache()" FORCE)
   foreach(language C CXX)
     set(CMAKE_${language}_COMPILER_LAUNCHER "${CMAKE_COMMAND}" -E env "CCACHE_BASEDIR=/elsewhere"
       "CCACHE_NOHASHDIR=1" "${new}" CACHE STRING "")
@@ -482,6 +539,17 @@ elseif(SCENARIO STREQUAL "default_base_dir")
       message(FATAL_ERROR "default_base_dir: '${actual}' for ${case}")
     endif()
   endforeach()
+
+elseif(SCENARIO STREQUAL "no_compiler")
+  # On Windows, ccache can need other settings for MSVC, and nobody knows yet whether that is it.
+  unset(CMAKE_CXX_COMPILER_ID)
+  write_ccache(program bin 4.14.1)
+  targets_enable_compiler_cache(PROGRAM "${program}")
+  if(CMAKE_HOST_WIN32)
+    assert_no_launcher("no_compiler")
+  else()
+    assert_exact_launcher("no_compiler" "${program}" "base_dir=${default_base_dir}" "hash_dir=false")
+  endif()
 
 elseif(SCENARIO STREQUAL "generator_guard")
   if(CMAKE_GENERATOR MATCHES "Makefiles|Ninja")

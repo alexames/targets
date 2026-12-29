@@ -223,8 +223,9 @@ cmake --install build --config Release --prefix out    # out/bin/Player, out/lib
 cd build && cpack -C Release                           # Engine-1.2.0-<system>.zip
 ```
 
-A program comes with its data and the shared libraries that it needs. Another project uses the
-libraries without Targets, after `find_package(Engine 1.2 CONFIG REQUIRED)`, by the same names. The
+A program comes with its data and the shared libraries of the build that it needs.
+`RUNTIME_DEPENDENCIES AUTO` adds those of other packages. Another project uses the libraries without
+Targets, after `find_package(Engine 1.2 CONFIG REQUIRED)`, by the same names. The
 [reference](docs/API.md#describing-a-package) has more: files and folders, plugins, components,
 installers.
 
