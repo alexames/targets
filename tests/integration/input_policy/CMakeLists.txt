@@ -65,22 +65,24 @@ put(pch.c "int no_class;")
 cpp_library(TARGET PrecompiledIf ${dirs} SOURCES PRIVATE pch_more.cpp pch.c
   PRECOMPILE_HEADERS "$<$<COMPILE_LANGUAGE:CXX>:${root}/pch.h;<string$<ANGLE-R>;${root}/pch_more.h>")
 
-# Another platform's header and dependency are declared, but no compile here may use them.
+# Headers and dependencies of another platform or configuration are declared, but no compile here may
+# use them.
 put(platform/here.h "#pragma once")
 put(platform/elsewhere.h "#pragma once")
-put(platform/use.cpp "#ifdef NEVER|#include \"elsewhere.h\"|#include <leaf.h>|#else|#include \"here.h\"|#endif")
-put(platform/compile.cpp "#include ELSEWHERE")
+put(platform/never.h "#define NEVER_HERE")
+put(platform/use.cpp "#ifdef NEVER|#include \"elsewhere.h\"|#include \"never.h\"|#include <leaf.h>|#else|#include \"here.h\"|#endif")
+put(platform/compile.cpp "#include ELSEWHERE|#include HEADER_OF_NEVER")
 _targets_get_current_platform(here)
 set(elsewhere LINUX)
 if(here STREQUAL "LINUX")
   set(elsewhere WINDOWS)
 endif()
-set(sources ${here} here.h ${elsewhere} elsewhere.h $<TARGET_OBJECTS:OnlyThere>
-  $<TARGET_PROPERTY:OnlyThere,SOURCE_DIR>/only.h)
+set(sources ${here} here.h "$<$<CONFIG:Never>:never.h>" ${elsewhere} elsewhere.h
+  $<TARGET_OBJECTS:OnlyThere> $<TARGET_PROPERTY:OnlyThere,SOURCE_DIR>/only.h)
 cpp_library(TARGET Platform SOURCE_DIR "${root}/platform" SOURCES PRIVATE use.cpp ${sources}
   DEPENDENCIES PRIVATE ${elsewhere} Leaf)
 cpp_library(TARGET PlatformCompiled SOURCE_DIR "${root}/platform" SOURCES PRIVATE compile.cpp ${sources}
-  DEFINITIONS PRIVATE "ELSEWHERE=\"elsewhere.h\"")
+  DEFINITIONS PRIVATE "ELSEWHERE=\"elsewhere.h\"" "HEADER_OF_NEVER=\"never.h\"")
 
 # Libraries that no rule created: one from plain CMake, one that a package installed here.
 put(third_party/zip/zip.h "#pragma once")

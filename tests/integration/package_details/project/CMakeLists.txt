@@ -11,6 +11,11 @@ genrule(TARGET Pages TOOL make_pages.cmake INPUTS book.txt OUTPUT_DIRECTORIES pa
   ARGUMENTS "-Dfrom=<INPUT>" "-Dto=<OUTPUT_DIRECTORY>")
 cpp_binary(TARGET Reader SOURCES main.cpp DATA links/file.txt links/folder PROPERTIES INSTALL_RPATH "")
 
+# Two rules make one file, each for other configurations.
+genrule(TARGET ForDebug TOOL "${CMAKE_COMMAND}" OUTPUTS "$<$<CONFIG:Debug>:notes.txt>" ARGUMENTS -E touch <OUTPUT>)
+genrule(TARGET ForOthers TOOL "${CMAKE_COMMAND}" OUTPUTS "$<$<NOT:$<CONFIG:Debug>>:notes.txt>"
+  ARGUMENTS -E touch <OUTPUT>)
+
 # Two calls describe one package.
 set(archives ARCHIVES ZIP)
 if(mode STREQUAL "distribution")
@@ -20,7 +25,7 @@ if(mode STREQUAL "distribution")
     VENDOR "The Vendor" CONTACT "The \"Contact\"" DESCRIPTION "What it is; and more"
     LICENSE LICENSE README README)
 endif()
-targets_package(NAME Details BINARIES Reader LICENSE LICENSE README README)
+targets_package(NAME Details BINARIES Reader FILES notes.txt LICENSE LICENSE README README)
 targets_package(NAME Details DIRECTORIES "${CMAKE_CURRENT_BINARY_DIR}/pages" "~drafts" ${archives})
 targets_package_files(PACKAGE Details COMPONENT Tools DESTINATION extra
   DIRECTORIES docs PROGRAMS script.sh EXCLUDE "*.tmp")

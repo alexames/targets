@@ -187,6 +187,8 @@ function(_targets_generated_sources PREFIX CONTEXT)
     _targets_property(files TARGET "${generator}" PROPERTY TARGETS_GENERATED_FILES)
     _targets_property(byproducts TARGET "${generator}" PROPERTY TARGETS_GENERATED_BYPRODUCTS)
     _targets_property(root TARGET "${generator}" PROPERTY BINARY_DIR)
+    _targets_separate(files FILES)  # One condition can have headers and sources.
+    _targets_separate(byproducts FILES)
     foreach(file IN LISTS files)
       string(REGEX REPLACE ">+$" "" name "${file}")  # It can be in a condition.
       string(REGEX REPLACE "^.*[/:]" "" name "${name}")
@@ -232,32 +234,32 @@ function(_targets_generated_sources PREFIX CONTEXT)
   endforeach()
 endfunction()
 
-# Report the path that a rule gives to a file or folder, which is relative to base, its build directory. If
-# the path stands in a condition, as in $<$<CONFIG:Debug>:/full/path>, a star stands for the name.
-function(_targets_made_name out base path)
-  _targets_condition_names(paths "${path}")
+# Report the FILES or DIRECTORIES that a rule makes, and in <out>_names the path that it gives to each,
+# from its build directory. Where one stands in a condition, as in $<$<CONFIG:Debug>:/full/path>, it has
+# an entry of its own, because each can be in another folder, and a star stands for its name.
+function(_targets_made_entries out rule kind)
+  _targets_property(base TARGET "${rule}" PROPERTY BINARY_DIR)
+  _targets_property(files TARGET "${rule}" PROPERTY TARGETS_GENERATED_${kind})
+  _targets_separate(files FILES)
   set(names "")
-  foreach(file IN LISTS paths)
-    set(name "")  # It can be somewhere else in each configuration.
-    if(IS_ABSOLUTE "${file}")
-      file(RELATIVE_PATH name "${base}" "${file}")
+  foreach(file IN LISTS files)
+    _targets_condition_names(path "${file}")
+    set(name "")  # An expression can have the whole path.
+    if(IS_ABSOLUTE "${path}")
+      file(RELATIVE_PATH name "${base}" "${path}")
+      if(IS_ABSOLUTE "${name}" OR name MATCHES "^[.][.](/|$)")
+        get_filename_component(name "${path}" NAME)
+      endif()
     endif()
-    if(name MATCHES "^[.][.]")
-      get_filename_component(name "${file}" NAME)
-    endif()
-    if(path MATCHES "^[$]<")
+    if(file MATCHES "^[$]<")
       get_filename_component(name "${name}" DIRECTORY)
       string(APPEND name "/*")
       string(REGEX REPLACE "^/" "" name "${name}")
     endif()
     list(APPEND names "${name}")
   endforeach()
-  list(REMOVE_DUPLICATES names)
-  list(LENGTH names count)
-  if(NOT count EQUAL 1)
-    set(names "*")
-  endif()
-  set(${out} "${names}" PARENT_SCOPE)
+  set(${out} "${files}" PARENT_SCOPE)
+  set(${out}_names "${names}" PARENT_SCOPE)
 endfunction()
 
 # Tell CMake that the build makes the files in ARGN. It looks that up in one directory only, and for a

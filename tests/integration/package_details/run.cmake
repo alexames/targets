@@ -125,7 +125,8 @@ set(basic bin/Reader bin/Player bin/Common bin/Hiding bin/Lonely bin/Moved bin/f
   bin/folder/inside.txt
   tools/gluer
   scripts/Script scripts/Script.wasm include/Plain.h
-  share/Details/LICENSE share/Details/README share/Details/pages/page.txt share/Details/~drafts/draft.txt)
+  share/Details/LICENSE share/Details/README share/Details/notes.txt share/Details/pages/page.txt
+  share/Details/~drafts/draft.txt)
 set(glue "")
 if(CMAKE_VERSION VERSION_GREATER_EQUAL 3.21)
   set(glue bin/glue)

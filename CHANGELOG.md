@@ -193,6 +193,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Precompiled headers no longer fail the include check on Windows with Ninja (#147), and neither do the
   files of `AUTOMOC`.
 - The include check understands raw strings, quote characters and continued lines.
+- A header that only some configurations have, such as `$<$<CONFIG:Debug>:trace.h>`, can be included in the
+  code for these. The include check used to stop the builds of the others.
 - The include check no longer prints GCC's advice about include guards (#150).
 - MSVC builds under a path with non-ASCII characters no longer fail the include check.
 - The include check accepts a file by another case where the file system does, also on Windows drives

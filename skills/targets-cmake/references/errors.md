@@ -18,7 +18,7 @@ The build checks each `#include` of a project file, see `INCLUDE_CHECKS` in
 | `takes the place of the standard header` ... | The folder of this file is on the include path, so the compiler takes it for a header of C++ or the system. Rename it, or keep the headers in a folder without it. Windows and macOS ignore case: `VERSION` hides `<version>`. |
 | `private file` ... `belongs to` ... | It is under `SOURCES PRIVATE` of another target. Use what that target has under `PUBLIC`. Make the file `PUBLIC` only if it is meant for others. |
 | `public header includes its own private file` ... | Whoever uses the public header needs the other one, too. Move it to `PUBLIC`, or the include into a `.cpp` file. |
-| `is declared for another platform` | The file is behind a keyword such as `WINDOWS`. List it for this platform, too, or put the include into code for the other one. |
+| `is declared for another platform or configuration` | The file is behind a keyword such as `WINDOWS`, or in a condition such as `$<$<CONFIG:Debug>:...>`. List it for this one, too, or put the include into code for the other one. |
 
 ## Declarations
 

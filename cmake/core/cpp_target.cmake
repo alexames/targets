@@ -431,7 +431,7 @@ function(_targets_precompile_headers OUT_VAR CONTEXT TYPE TARGET SOURCE_DIR HEAD
     endif()
     set(headers "${${access}_PRECOMPILE_HEADERS}")
     if(headers MATCHES "[$]<")
-      _targets_split_conditions(headers FILES "${root};${CMAKE_CURRENT_SOURCE_DIR};${root}" ${headers})
+      _targets_split_conditions(headers FILES "${root};${CMAKE_CURRENT_SOURCE_DIR};NONE" ${headers})
     endif()
     foreach(header IN LISTS headers)
       if(header MATCHES "[$]<")
@@ -1407,9 +1407,18 @@ function(_targets_add_cpp_target rule)
   # Naming a header to precompile declares it.
   list(REMOVE_ITEM precompiled "" ${private_files} ${public_files})
   list(APPEND private_files ${precompiled})
-  # The include checks need to know what was declared for the other platforms as well.
-  _targets_absolute_files(other_public "${args_HEADER_DIR}" ${PUBLIC_SOURCES_OTHER})
-  _targets_absolute_files(other_private "${args_SOURCE_DIR}" ${PRIVATE_SOURCES_OTHER})
+  # The include checks need to know what was declared for the other platforms as well, and what has a
+  # condition, so that code for another configuration or compiler can include it.
+  foreach(pair "public;PUBLIC;args_HEADER_DIR" "private;PRIVATE;args_SOURCE_DIR")
+    list(POP_FRONT pair kind access root)
+    _targets_absolute_files(other_${kind} "${${root}}" ${${access}_SOURCES_OTHER})
+    set(entries "${${access}_SOURCES};${${access}_SOURCES_OTHER};${${access}_MADE_HEADERS}")
+    if(entries MATCHES "[$]<")
+      _targets_split_conditions(entries FILES "${${root}}" ${entries})
+      list(FILTER entries_names EXCLUDE REGEX "[$]<TARGET_")
+      list(APPEND other_${kind} ${entries_names})
+    endif()
+  endforeach()
   set_target_properties("${args_TARGET}" PROPERTIES
     TARGETS_PRIVATE_FILES "${private_files}"
     TARGETS_SOURCE_ROOT "${args_SOURCE_DIR}"

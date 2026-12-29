@@ -92,7 +92,8 @@ if(generator MATCHES "Makefiles|Ninja" AND NOT generator MATCHES "NMake" AND
   endif()
   expect("command[.]cpp: error ?: Command includes rogue[.]h: undeclared file"
     "command[.]c: error ?: CommandOfC includes rogue[.]h: undeclared file"
-    "compile[.]cpp: error ?: PlatformCompiled includes elsewhere[.]h: [^ ]+ is declared for another platform"
+    "compile[.]cpp: error ?: PlatformCompiled includes elsewhere[.]h: [^ ]+ is declared for another platform or configuration"
+    "compile[.]cpp: error ?: PlatformCompiled includes never[.]h: [^ ]+ is declared for another platform or configuration"
     "pch_rogue[.]h[(:]2[)]?: error ?: PrecompiledRogue includes rogue[.]h: undeclared file")
 endif()
 file(READ "${work}/compiler" compiler)

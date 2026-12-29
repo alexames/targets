@@ -69,7 +69,7 @@ class Inputs(Policy):
 
     def __init__(self, filename):
         super().__init__(filename, functools.lru_cache(maxsize=None)(norm))
-        self.other = {}  # Files declared for other platforms, owned as in self.owners
+        self.other = {}  # Files declared for other platforms or configurations, owned as in self.owners
         for target, record in self.records.items():
             for scope in ("PRIVATE", "PUBLIC"):
                 for path in values(record, "OTHER_" + scope):
@@ -125,7 +125,8 @@ class Inputs(Policy):
 
     def unowned(self, target, public, path):
         if path in self.other:
-            return f"{self.show(path)} is declared for another platform. Declare it in SOURCES for this one."
+            return (f"{self.show(path)} is declared for another platform or configuration. "
+                    "Declare it in SOURCES for this one.")
         if self.provided(target, path):
             return None
         plain = self.plain if target in self.unchecked else {**self.plain, **self.unchecked}

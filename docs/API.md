@@ -799,6 +799,10 @@ cpp_library(
 ```
 
 - Semicolons separate the entries of a condition. A relative name in one means the same file as without.
+  Other expressions that make names of files, such as `$<LIST:...>`, need full paths.
+- A condition can also be a part of a name, as in `settings$<$<CONFIG:Debug>:_debug>.json`.
+- In a condition under `PRECOMPILE_HEADERS`, write headers of the system without brackets, as in
+  `$<$<COMPILE_LANGUAGE:CXX>:vector>`.
 - The name of a [rule that makes files](GENERATED_FILES.md) cannot be in a condition. Put the condition
   around the files under its `OUTPUTS`.
 - A label in a condition does not import its directory. `import_subdirectory()` and `targets_import_all()`
@@ -822,7 +826,7 @@ reason. So Targets checks every `#include` of a file in the project:
   outside the project are not checked, and neither are those of packages in the build tree, below a
   folder `_deps` or `vcpkg_installed`. But a file of the project that names one by its path, as in
   `#include "../shared/log.h"`, has to declare it.
-- A header that is declared for another platform is accepted in the code for that platform.
+- A header that is declared for another platform or configuration is accepted in the code for that one.
 - A name stands for the file that the compiler finds first. So it is an error if an undeclared file
   hides a declared one, or if two dependencies declare the same name.
 
