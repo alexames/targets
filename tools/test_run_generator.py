@@ -423,6 +423,36 @@ class Apart(Base):
                                  {"all/A": "made", "all/b": "made"})
                 run_generator.remove(self.here / "all")
 
+    def test_an_edited_result_beside_one_in_a_folder_with_another_case(self):
+        code = ("import os, sys; os.makedirs('all/' + sys.argv[1], exist_ok=True)\n"
+                "[open(f'all/{sys.argv[1]}/{name}', 'w').write('made') for name in sys.argv[2]]")
+        for local in ([], ["local=1"]):
+            with self.subTest(local=local):
+                self.generate(code, "folder=all", *local, arguments=["sub", "ab"])
+                self.write(self.here / "all/sub/b", "edited")
+                self.generate(code, "folder=all", *local, arguments=["Sub", "a"])
+                self.assertEqual({name.lower(): text for name, text in self.made().items()},
+                                 {"all/sub/a": "made", "all/sub/b": "edited"})
+                run_generator.remove(self.here / "all")
+
+    def test_an_edit_after_a_run_that_failed_in_the_middle(self):
+        code = "import sys; [open('all/' + name, 'w').write(sys.argv[2]) for name in sys.argv[1]]"
+        self.generate(code, "folder=all", arguments=["abc", "one"])
+        put, done = run_generator.copy, []
+
+        def copy(source, dest, temporary):
+            if done:
+                raise OSError(errno.ENOSPC, "No space")
+            done.append(put(source, dest, temporary))
+        parameters = self.parameters(code, "folder=all", arguments=["abd", "three"])
+        with mock.patch.object(run_generator, "copy", copy), mock.patch.object(run_generator, "report"):
+            self.assertEqual(run_generator.main(parameters.as_posix()), 1)
+        self.assertEqual(self.made(), {"all/a": "one", "all/b": "one", "all/d": "three"})
+        # The rule knows the former results and the new ones, but not this one.
+        self.write(self.here / "all/a", "edited")
+        self.generate(code, "folder=all", arguments=["e", "fifteen"])
+        self.assertEqual(self.made(), {"all/a": "edited", "all/e": "fifteen"})
+
     def test_configurations_whose_results_have_different_sizes(self):
         code = ("import os, sys; os.makedirs(os.path.dirname(sys.argv[1]) or '.', exist_ok=True)\n"
                 "open(sys.argv[1], 'w').write(sys.argv[2])")

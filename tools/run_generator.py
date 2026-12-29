@@ -96,7 +96,7 @@ def rewritten(state, former):
     """Whether something else has written a file. This gets its identity(), and each one that it had
     after a run of the rule. The time does not tell, because tools that copy or restore a build
     directory can change that of every file."""
-    return bool(state) and all(known and known.split()[0] != state.split()[0] for known in former)
+    return bool(state) and all(known and state.split()[0] not in known.split()[::2] for known in former)
 
 
 def same(path, other):
@@ -340,7 +340,7 @@ class Step:
 
     def note(self, folder, kind="made"):
         """The note about the files in a folder that the rule made, or about the foreign ones. While a
-        run writes a file, it has no identity() there."""
+        run replaces a file, both have their identity() there: the former one and the next one."""
         import hashlib
         name = (below(folder, self.binary) or folder).encode("utf-8", "surrogateescape")
         return f"{self.private}/folders/{hashlib.sha256(name).hexdigest()[:16]}.{kind}"
@@ -408,7 +408,7 @@ class Step:
                 remove_links(folder)
             foreign = {path: identity(path) for path in walk(folder)
                        if path in others and path not in self.outputs}
-            self.foreign.update(foreign)
+            self.foreign.update((fold(path), state) for path, state in foreign.items())
             write(note, listing(foreign))
 
     def forget_foreign(self):
@@ -422,7 +422,7 @@ class Step:
     def own(self, folder):
         """The files in a folder of the rule that it made, and that nothing else has written since."""
         if self.local:
-            return [path for path in walk(folder) if self.foreign.get(path) != identity(path)]
+            return [path for path in walk(folder) if self.foreign.get(fold(path)) != identity(path)]
         made = self.made_in(folder)
         return [path for path in walk(folder) if path in made and not rewritten(identity(path), made[path])]
 
@@ -732,7 +732,7 @@ def run_in_place(step, folder):
             if path in previous and fold(path) not in again:
                 os.makedirs(os.path.dirname(path), exist_ok=True)
                 move(previous[path], path)
-                step.foreign[path] = identity(path)
+                step.foreign[fold(path)] = identity(path)
     try:
         for index, path in enumerate(step.results()):
             if os.path.lexists(path):
@@ -858,7 +858,7 @@ def publish(step, results, temporary):
     it is made from.
     """
     made = {folder: [path for path in results if below(path, folder)] for folder in step.folders}
-    # Before anything changes, because the notes below tell nothing about the files until all is done
+    # Before anything changes, so that a rule that has to stop leaves its former results
     for path in (*step.folders, *results):
         place = existing(path)
         needs_file = place == path and path not in step.folders
@@ -869,8 +869,11 @@ def publish(step, results, temporary):
         old = step.own(folder)
         note = step.note(folder)
         former = [] if os.path.exists(note) else step.former_notes(folder)
-        # All of them, in case that this is interrupted
-        write(note, listing(dict.fromkeys((*old, *made[folder]), "")))
+        # All of them, in case that this is interrupted. An edit after that is not the rule's own.
+        states = {path: identity(path) for path in old}
+        for path in made[folder]:
+            states[path] = f"{states.get(path, '')} {identity(results[path])}".strip()
+        write(note, listing(states))
         for other in former:
             remove(other)
         # Before the new ones come, because a file can become a folder, or change only the case of
