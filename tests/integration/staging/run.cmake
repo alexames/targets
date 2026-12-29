@@ -64,6 +64,21 @@ run(printed "${CMAKE_COMMAND}" --build "${build}" --config Release --target clea
 file(REMOVE "${data}/folder/deep/new.txt")
 build(copies removed after a clean)
 
+# A list that gets shorter
+foreach(files "\"\${data}/x.txt\" \"\${data}/y.txt\"" "\"\${data}/x.txt\"")
+  file(WRITE "${data}/x.txt" "x")
+  file(WRITE "${data}/y.txt" "y")
+  file(WRITE "${data}/more.cmake"
+    "cpp_binary(TARGET List SOURCES \"\${PROJECT_BINARY_DIR}/main.cpp\" DATA ${files})\n")
+  build(copies the files ${files})
+  build(nothing with the files ${files})
+endforeach()
+file(GLOB stamps "${build}/_targets/resources*/_targets_resources_List_1*.staged")
+list(LENGTH stamps count)
+if(count GREATER 1 OR NOT EXISTS "${bin}/x.txt" OR EXISTS "${bin}/y.txt")
+  message(SEND_ERROR "The shorter list left ${stamps}")
+endif()
+
 # One folder holds the build. The other one is where its copy belongs.
 file(WRITE "${data}/bin/assets/x.txt" "x")
 file(WRITE "${data}/more.cmake" [[

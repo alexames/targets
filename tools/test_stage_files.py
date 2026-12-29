@@ -402,6 +402,19 @@ class StageFiles(unittest.TestCase):
         self.assertEqual([path.name for path in sorted((self.root / "lists").iterdir())],
                          ["other.d", "other.record", "other.staged", "other.txt"])
 
+    def test_each_list_has_one_stamp(self):
+        # With Make, a list that changes gets another one.
+        others = ["main-tool.staged", "main_2-0123abcd.staged"]
+        for name in (*others, "main.staged", "main-0123abcd.staged"):
+            self.write(f"lists/{name}", "")
+        command = self.command()
+        command[-2] = self.root / "lists/main-89abcdef.staged"
+        self.run_script(command)
+        self.assertEqual({path.name for path in (self.root / "lists").glob("*.staged")},
+                         {*others, "main-89abcdef.staged"})
+        self.forget("main")
+        self.assertEqual({path.name for path in (self.root / "lists").iterdir()}, set(others))
+
     def test_forget_several_lists(self):
         self.stage()
         self.stage(name="lists/other")

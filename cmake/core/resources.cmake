@@ -239,8 +239,15 @@ function(_targets_copy_resources destination given_FILES given_DIRECTORIES)
   _targets_python(python)
   set(script "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/../../tools/stage_files.py")
   _targets_depfile(depfile "${base}.d")
-  set(command COMMAND "${python}" -I -S -B "${script}"
-    "${base}.txt" "${base}.staged" "${depfile}")
+  set(output "${base}.staged")
+  if(CMAKE_GENERATOR MATCHES "Makefiles")
+    # Older versions of CMake keep every file that a dependency file has ever named for an output, and
+    # Make runs the command in each build once such a file is gone. So another list has another output.
+    string(MD5 hash "${CMAKE_BUILD_TYPE}${list}")
+    string(SUBSTRING "${hash}" 0 8 hash)
+    set(output "${base}-${hash}.staged")
+  endif()
+  set(command COMMAND "${python}" -I -S -B "${script}" "${base}.txt" "${output}" "${depfile}")
   _targets_setting(stage_runtime_dlls STAGE_RUNTIME_DLLS ON)
   if(programs AND WIN32 AND stage_runtime_dlls AND CMAKE_VERSION VERSION_GREATER_EQUAL 3.21)
     # A copy looks for its DLLs in its own folder. They stay when the data changes, because the
@@ -263,12 +270,12 @@ function(_targets_copy_resources destination given_FILES given_DIRECTORIES)
     set(stamped "Ninja")
   endif()
   if(CMAKE_GENERATOR MATCHES "${stamped}")
-    add_custom_command(OUTPUT "${base}.staged" ${command}
+    add_custom_command(OUTPUT "${output}" ${command}
       DEPENDS "${script}" "${base}.txt" ${files} ${stamps}
       DEPFILE "${depfile}"
       COMMENT "Copying the data of ${item}"
       VERBATIM)
-    add_custom_target("${stage}" DEPENDS "${base}.staged")
+    add_custom_target("${stage}" DEPENDS "${output}")
   else()
     # Visual Studio would print this in every build.
     set(comment "")

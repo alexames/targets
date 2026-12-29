@@ -24,6 +24,7 @@ import errno
 import filecmp
 import functools
 import os
+import re
 import shutil
 import stat
 import sys
@@ -344,6 +345,13 @@ class Stage:
                 raise Problem(f"{unix(other)} and {unix(path)} both go to {target}")
 
 
+def stamps(path):
+    """The stamps of a list. With Make, there is one for each state of the list."""
+    folder, name = os.path.split(unix(os.path.splitext(path)[0]))
+    pattern = re.compile(re.escape(name) + r"(-[0-9a-f]{8})?\.staged")
+    return [f"{folder}/{other}" for other in os.listdir(full(folder)) if pattern.fullmatch(other)]
+
+
 def forget(paths):
     """Remove the copies of lists that the project no longer has."""
     stages = [Stage(path) for path in paths]
@@ -354,10 +362,10 @@ def forget(paths):
             stage.clean({}, set())
         except OSError:
             pass  # Somebody uses the file, and it does no harm.
-        for suffix in (".record", ".staged", ".d"):
-            path = full(os.path.splitext(stage.path)[0] + suffix)
-            if os.path.exists(path):
-                os.remove(path)
+        name = os.path.splitext(stage.path)[0]
+        for path in (*stamps(stage.path), f"{name}.record", f"{name}.d"):
+            if os.path.exists(full(path)):
+                os.remove(full(path))
 
 
 def write_depfile(path, output, inputs):
@@ -384,6 +392,9 @@ def main(*arguments):
             inputs = stage.update()
             os.makedirs(full(os.path.dirname(depfile)), exist_ok=True)
             write_depfile(depfile, stamp, inputs)
+            for other in stamps(stage.path):
+                if other != unix(os.path.abspath(stamp)):
+                    delete(other)
             if stage.is_shared():
                 delete(stamp)  # Without it, this runs in every build.
             else:
