@@ -20,13 +20,14 @@ It shows what it would change, and changes the files only with --write.
 
 import argparse
 import contextlib
+import functools
 import io
 import os
 import re
 import sys
 from dataclasses import dataclass, field, replace
 from pathlib import Path
-from typing import Dict, FrozenSet, List, NamedTuple, Optional, Set, Tuple, Union
+from typing import Dict, List, NamedTuple, Optional, Set, Tuple, Union
 
 from check_inputs import STANDARD, includes, without_comments
 from cmake_file_sync import (
@@ -41,19 +42,23 @@ from cmake_file_sync import (
 )
 from cmake_parser import (
     ALL_RULE_KEYWORDS,
+    ALWAYS,
     LITERAL_KEYWORD,
     PLATFORM_SENTINELS,
     VISIBILITY_KEYWORDS,
     CMakeParseError,
     CMakeScript,
+    Condition,
     CppBinary,
     CppTest,
     CppLibrary,
     CppTarget,
     FlatbuffersCppTarget,
+    Project,
     Token,
     add_project_settings,
     escape_unprintable_output,
+    evaluate,
     names_unknown_keyword,
     parse,
     parse_target,
@@ -167,12 +172,14 @@ READING_COMMANDS = ADDING_COMMANDS | IMPORTING_COMMANDS | {
     "if", "elseif", "else", "endif", "while", "endwhile", "endforeach", "endfunction", "endmacro", "message"}
 # Those that a condition, a loop or a call has to run
 OPENING_COMMANDS = frozenset(("if", "foreach", "while", "function", "macro", "block"))
+# How many combinations of conditions this tool tries before it only says that there are some
+MOST_STATES = 500
 
 
 class Addition(NamedTuple):
-    """A call that adds a directory, or all directories below one."""
+    """A call that adds a directory, or those below one."""
     folder: Path  # That of the file with the call
-    conditions: Tuple[str, ...]  # What CMakeScript.conditions tells about it
+    condition: Condition  # When it runs, as CMakeScript.conditions tells it
 
 
 class Assignment(NamedTuple):
@@ -208,8 +215,8 @@ class TargetRegistry:
     rules: Dict[str, GeneratedFiles] = field(default_factory=dict)
     # Map from the full path of a directory to the calls that add it
     additions: Dict[str, List[Addition]] = field(default_factory=dict)
-    # Map from the full path of a directory to the calls that add what is below it
-    imports: Dict[str, List[Addition]] = field(default_factory=dict)
+    # The calls that add what is below a directory. Those with a project add only what belongs to it.
+    imports: List[Tuple[Path, Optional[Project], Addition]] = field(default_factory=list)
     # Map from a variable to what set() and the like give it
     variables: Dict[str, List[Assignment]] = field(default_factory=dict)
     # Names of variables that other commands can give a value
@@ -489,33 +496,66 @@ class TargetRegistry:
                     names.add(self.canonical(dependency))
         return found
 
-    def condition_of(self, library: Target, target: Target) -> str:
-        """What can leave out a library but not its user, or an empty string."""
-        known = self._conditions_of(target)
+    def why_missing(self, library: Target, target: Target) -> str:
+        """When a library is not there although its user is, or an empty string if that cannot be."""
+        if library.third_party:
+            return ''
+        # As the file of the user runs, so do those around it that call project().
+        tops: Set[str] = set()
+        project = target.project
+        while project is not None:
+            tops.add(full_path(project.directory))
+            project = project_of(project.directory.parent)
+
+        @functools.lru_cache(maxsize=None)
+        def calls_for(folder: Path, by_label: bool) -> List[Addition]:
+            """The calls that can add a directory, or none if it is there without one.
+
+            A label imports any directory of the project. So if the only calls for it are those that
+            import all of them, their conditions do not matter to who has the label.
+            """
+            owner = project_of(folder.parent)
+            found, every = list(self.additions.get(full_path(folder), [])), []
+            for root, of, call in self.imports:
+                if folder != root and is_inside(folder, root) and of in (None, owner):
+                    (every if of and absolute(of.source_root) == root else found).append(call)
+            return found + every if found or not by_label or owner != target.project else []
+
+        def is_there(calls: List[Addition], by_label: bool, known: Dict[str, bool]) -> Union[bool, str]:
+            """Whether one of some calls runs, or a term that this depends on."""
+            result: Union[bool, str] = False
+            seen: Set[str] = set()
+            for call in calls:
+                holds = evaluate(call.condition, known)
+                folder = full_path(call.folder)
+                if holds is not True:
+                    result = result or holds
+                elif folder not in seen:
+                    seen.add(folder)
+                    more = [] if folder in tops else calls_for(call.folder, by_label)
+                    if not more:
+                        return True
+                    calls += more
+            return result
+
+        # Look for values of the terms with the user, but without the library. Few terms come first.
+        given = {f'TARGET {name}': False for name in (library.target, self.label(library))}
         if isinstance(target, CppTest):
-            known += ('if(BUILD_TESTING)',)
-        calls = self.by_label.get(self.label(library)) or [library]
-        return next(iter(common_conditions([
-            tuple(condition for condition in self._conditions_of(call) if condition not in known)
-            for call in calls])), '')
-
-    def _conditions_of(self, target: Target) -> Tuple[str, ...]:
-        """What can leave out a target: the conditions of its call, and those of its directory."""
-        return () if target.third_party else (
-            target.conditions + self._conditions_in(self.directory(target), frozenset()))
-
-    def _conditions_in(self, folder: Path, seen: FrozenSet[str]) -> Tuple[str, ...]:
-        """What can leave out a directory. A label can always import one that no call adds."""
-        name = full_path(folder)
-        if name in seen:
-            return ()
-        project = project_of(folder)
-        calls = list(self.additions.get(name, []))
-        if calls:
-            calls += [call for root, imports in self.imports.items() if is_inside(folder, Path(root))
-                      for call in imports if project_of(call.folder) is project]
-        return common_conditions([call.conditions + self._conditions_in(call.folder, seen | {name})
-                                  for call in calls])
+            given['BUILD_TESTING'] = True
+        states = [given]
+        for known in states:
+            offered = is_there([Addition(absolute(self.directory(call)), call.condition)
+                                for call in self.by_label.get(self.label(library)) or [library]], True, known)
+            used = is_there([Addition(absolute(self.directory(target)), target.condition)], False, known)
+            if offered is True or used is False:
+                continue
+            if not offered and used is True:
+                terms = [term if value else f'NOT {term}' for term, value in known.items() if term not in given]
+                return f"it is missing if({' AND '.join(terms)})" if terms else ''
+            if len(states) > MOST_STATES:
+                return 'a condition can leave it out'
+            states += [{**known, str(offered or used): value} for value in (False, True)]
+        return ''
 
     def offers_more(self, target: Target, seen: Optional[Set[int]] = None) -> bool:
         """Whether a target can offer headers that this tool does not see."""
@@ -638,12 +678,12 @@ class TargetRegistry:
                  if '::' in name and re.search(r'\w', re.sub(r'\$\{[^{}]*\}', '', name))]
         return any(re.fullmatch(name_pattern(name).replace('.+', '[^:]+'), label) for name in names)
 
-    def why_unsure(self, label: str, unknown: Set[Include]) -> Optional[str]:
+    def why_unsure(self, label: str, found: "Analysis") -> Optional[str]:
         """Why a label that nothing declares may not mean a library that is gone.
 
         Args:
             label: The label.
-            unknown: The includes of the target with this dependency that no target offers.
+            found: What the files of the target with this dependency told.
 
         Returns:
             The reason, or an empty string if it is only that no commit is known to have had it. None if
@@ -665,9 +705,11 @@ class TargetRegistry:
         if not former or rest.skipped or name in rest.by_name or name in rest.other_names:
             return ''
         # Another build, or a folder that git ignores, can have the library now.
-        for include in sorted(unknown):
+        for include in sorted(found.unknown):
             if any(self._can_have_offered(target, include) for target in former):
                 return f"{os.path.basename(include.file)} still includes {include.name}"
+        if found.unread:
+            return f"this tool cannot tell what {found.unread[0]} includes"
         return None
 
     def _find_former(self, file: Path, name: str) -> List[Target]:
@@ -690,10 +732,12 @@ class TargetRegistry:
 
     def _can_have_offered(self, former: Target, include: Include) -> bool:
         """Whether a former library can have had a header."""
-        entries = former.schemas if isinstance(former, FlatbuffersCppTarget) else former.headers + former.includes
-        end = '/' + include.name.replace('\\', '/').lower()
+        name = '/' + include.name.replace('\\', '/').lower()
+        entries = former.schemas if isinstance(former, FlatbuffersCppTarget) else former.headers
+        if isinstance(former, CppTarget) and former.includes:
+            name = name[name.rindex('/'):]  # Any folder can have come before it.
         return any('$' in entry or names_rule(entry) for entry in entries) or any(
-            f'/{header}'.lower().endswith(end) for header in self.get_headers(former))
+            f'/{header}'.lower().endswith(name) for header in self.get_headers(former))
 
     def rename_target(self, old_name: str, new_name: str) -> bool:
         """Give the target of a package the name that the author knows."""
@@ -771,25 +815,14 @@ def position_of(target: Target) -> Optional[int]:
     return target.statement.paren_open.index if target.statement else None
 
 
-def common_conditions(calls: List[Tuple[str, ...]]) -> Tuple[str, ...]:
-    """What can leave out something that several calls make, given the conditions of each.
-
-    These are the conditions that all calls have. If each of them has others, too, one more names
-    these, unless one of two calls is there whenever the other one is not.
-    """
-    shared = tuple(condition for condition in (calls[0] if calls else ())
-                   if all(condition in call for call in calls))
-    others = [[condition for condition in call if condition not in shared] for call in calls]
-    single = {call[0] for call in others if len(call) == 1}
-    if not all(others) or any(single.intersection(opposites(condition)) for condition in single):
-        return shared
-    return (*shared, ' and '.join(dict.fromkeys(call[0] for call in others)))
-
-
-def opposites(condition: str) -> List[str]:
-    """How the conditions are written that hold whenever another one does not."""
-    word = re.fullmatch(r'if\((\w+)\)', condition)
-    return [f'the else() of {condition}', f'the return() in {condition}', *([f'if(NOT {word[1]})'] if word else [])]
+def expand(word: str, values: Dict[str, List[str]]) -> List[str]:
+    """The words that one stands for, given the values of some variables."""
+    before, _, rest = word.partition('${')
+    name, end, rest = rest.partition('}')
+    if not end:
+        return [word]
+    return [before + value + more for value in values.get(name, [f'${{{name}}}'])
+            for more in expand(rest, values)]
 
 
 def ask_git(repository: Path, *arguments: str) -> str:
@@ -810,6 +843,11 @@ def full_path(path: Path, normcase: bool = True) -> str:
     """A path to compare with others, or to compute with if the case shall stay."""
     path = os.path.abspath(path)
     return (os.path.normcase(path) if normcase else path).replace('\\', '/')
+
+
+def absolute(path: Path) -> Path:
+    """A path without `..` and links left as they are."""
+    return Path(os.path.abspath(path))
 
 
 def is_inside(path: Path, folder: Path) -> bool:
@@ -1031,7 +1069,7 @@ def _add_provider(
 
     label = labels[0]
     hidden = registry.hidden_places(target, include.name)
-    condition = registry.condition_of(provider, target)
+    missing = registry.why_missing(provider, target)
     if label is None:
         result.unnamed.add((provider.package, provider.target, include))
     elif len(labels) > 1:
@@ -1055,8 +1093,8 @@ def _add_provider(
                                   f"{registry.label(target)} does"))
     elif platforms and label not in result.public | result.private:
         result.open.add((include, f"add {label} for {' and '.join(sorted(platforms))}"))
-    elif condition:
-        result.open.add((include, f"add {label}. Mind that {condition} can leave it out"))
+    elif missing:
+        result.open.add((include, f"add {label}. Mind that {missing}"))
     else:
         group.add(label)
 
@@ -1100,7 +1138,7 @@ def regenerate_target(
     needed = found.public | found.private | found.kept
     declared = target.get_all_dependencies()
     for label in filter(registry.is_undeclared, declared):
-        reason = registry.why_unsure(label, found.unknown)
+        reason = registry.why_unsure(label, found)
         if reason is None:
             found.gone.append(label)
         else:
@@ -1555,7 +1593,7 @@ def parse_cmake_directory(
     add_project_settings(targets, cmake_dir)
     conditions = script.conditions()
     for target in targets:
-        target.conditions = conditions[id(target.statement)]
+        target.condition = conditions[id(target.statement)]
         registry.register_target(target)
     _note_directories(script, cmake_dir, registry)
     _note_commands(script, cmake_dir, registry)
@@ -1577,25 +1615,50 @@ def read_directories_above(source_dir: Path, registry: TargetRegistry) -> None:
 
 
 def _note_directories(script: CMakeScript, here: Path, registry: TargetRegistry) -> None:
-    """Note which directories a file adds, and under which conditions."""
+    """Note which directories a file adds, and when."""
+    here = absolute(here)
     conditions = script.conditions()
     project = project_of(here)
     root = project.source_root if project else None
+    # What variables stand for, as far as the file tells it without a condition
+    values = dict.fromkeys(('CMAKE_CURRENT_SOURCE_DIR', 'CMAKE_CURRENT_LIST_DIR'), [here.as_posix()])
+    if project:
+        values['PROJECT_SOURCE_DIR'] = [absolute(project.directory).as_posix()]
     for statement in script.calls():
-        words = [strip_quotes(token.value) for token in statement.arguments]
-        if statement.command in ADDING_COMMANDS and words:
-            # A label of the project gives a directory below the source root.
-            folders = [resolve_list_directory(here, words[0])]
-            if statement.command == 'import_subdirectory' and root is not None:
-                folders.insert(0, resolve_list_directory(root, words[0]))
-            known = registry.additions
-        elif statement.command in IMPORTING_COMMANDS and root is not None:
-            folders = [resolve_list_directory(root, words[0] if words else '.')]
-            known = registry.imports
-        else:
+        command = statement.command
+        call = Addition(here, conditions[id(statement)])
+        words = [expand(strip_quotes(token.value), values) for token in statement.arguments]
+        first, rest = words[0] if words else [], [word for each in words[1:] for word in each]
+        # A label of the project gives a directory below the source root.
+        starts = [here] if command != 'import_subdirectory' or root is None else [root, here]
+        if command in ADDING_COMMANDS:
+            for folder in filter(None, (resolve_list_directory(start, name) for start in starts for name in first)):
+                registry.additions.setdefault(full_path(folder), []).append(call)
+        elif command in IMPORTING_COMMANDS and root is not None:
+            for folder in filter(None, (resolve_list_directory(root, name)
+                                        for name in (first if command == 'import_all' else ['.']))):
+                registry.imports.append((absolute(folder), project, call))
+        elif command == 'find_targets':
+            folder = resolve_list_directory(here, dict(zip(first + rest, rest)).get('DIRECTORY', '.'))
+            if folder:
+                registry.imports.append((absolute(folder), None, call))
+        elif not first:
             continue
-        for folder in filter(None, folders):
-            known.setdefault(full_path(folder), []).append(Addition(here, conditions[id(statement)]))
+        elif command == 'foreach' and rest[:1] == ['IN']:
+            kind, items = '', []
+            for word in rest[1:]:
+                if word in ('ITEMS', 'LISTS', 'ZIP_LISTS'):
+                    kind = word
+                else:
+                    items += [word] if kind == 'ITEMS' else values.get(word, [f'${{{word}}}'])
+            values[first[0]] = items
+        elif command == 'foreach' or command == 'set' and call.condition == ALWAYS:
+            values[first[0]] = rest
+        elif command == 'list' and first == ['APPEND'] and rest and call.condition == ALWAYS:
+            values[rest[0]] = values.get(rest[0], [f'${{{rest[0]}}}']) + rest[1:]
+        elif command in ('set', 'list'):
+            for name in (*first, *rest[:1]):
+                values.pop(name, None)
 
 
 def _note_commands(script: CMakeScript, here: Path, registry: TargetRegistry) -> None:

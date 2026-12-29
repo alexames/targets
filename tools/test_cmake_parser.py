@@ -2,13 +2,17 @@
 Unit tests for the CMake parser module.
 """
 
+import itertools
 import tempfile
 import unittest
 from pathlib import Path, PurePosixPath
 
 from cmake_parser import (
+    ALWAYS,
     _project_in,
     add_project_settings,
+    evaluate,
+    parse_condition,
     parse_genrule,
     project_of,
     Token,
@@ -990,6 +994,96 @@ class TestProject(unittest.TestCase):
                 self.assertEqual(target.project.name, 'App')
                 self.assertEqual(target.header_dir, header_dir)
                 self.assertEqual(target.unknown_directories(self.root / 'Lib'), unknown)
+
+
+class TestConditions(unittest.TestCase):
+    """Tests for when the calls of a file run."""
+
+    def test_a_condition_means_what_cmake_makes_of_it(self):
+        for text, meaning in (
+                ('A', lambda a, b, c: a),
+                ('NOT A AND B', lambda a, b, c: not a and b),
+                ('NOT (A OR B) AND C', lambda a, b, c: not (a or b) and c),
+                ('NOT(A AND NOT B)', lambda a, b, c: not a or b),
+                ('A OR (B AND C)', lambda a, b, c: a or (b and c)),
+                # AND does not come first. Terms and results are joined in pairs.
+                ('A OR B AND C', lambda a, b, c: (a or b) and c),
+                ('A AND B OR C', lambda a, b, c: (a and b) or c),
+                ('A OR B OR C AND A', lambda a, b, c: (a or b) or (c and a)),
+                ('A OR B AND C OR A AND B', lambda a, b, c: ((a or b) and (c or a)) and b),
+                ('A # (why\n    OR B', lambda a, b, c: a or b)):
+            words = [token.value for token in parse(f'if({text})\nendif()\n').statements[0].arguments]
+            for values in itertools.product((True, False), repeat=3):
+                with self.subTest(text=text, values=values):
+                    self.assertIs(evaluate(parse_condition(words), dict(zip('ABC', values))), meaning(*values))
+
+    def test_a_term_can_have_several_words(self):
+        for words, term in ((['CMAKE_SYSTEM_NAME', 'STREQUAL', '"Linux"'], 'CMAKE_SYSTEM_NAME STREQUAL "Linux"'),
+                            (['TARGET', '"Core"'], 'TARGET Core'), ([], ''), (['A', '(', 'B'], 'A ( B')):
+            with self.subTest(words=words):
+                self.assertEqual(parse_condition(words), ('is', term))
+                self.assertEqual(parse_condition(['NOT', *words]), ('not', term))
+        # A text that is no condition is a term as well.
+        self.assertEqual(parse_condition(['A', ')', 'B']), ('is', 'A ) B'))
+
+    def test_what_a_condition_still_depends_on(self):
+        condition = parse_condition('A AND ( NOT B OR C )'.split())
+        for known, result in (({}, 'A'), ({'A': False}, False), ({'A': True}, 'B'), ({'A': True, 'B': False}, True),
+                              ({'B': True}, 'A'), ({'A': True, 'B': True}, 'C'), ({'B': True, 'C': False}, False)):
+            with self.subTest(known=known):
+                self.assertEqual(evaluate(condition, known), result)
+
+    def test_when_a_call_runs(self):
+        script = parse('''
+if(A)
+  one()
+elseif(B)
+  two()
+else()
+  three()
+  if(C)
+    return()
+  endif()
+  four()
+endif()
+five()
+function(helper)
+  if(D)
+    return()
+  endif()
+endfunction()
+six()
+''')
+        conditions = script.conditions()
+        calls = {statement.command: conditions[id(statement)] for statement in script.calls()}
+        for name, meaning in (('one', lambda a, b, c: a), ('two', lambda a, b, c: not a and b),
+                              ('three', lambda a, b, c: not a and not b),
+                              ('four', lambda a, b, c: not a and not b and not c),
+                              ('five', lambda a, b, c: a or b or not c), ('six', lambda a, b, c: a or b or not c)):
+            for values in itertools.product((True, False), repeat=3):
+                with self.subTest(name=name, values=values):
+                    self.assertIs(evaluate(calls[name], dict(zip('ABC', values))), meaning(*values))
+
+    def test_a_guard_against_a_second_run_is_no_condition(self):
+        core, unless = 'cpp_library(TARGET Core)\n', 'if(NOT TARGET {})\n{}endif()\n'
+        for content, command, always in (
+                (unless.format('Core', core), 'cpp_library', True),
+                (unless.format('"App::Core"', core), 'cpp_library', True),
+                (unless.format('Core AND A', core), 'cpp_library', False),
+                (unless.format('Other', core), 'cpp_library', False),
+                (unless.format('Core', 'cpp_test(TARGET CoreTest)\nadd_library(Core)\n'), 'cpp_test', True),
+                (core + unless.format('Core', 'cpp_test(TARGET CoreTest)\n'), 'cpp_test', False),
+                ('if(TARGET Core)\n  return()\nendif()\n' + core, 'cpp_library', True),
+                ('if(TARGET Other)\n  return()\nendif()\n' + core, 'cpp_library', False),
+                # The directory can declare the target.
+                (unless.format('Other', 'add_subdirectory(Other)\n'), 'add_subdirectory', True),
+                (unless.format('Other', 'targets_import_all()\n'), 'targets_import_all', True)):
+            with self.subTest(content=content):
+                script = parse(content)
+                conditions = script.conditions()
+                call = next(statement for statement in script.calls() if statement.command == command)
+                self.assertIs(evaluate(conditions[id(call)], {}) is True, always)
+        self.assertEqual([*parse(core).conditions().values()], [ALWAYS])
 
 
 class TestReadAsSpelled(unittest.TestCase):

@@ -8,7 +8,7 @@ function(run)
   execute_process(COMMAND "${CMAKE_COMMAND}" ${ARGN}
     RESULT_VARIABLE result OUTPUT_VARIABLE output ERROR_VARIABLE output)
   if(NOT result EQUAL 0 OR output MATCHES "testing is not enabled"
-     OR CMAKE_VERSION VERSION_GREATER_EQUAL 3.25 AND output MATCHES "D9025")
+     OR (CMAKE_VERSION VERSION_GREATER_EQUAL 3.25 AND output MATCHES "D9025"))
     message(FATAL_ERROR "${ARGN}: ${output}")
   endif()
   set(output "${output}" PARENT_SCOPE)

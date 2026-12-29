@@ -464,13 +464,12 @@ def find_rename(
     Returns:
         The old and new path of the rename, with forward slashes, or None.
     """
-    path = '/' + _real_path(file_path, directory).lower()
+    full = _real_path(file_path, directory)
+    path = '/' + full.lower()
     renames = {old.replace('\\', '/'): new.replace('\\', '/') for old, new in renames.items()}
     for old_path, new_path in renames.items():
         if path.endswith('/' + old_path.lower()):
             return old_path, new_path
-    if not renames or _has_files(resolve_file_path(file_path, directory)):
-        return None
 
     folders: Set[Tuple[str, str]] = set()
     for old_path, new_path in renames.items():
@@ -481,7 +480,19 @@ def find_rename(
             name = old_path[len(folder):]
             folders.add((folder, new_path[:-len(name)] if new_path.endswith(name) else ''))
     folder, moved = folders.pop() if len(folders) == 1 else ('', '')
-    return (folder, moved) if moved else None
+    # Files can have stayed behind. But on Windows, the old name also leads to a folder of which only
+    # the case has changed.
+    if not moved or _has_files(Path(full)) and not _is_same(full, full[:-len(folder)] + moved):
+        return None
+    return folder, moved
+
+
+def _is_same(one: str, other: str) -> bool:
+    """Whether two paths lead to the same file or folder."""
+    try:
+        return os.path.samefile(one, other)
+    except OSError:
+        return False
 
 
 def _has_files(path: Path) -> bool:

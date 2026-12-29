@@ -1058,6 +1058,8 @@ class TestWholeRuns(unittest.TestCase):
         self.root = project / 'project'
         self.setup_project()
         libraries = {'Json': 'cpp_library(TARGET Json SOURCES PUBLIC json/json.h)\n',
+                     'Plain': 'cpp_library(TARGET Plain SOURCES PUBLIC plain/one.h)\n',
+                     'Folder': 'cpp_library(TARGET Folder SOURCES PUBLIC one.h INCLUDES PUBLIC ..)\n',
                      'Zip': 'cpp_library(TARGET Zip SOURCES PUBLIC ${headers})\n',
                      'Data': 'flatbuffer_cpp_library(TARGET Data SCHEMAS data/one.fbs)\n'}
         for name, text in libraries.items():
@@ -1071,12 +1073,17 @@ class TestWholeRuns(unittest.TestCase):
         self.check(before.format('App::Json::Json'))
         # An ignored folder can have a library, too. A header that is still included speaks for that.
         for label, header in (('App::Zip::Zip', 'some.h'), ('App::Data::Data', 'Data/data/one_generated.h'),
-                              ('App::Data::Data', 'data/one.fbs')):
+                              ('App::Data::Data', 'data/one.fbs'), ('App::Folder::Folder', 'Any/one.h')):
             with self.subTest(header=header):
                 self.check(before.format(label), main=f'#include <{header}>\n' + core,
                            says=f'{self.UNDECLARED}{label} (main.cpp still includes {header})\n')
-        self.check(before.format('App::Data::Data'), ' DEPENDENCIES App::Core::Core',
-                   main='#include <curl/curl.h>\n' + core, says=self.GONE + 'App::Data::Data')
+        for label, header in (('App::Data::Data', 'curl/curl.h'), ('App::Folder::Folder', 'curl/curl.h'),
+                              ('App::Plain::Plain', 'curl/one.h')):
+            with self.subTest(label=label):
+                self.check(before.format(label), ' DEPENDENCIES App::Core::Core',
+                           main=f'#include <{header}>\n' + core, says=self.GONE + label)
+        self.check(' ${more}' + before.format('App::Data::Data'), main=core, says=(
+            self.UNDECLARED + 'App::Data::Data (this tool cannot tell what ${more} includes)\n'))
         self.git('submodule', 'deinit', '-q', '-f', '--all')
         self.assertIn('External/json is not checked out)', self.check(
             before.format('App::Data::Data'), says=self.UNDECLARED + 'App::Data::Data (the submodule '))
@@ -1341,13 +1348,16 @@ class TestWholeRuns(unittest.TestCase):
     def test_a_library_that_a_condition_can_leave_out(self):
         text = 'cpp_library(TARGET Core SOURCES PUBLIC core/core.h)\n'
         needed = ' DEPENDENCIES App::Core::Core'
-        says = "'core/core.h': add App::Core::Core. Mind that {} can leave it out"
+        says = "'core/core.h': add App::Core::Core. Mind that it is missing if({})"
         for before, after, condition in (
-                ('if(WIN32 AND (A OR B))\n', 'endif()\n', 'if(WIN32 AND (A OR B))'),
-                ('if(WIN32)\nelseif(APPLE)\n', 'endif()\n', 'elseif(APPLE)'),
-                ('if(A)\n  if(WIN32 AND (B OR C))\n  else()\n  endif()\nelse()\n', 'endif()\n',
-                 'the else() of if(A)'),
-                ('if(EMSCRIPTEN)\n  return()\nendif()\n', '', 'the return() in if(EMSCRIPTEN)')):
+                ('if(WIN32 AND (A OR B))\n', 'endif()\n', 'NOT WIN32'),
+                ('if(A AND (B OR C))\n', 'endif()\n', 'NOT A'),
+                ('if(NOT (A OR B))\n', 'endif()\n', 'A'),
+                ('if(NOT A AND B)\n', 'endif()\n', 'A'),
+                ('if(NOT CMAKE_SYSTEM_NAME STREQUAL "Linux")\n', 'endif()\n', 'CMAKE_SYSTEM_NAME STREQUAL "Linux"'),
+                ('if(WIN32)\nelseif(APPLE)\n', 'endif()\n', 'WIN32'),
+                ('if(A)\n  if(WIN32 AND (B OR C))\n  else()\n  endif()\nelse()\n', 'endif()\n', 'A'),
+                ('if(EMSCRIPTEN)\n  return()\nendif()\n', '', 'EMSCRIPTEN')):
             with self.subTest(before=before):
                 self.write('Source/Core/CMakeLists.txt', before + text + after)
                 self.check('', says=says.format(condition))
@@ -1360,28 +1370,44 @@ class TestWholeRuns(unittest.TestCase):
                      'if(WIN32)\n' + text + 'elseif(APPLE)\n' + text + 'else()\n' + text + 'endif()\n',
                      'if(WIN32)\n' + text + '  return()\nendif()\n' + text,
                      'if(WIN32)\n' + text + 'endif()\nif(NOT WIN32)\n' + text + 'endif()\n',
+                     'if(WIN32)\n  if(A)\n' + text + '  else()\n' + text + '  endif()\nelse()\n' + text + 'endif()\n',
+                     'if(NOT TARGET Extra)\n' + text + 'cpp_library(TARGET Extra)\nendif()\n',
+                     'if(TARGET Extra)\n  return()\nendif()\n' + text + 'add_library(Extra INTERFACE)\n',
                      'function(name)\n  if(A)\n    return()\n  endif()\nendfunction()\n' + text):
             with self.subTest(core=core):
                 self.write('Source/Core/CMakeLists.txt', core)
                 self.check('', needed)
         for core, condition in (
-                ('if(WIN32)\n' + text + 'elseif(APPLE)\n' + text + 'endif()\n', 'if(WIN32) and elseif(APPLE)'),
-                ('if(A)\nif(WIN32)\n' + text + 'else()\n' + text + 'endif()\nendif()\n', 'if(A)'),
-                ('if(A)\n' + text + 'else()\nif(B)\n' + text + 'endif()\nendif()\n',
-                 'if(A) and the else() of if(A)'),
-                ('if(NOT TARGET Qt::Core2)\n' + text + 'endif()\n', 'if(NOT TARGET Qt::Core2)')):
+                ('if(WIN32)\n' + text + 'elseif(APPLE)\n' + text + 'endif()\n', 'NOT WIN32 AND NOT APPLE'),
+                ('if(UNIX)\nelseif(WIN32)\n' + text + 'else()\n' + text + 'endif()\n', 'UNIX'),
+                ('if(A)\nif(WIN32)\n' + text + 'else()\n' + text + 'endif()\nendif()\n', 'NOT A'),
+                ('if(A)\n' + text + 'else()\nif(B)\n' + text + 'endif()\nendif()\n', 'NOT A AND NOT B'),
+                ('if(NOT TARGET Qt::Core2)\n' + text + 'endif()\n', 'TARGET Qt::Core2'),
+                ('add_library(Extra INTERFACE)\nif(NOT TARGET Extra)\n' + text + 'endif()\n', 'TARGET Extra')):
             with self.subTest(core=core):
                 self.write('Source/Core/CMakeLists.txt', core)
                 self.check('', says=says.format(condition))
         self.write('Source/Core/CMakeLists.txt', 'if(BUILD_TESTING)\n' + text + 'endif()\n')
-        self.check('', says=says.format('if(BUILD_TESTING)'))
+        self.check('', says=says.format('NOT BUILD_TESTING'))
         test = 'cpp_test(TARGET Player SOURCES main.cpp{})\n'
         self.check(test.format(''), test.format(needed))
+        # Whoever asks for the library does not need it to be there always.
+        self.write('Source/Core/CMakeLists.txt', 'if(WIN32)\n' + text + 'endif()\n')
+        for asks in ('if(TARGET Core)\n{}endif()\n', 'if(NOT TARGET "App::Core::Core")\n  return()\nendif()\n{}'):
+            with self.subTest(asks=asks):
+                self.check(asks.format(test.format('')), asks.format(test.format(needed)))
+        # Where the test is, the library never is. That is for CMake to say.
+        self.write('Source/Core/CMakeLists.txt', 'if(NOT BUILD_TESTING)\n' + text + 'endif()\n')
+        self.check(test.format(''), test.format(needed))
+        # Too many to try them all
+        self.write('Source/Core/CMakeLists.txt', 'if({})\n{}endif()\n'.format(
+            ' OR '.join(f'A{index} AND B{index}' for index in range(20)), text))
+        self.check('', says='add App::Core::Core. Mind that a condition can leave it out')
 
     def test_a_directory_that_a_condition_can_leave_out(self):
         top = 'project(App LANGUAGES CXX)\n{}add_subdirectory(Source/Player)\n'
         needed = ' DEPENDENCIES App::Core::Core'
-        says = "'core/core.h': add App::Core::Core. Mind that {} can leave it out"
+        says = "'core/core.h': add App::Core::Core. Mind that it is missing if({})"
 
         def check(text, condition='', name='CMakeLists.txt'):
             with self.subTest(text=text):
@@ -1389,23 +1415,72 @@ class TestWholeRuns(unittest.TestCase):
                 self.check('', None if condition else needed, says=condition and says.format(condition))
 
         for command in ('add_subdirectory(Source/Core)', 'add_subdirectory("${CMAKE_CURRENT_SOURCE_DIR}/Source/Core" c)',
-                        'import_subdirectory(Core)', 'import_subdirectory(Source/Core)'):
-            check(top.format(f'if(WIN32)\n  {command}\nendif()\n'), 'if(WIN32)')
+                        'add_subdirectory(${PROJECT_SOURCE_DIR}/Source/Core)',
+                        'foreach(name Net Core)\n  add_subdirectory(${CMAKE_CURRENT_LIST_DIR}/Source/${name})\n'
+                        'endforeach()',
+                        'set(names Net)\nforeach(name IN ITEMS Core)\n  add_subdirectory(Source/${name})\nendforeach()',
+                        'import_subdirectory(Core)', 'import_subdirectory(Source/Core)',
+                        'find_targets()', 'find_targets(NAME CMakeLists.txt DIRECTORY Source)'):
+            check(top.format(f'if(WIN32)\n  {command}\nendif()\n'), 'NOT WIN32')
             check(top.format(f'if(NOT TARGET Other)\n  {command}\nendif()\n'))
             check(top.format(f'if(WIN32)\n  {command}\nelse()\n  {command}\nendif()\n'))
+        for name in ('name', 'names'):
+            check('project(App LANGUAGES CXX)\nset(names Core)\nlist(APPEND names Player)\nif(WIN32)\n'
+                  f'  foreach({name} IN LISTS none names)\n    add_subdirectory(Source/${{{name}}})\n  endforeach()\n'
+                  'endif()\nadd_subdirectory(Source/Player)\n', 'NOT WIN32')
+        # Only CMake knows what these names are.
+        for first, change in (('Net', 'list(APPEND names Core)'), ('Net', 'set(names Core)'),
+                              ('Core', 'set(names Net)'), ('Core', 'list(REMOVE_ITEM names Core)')):
+            check(top.format(f'set(names {first})\nif(WIN32)\n  {change}\nendif()\n'
+                             'if(A)\n  add_subdirectory(Source/${names})\nendif()\n'))
         add = 'if(WIN32)\n  add_subdirectory(Source/Core)\nendif()\n'
-        for command in ('targets_import_all()', 'import_all(.)', 'import_all(Core/..)'):
+        for command in ('targets_import_all()', 'import_all(.)', 'import_all(Core/..)',
+                        'import_all("${CMAKE_CURRENT_LIST_DIR}/Source")', 'find_targets(DIRECTORY Source)'):
             check(top.format(f'{add}{command}\n'))
             # A label imports the directory, too.
-            check(top.format(f'if(APPLE)\n  {command}\nendif()\n'))
-        check(top.format(f'{add}if(APPLE)\n  targets_import_all()\nendif()\n'), 'if(WIN32) and if(APPLE)')
-        check(top.format(add + 'import_all(Player)\n'), 'if(WIN32)')
+            check(top.format(f'if(APPLE)\n  {command}\nendif()\n'),
+                  'NOT APPLE' if command.startswith('find') else '')
+        check(top.format(f'{add}if(APPLE)\n  targets_import_all()\nendif()\n'), 'NOT WIN32 AND NOT APPLE')
+        for command in ('import_all(Player)', 'import_all(Core)', 'targets_configure(SOURCE_ROOT Source)',
+                        'find_targets(DIRECTORY Source/Player)'):
+            check(top.format(f'{add}{command}\n'), 'NOT WIN32')
+        # What leaves out the user as well does not matter, however that is added.
+        check('project(App LANGUAGES CXX)\nif(A)\n  return()\nendif()\nadd_subdirectory(Source/Core)\n'
+              'targets_import_all()\n')
+        check(top.format('add_subdirectory(Source)\n'))
+        for text, condition in (('if(A)\n  targets_import_all()\nendif()\nadd_subdirectory(Core)\n', ''),
+                                ('import_all(${CMAKE_CURRENT_LIST_DIR}/Net)\nif(B)\n  add_subdirectory(Core)\nendif()\n', 'NOT B')):
+            check(text, condition, 'Source/CMakeLists.txt')
+        self.write('Source/CMakeLists.txt', '')
+        # What a file imports does not add the folder of the file itself.
+        self.write('Source/Core/CMakeLists.txt', 'cpp_library(TARGET Core SOURCES PUBLIC core/core.h)\nimport_all(Core)\n')
+        check(top.format(add), 'NOT WIN32')
+        # An example that embeds the project says nothing about the project.
+        self.write('Source/Example/CMakeLists.txt', 'project(Example)\nif(B)\n  add_subdirectory(../.. app)\nendif()\n')
+        check(top.format(add), 'NOT WIN32')
+        check(top.format('add_subdirectory(Source/Core)\n'))
+        # That goes for all projects around the user.
+        self.write('Source/Player/CMakeLists.txt', 'project(Inner)\nadd_subdirectory(Game)\n')
+        self.write('Source/Player/Game/CMakeLists.txt', 'cpp_binary(TARGET Game SOURCES game.cpp)\n')
+        self.write('Source/Player/Game/game.cpp', '#include "core/core.h"\n')
+        self.write('CMakeLists.txt', top.format('add_subdirectory(Source/Core)\n'))
+        self.write('Source/Player/main.cpp')
+        self.assertNotIn('Mind that', self.run_script())
+        self.write('Source/Player/Game/CMakeLists.txt', '')
         # The project below decides by itself.
         check(top.format('targets_import_all()\n'))
-        self.write('Source/Core/CMakeLists.txt', 'project(Core)\nif(A)\n  add_subdirectory(Source/Deep)\nendif()\n')
         self.write('Source/Core/Source/Deep/CMakeLists.txt', 'cpp_library(TARGET Deep SOURCES PUBLIC deep.h)\n')
         self.write('Source/Core/Source/Deep/Include/deep.h')
-        self.check('', main='#include "deep.h"\n', says='add Core::Deep::Deep. Mind that if(A) can leave it out')
+        for text, condition in (('if(A)\n  add_subdirectory(Source/Deep)\nendif()\n', 'NOT A'),
+                                ('if(A)\n  targets_import_all()\nendif()\n', 'NOT A'),
+                                ('if(A)\n  import_all(Other)\nendif()\ntargets_import_all()\n', '')):
+            for add_core in ('targets_import_all()\n', add):
+                with self.subTest(text=text, add=add_core):
+                    self.write('Source/Core/CMakeLists.txt', 'project(Core)\n' + text)
+                    self.write('CMakeLists.txt', top.format(add_core))
+                    why = condition or (add_core == add and 'NOT WIN32')
+                    self.check('', None if why else ' DEPENDENCIES Core::Deep::Deep', main='#include "deep.h"\n',
+                               says=why and f'add Core::Deep::Deep. Mind that it is missing if({why})')
 
     def test_the_directories_around_a_directory_count(self):
         self.write('CMakeLists.txt', 'project(App LANGUAGES CXX)\nadd_subdirectory(Source)\n')
@@ -1418,9 +1493,9 @@ class TestWholeRuns(unittest.TestCase):
                 with self.subTest(text=text, inner=inner):
                     self.write('Source/CMakeLists.txt', 'add_subdirectory(Player)\n' + text)
                     self.write('Source/Net/CMakeLists.txt', inner)
-                    condition = 'if(B)' if 'B' in inner else 'the return() in if(A)' if 'return' in text else 'if(A)'
+                    condition = 'NOT B' if 'B' in inner else 'A' if 'return' in text else 'NOT A'
                     self.check('', main='#include "deep/deep.h"\n',
-                               says=f'add App::Net::Core::Deep. Mind that {condition} can leave it out')
+                               says=f'add App::Net::Core::Deep. Mind that it is missing if({condition})')
                     # What leaves out both of them does not matter.
                     self.write('Source/Net/CMakeLists.txt',
                                inner.replace('  add', '  add_subdirectory(../Player)\n  add')

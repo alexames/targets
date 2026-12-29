@@ -13,7 +13,13 @@ import os
 import re
 import sys
 from pathlib import Path
-from typing import Dict, FrozenSet, Iterable, List, Optional, Set, Union
+from typing import Dict, FrozenSet, Iterable, List, Optional, Set, Tuple, Union
+
+
+# When a call runs, as a tree. ("and", ...) and ("or", ...) hold others, and ("is", term) and
+# ("not", term) are what if() asks for, such as "WIN32" or "TARGET Core".
+Condition = Tuple
+ALWAYS: Condition = ("and",)
 
 
 # =============================================================================
@@ -110,7 +116,7 @@ class CppTarget:
     package: str = ""
     package_targets: List[str] = dataclasses.field(default_factory=list)
     # What CMakeScript.conditions tells about the call.
-    conditions: "tuple[str, ...]" = ()
+    condition: Condition = ALWAYS
 
     def get_all_dependencies(self) -> List[str]:
         """Return all dependencies (public and private)."""
@@ -247,9 +253,9 @@ class FlatbuffersCppTarget:
     # SCHEMA_ROOT_DIR and INCLUDE_PREFIX as the call gives them.
     schema_root: Optional[str] = None
     include_prefix: str = ""
-    # The project that the call belongs to, and its conditions. See CppTarget.
+    # The project that the call belongs to, and its condition. See CppTarget.
     project: Optional[Project] = None
-    conditions: "tuple[str, ...]" = ()
+    condition: Condition = ALWAYS
 
     @property
     def third_party(self) -> bool:
@@ -291,36 +297,114 @@ class CMakeScript:
                 result.append(statement)
         return result
 
-    def conditions(self) -> "Dict[int, tuple[str, ...]]":
-        """What can leave out each of the calls(), by the id() of the statement.
+    def conditions(self) -> "Dict[int, Condition]":
+        """When each of the calls() runs, by the id() of the statement.
 
-        These are the if() blocks around it, and those before it with a return().
+        That is what the if() blocks around it ask for, and those before it with a return(). A target
+        that the file declares further below counts as one that is not there yet, because
+        `if(NOT TARGET Core)` only keeps it from being declared twice. So does any target that decides
+        whether to add a directory.
         """
+        calls = self.calls()
+        last = {name: index for index, name in enumerate(map(_declared_by, calls))}
+
+        def without_guards(condition: Condition, start: int, every: bool) -> Condition:
+            kind, *parts = condition
+            if kind in ("and", "or"):
+                return (kind, *(without_guards(part, start, every) for part in parts))
+            name = re.fullmatch(r"TARGET (?:.*::)?(.+)", parts[0]) if kind == "not" else None
+            return ALWAYS if name and (every or last.get(name[1], -1) > start) else condition
+
         result = {}
-        blocks: List[str] = []
-        returns: List[str] = []
-        for statement in self.calls():
-            text = " ".join(token.value for token in statement.arguments)
-            text = f"{statement.command}({text})".replace("( ", "(").replace(" )", ")")
+        blocks: List[Tuple[int, Condition, Condition]] = []  # Where, not the branches so far, this one
+        returns: List[Tuple[int, Condition]] = []
+        for index, statement in enumerate(calls):
+            words = [token.value for token in statement.arguments]
             if statement.command == "if":
-                blocks.append(text)
+                blocks.append((index, ALWAYS, parse_condition(words)))
             elif statement.command in ("elseif", "else") and blocks:
-                blocks[-1] = text if statement.command == "elseif" else f"the else() of {blocks[-1]}"
+                start, before, now = blocks.pop()
+                blocks.append((start, ("and", before, negate(now)),
+                               parse_condition(words) if statement.command == "elseif" else ALWAYS))
             elif statement.command == "endif" and blocks:
                 blocks.pop()
-            elif statement.command == "return" and blocks:
-                returns.append(f"the return() in {blocks[-1]}")
-            result[id(statement)] = tuple(condition for condition in blocks + returns
-                                          if not _is_guard(condition, statement))
+            asked = [(start, ("and", before, now)) for start, before, now in blocks]
+            if statement.command == "return" and blocks:
+                returns.append((index, negate(("and", *(condition for _, condition in asked)))))
+            every = statement.command in DIRECTORY_COMMANDS
+            parts = [without_guards(condition, start, every) for start, condition in asked + returns]
+            result[id(statement)] = ("and", *parts) if parts else ALWAYS
         return result
 
 
-def _is_guard(condition: str, statement: Statement) -> bool:
-    """Whether a condition only leaves out a target, or a directory, that is there already."""
-    match = re.fullmatch(r'(?:if\(NOT |the (?:else\(\) of|return\(\) in) if\()TARGET "?([^\s"]+)"?\)', condition)
-    return match is not None and (
-        statement.command in ("add_subdirectory", "import_subdirectory")
-        or match[1].split("::")[-1] in {strip_quotes(token.value) for token in statement.arguments})
+# Those that add directories
+DIRECTORY_COMMANDS = frozenset(("add_subdirectory", "find_targets", "import_all", "import_subdirectory",
+                                "targets_import_all"))
+
+
+def _declared_by(statement: Statement) -> Optional[str]:
+    """The name of the target that a call makes, if it does."""
+    words = [strip_quotes(token.value) for token in statement.arguments]
+    if statement.command in ("add_custom_target", "add_executable", "add_library"):
+        return words[0] if words else None
+    if statement.command in TARGET_RULES and "TARGET" in words[:-1]:
+        return words[words.index("TARGET") + 1]
+    return None
+
+
+def parse_condition(words: List[str]) -> Condition:
+    """What the arguments of if() ask for."""
+    rest = words[::-1]
+
+    def read_one() -> Condition:
+        if rest and rest[-1] == "NOT":
+            rest.pop()
+            return negate(read_one())
+        if rest and rest[-1] == "(":
+            rest.pop()
+            result = read_all()
+            if rest:
+                rest.pop()
+            return result
+        term = []
+        while rest and rest[-1] not in ("AND", "OR", ")"):
+            term.append(rest.pop())
+        return ("is", " ".join(map(strip_quotes, term) if term[:1] == ["TARGET"] else term))
+
+    def read_all() -> Condition:
+        terms, operators = [read_one()], []
+        while rest and rest[-1] in ("AND", "OR"):
+            operators.append(rest.pop().lower())
+            terms.append(read_one())
+        # To CMake, AND does not come before OR. It joins the first term with the second one, the third
+        # with the fourth one and so on, and then the results in the same way. (Before 3.22 it did
+        # that differently for more than three terms.)
+        while operators:
+            pairs = list(zip(operators[::2], terms[::2], terms[1::2]))
+            terms, operators = pairs + terms[2 * len(pairs):], operators[1::2]
+        return terms[0]
+
+    result = read_all()
+    return ("is", " ".join(words)) if rest else result
+
+
+def negate(condition: Condition) -> Condition:
+    """The condition that holds whenever another one does not."""
+    kind, *parts = condition
+    if kind in ("and", "or"):
+        return ("or" if kind == "and" else "and", *map(negate, parts))
+    return ("not" if kind == "is" else "is", *parts)
+
+
+def evaluate(condition: Condition, known: Dict[str, bool]) -> Union[bool, str]:
+    """Whether a condition holds, given some of its terms, or else one that this depends on."""
+    kind, *parts = condition
+    if kind in ("and", "or"):
+        values = [evaluate(part, known) for part in parts]
+        if (kind == "or") in values:
+            return kind == "or"
+        return next((value for value in values if isinstance(value, str)), kind == "and")
+    return known[parts[0]] == (kind == "is") if parts[0] in known else parts[0]
 
 
 # =============================================================================
@@ -1603,6 +1687,9 @@ def parse_targets(
 
 
 CPP_RULES = {'cpp_library': CppLibrary, 'cpp_binary': CppBinary, 'cpp_test': CppTest}
+# The rules whose TARGET is a new one
+TARGET_RULES = {*CPP_RULES, 'cpp_target', 'embed_binary', 'flatbuffer_cpp_library', 'genrule',
+                'grpc_cpp_library', 'protobuf_cpp_library', 'targets_codegen'}
 
 
 def parse_target(cmake_lists_path: str,

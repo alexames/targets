@@ -1010,6 +1010,15 @@ class TestWholeRuns(unittest.TestCase):
             for self.root in roots:
                 self.assertEqual(self.text(), LIBRARY.replace('old.cpp', self.root.name + '.cpp'))
 
+    def test_only_the_case_of_a_folder_changes(self):
+        before = LIBRARY.replace('\n)', '\n  DATA Images\n)')
+
+        def move():
+            # Windows takes both names for one folder.
+            self.move('Images', 'other')
+            self.move('other', 'images')
+        self.check(move, before.replace('Images', 'images'), before=before, files={'Images/a.png': 'a' * 100})
+
     @unittest.skipIf(os.name == 'nt' or sys.platform == 'darwin', 'needs a system that heeds the case')
     def test_a_name_that_differs_in_case_is_reported(self):
         self.check(lambda: None, before=LIBRARY.replace('old.cpp', 'Old.cpp'),
