@@ -1,1 +1,5 @@
-file(WRITE "${CMAKE_ARGV5}" "${CMAKE_ARGV4}")
+# cmake -P write.cmake <text> <file>...
+math(EXPR last "${CMAKE_ARGC} - 1")
+foreach(index RANGE 5 ${last})
+  file(WRITE "${CMAKE_ARGV${index}}" "${CMAKE_ARGV4}")
+endforeach()

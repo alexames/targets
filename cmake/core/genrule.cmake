@@ -10,6 +10,25 @@ include("${CMAKE_CURRENT_LIST_DIR}/../dependencies/import_dependencies.cmake")
 # With this, CMake translates the paths in a dependency file for the generator.
 cmake_policy(SET CMP0116 NEW)
 
+# Write down at the end of the configure step which steps the build has, for the next time.
+function(_targets_note_steps)
+  _targets_property(steps GLOBAL PROPERTY _targets_steps)
+  set_property(GLOBAL PROPERTY _targets_notes_steps FALSE)
+  string(REPLACE ";" "\n" steps "${steps}")
+  _targets_write_if_different("${CMAKE_BINARY_DIR}/_targets/steps.txt" "${steps}\n")
+endfunction()
+
+if(NOT CMAKE_SCRIPT_MODE_FILE AND EXISTS "${CMAKE_BINARY_DIR}/_targets/steps.txt")
+  file(STRINGS "${CMAKE_BINARY_DIR}/_targets/steps.txt" steps ENCODING UTF-8)
+  foreach(step IN LISTS steps)
+    set_property(GLOBAL PROPERTY "_targets_known_step_${step}" TRUE)
+  endforeach()
+  unset(steps)
+  # This has to happen even if the project has no rule any more.
+  set_property(GLOBAL PROPERTY _targets_notes_steps TRUE)
+  cmake_language(DEFER DIRECTORY "${CMAKE_SOURCE_DIR}" CALL _targets_note_steps)
+endif()
+
 # Report in OUT_VAR the target that ENTRY names if it is one that makes files, and "" otherwise.
 # ENTRY comes from a list of ITEM, whose files are named from ROOT if the list has any. It can
 # be a label such as MyProject::Shaders::Compiled, which imports the directory as it does under
@@ -118,15 +137,16 @@ are WINDOWS, LINUX, MACOS, ANDROID and EMSCRIPTEN.")
   set(${GENERATORS_VAR} "${generators}" PARENT_SCOPE)
 endfunction()
 
-# Sort what the targets in ARGN make. This sets <PREFIX>_HEADERS, <PREFIX>_SOURCES to what a
-# compiler or a linker reads, and <PREFIX>_ROOTS to the directories that the headers are
-# included from. The rest of the files needs no entry in a target that depends on the rule.
+# Sort what the targets in ARGN make. This sets <PREFIX>_SOURCES to what a compiler or a linker
+# reads, <PREFIX>_HEADERS to all that a source can include, such as a table tokens.def, and
+# <PREFIX>_ROOTS to the directories that the headers are included from. Libraries, files without an
+# extension, and BYPRODUCTS of other kinds need no entry in a target that depends on the rule.
 function(_targets_generated_sources PREFIX CONTEXT)
   set(headers "")
   set(sources "")
   set(roots "")
   _targets_property(languages GLOBAL PROPERTY ENABLED_LANGUAGES)
-  set(extensions def manifest natvis o obj)
+  set(extensions manifest natvis o obj)
   foreach(language IN LISTS languages)
     list(APPEND extensions ${CMAKE_${language}_SOURCE_FILE_EXTENSIONS})
   endforeach()
@@ -138,14 +158,38 @@ function(_targets_generated_sources PREFIX CONTEXT)
         "to know the names of source files, so that rule has to list them under OUTPUTS.")
     endif()
     _targets_property(files TARGET "${generator}" PROPERTY TARGETS_GENERATED_FILES)
+    _targets_property(byproducts TARGET "${generator}" PROPERTY TARGETS_GENERATED_BYPRODUCTS)
     _targets_property(root TARGET "${generator}" PROPERTY BINARY_DIR)
     foreach(file IN LISTS files)
-      string(REGEX REPLACE "^.*[.]" "" extension "${file}")
-      if(file MATCHES "[.]([Hh]|[Hh][Hh]|[Hh][Pp]|[Hh][Pp][Pp]|[Hh][Xx][Xx]|[Hh][+][+]|inl|inc|ipp|tcc|tpp)$")
-        list(APPEND headers "${file}")
-        list(APPEND roots "${root}")
-      elseif(extension IN_LIST extensions)
+      string(REGEX REPLACE ">+$" "" name "${file}")  # It can be in a condition.
+      string(REGEX REPLACE "^.*[/:]" "" name "${name}")
+      set(extension "")
+      if(name MATCHES "[.]([^.]+)$")
+        set(extension "${CMAKE_MATCH_1}")
+      endif()
+      if(extension IN_LIST extensions)
         list(APPEND sources "${file}")
+        continue()
+      elseif(extension MATCHES "^(c|C|cc|cpp|cxx|c[+][+])$")
+        set(language CXX)
+        if(extension STREQUAL "c")
+          set(language C)
+        endif()
+        message(FATAL_ERROR
+          "${CONTEXT} lists ${generator} under SOURCES, which makes ${name}. Nothing would compile that "
+          "file, because the project does not use the language ${language}. Add ${language} to the LANGUAGES of "
+          "project().")
+      elseif(NOT extension MATCHES
+             "^([Hh]|[Hh][Hh]|[Hh][Pp]|[Hh][Pp][Pp]|[Hh][Xx][Xx]|[Hh][+][+]|inl|inc|ipp|tcc|tpp)$"
+             AND ("${file}" IN_LIST byproducts OR extension MATCHES "^(|a|so|dylib|lib|dll|exe)$"))
+        continue()
+      endif()
+      list(APPEND headers "${file}")
+      # Nobody can write an expression such as $<CONFIG> in an #include, so the path begins behind it.
+      if(file MATCHES "^(.*>[^/]*)/[^>]*$")
+        list(APPEND roots "${CMAKE_MATCH_1}")
+      else()
+        list(APPEND roots "${root}")
       endif()
     endforeach()
   endforeach()
@@ -158,7 +202,32 @@ function(_targets_generated_sources PREFIX CONTEXT)
   endforeach()
 endfunction()
 
-# Set OUT_VAR to the targets that make some of the files in ARGN, which are full paths.
+# Report the path that a rule gives to a file or folder, which is relative to base, its build directory. If
+# the path stands in a condition, as in $<$<CONFIG:Debug>:/full/path>, a star stands for the name.
+function(_targets_made_name out base path)
+  set(star "")
+  if(path MATCHES "^[$]<")
+    set(star "*")
+    _targets_whole_paths(path "${path}")
+  endif()
+  if(NOT IS_ABSOLUTE "${path}" OR path MATCHES ";")
+    set(name "")  # It is somewhere else in each configuration.
+  else()
+    file(RELATIVE_PATH name "${base}" "${path}")
+  endif()
+  if(name MATCHES "^[.][.]")
+    get_filename_component(name "${path}" NAME)
+  endif()
+  if(star)
+    get_filename_component(name "${name}" DIRECTORY)
+    string(APPEND name "/*")
+    string(REGEX REPLACE "^/" "" name "${name}")
+  endif()
+  set(${out} "${name}" PARENT_SCOPE)
+endfunction()
+
+# Set OUT_VAR to the targets that make some of the files in ARGN, which are full paths. They can be in
+# a condition that the rule does not have.
 function(_targets_find_makers OUT_VAR)
   set(makers "")
   foreach(path IN LISTS ARGN)
@@ -167,35 +236,69 @@ function(_targets_find_makers OUT_VAR)
       list(APPEND makers "${maker}")
       # CMake looks up what makes a file in one directory only.
       set_source_files_properties("${path}" PROPERTIES GENERATED TRUE)
+    elseif(path MATCHES "^[$]<")
+      _targets_whole_paths(paths "${path}")
+      _targets_find_makers(maker ${paths})
+      list(APPEND makers ${maker})
     endif()
   endforeach()
   list(REMOVE_DUPLICATES makers)
   set(${OUT_VAR} "${makers}" PARENT_SCOPE)
 endfunction()
 
-# Set OUT_VAR to the targets that generator expressions in TEXT, a file that ITEM needs, name. The
-# build has to make them first, and CMake does not see that by itself. What a target is made from says
-# nothing about files of the build, and can include some that are made for that target.
-function(_targets_expression_targets OUT_VAR ITEM TEXT)
+# Set OUT_VAR to the targets that the generator expressions in ARGN, which name files, refer to. The
+# build has to make them first, and CMake does not see that by itself. <OUT_VAR>_later becomes TRUE if
+# the end of the configure step can know more: no target has the name so far, or a property can still
+# change. The name can also stand behind a condition that does not hold.
+function(_targets_expression_targets OUT_VAR)
   set(targets "")
-  string(REGEX REPLACE "[$]<TARGET_(PROPERTY:[^<>,]+,(SOURCES|(INTERFACE|INCLUDE|COMPILE|LINK)_)|GENEX_EVAL:)"
-    "" rest "${TEXT}")
-  string(REGEX MATCHALL "[$]<TARGET_[A-Z_]+:[^<>,$]+" names "${rest}")
-  list(TRANSFORM names REPLACE "^[$]<[A-Z_]+:" "")
-  foreach(name IN LISTS names)
-    if(name MATCHES "::")
-      import_dependencies("${ITEM}" "${name}")
-    endif()
-    if(TARGET "${name}")
-      get_target_property(name "${name}" NAME)
-    elseif("${TEXT}" MATCHES "[$]<TARGET_(EXISTS|NAME_IF_EXISTS):")
+  set(later FALSE)
+  string(REGEX REPLACE "[$]<TARGET_GENEX_EVAL:" "" text "${ARGN}")
+  string(REGEX MATCHALL "[$]<TARGET_[A-Z_]+:[^<>,;$]+(,[^<>,;$]+)?" references "${text}")
+  foreach(reference IN LISTS references)
+    string(REGEX MATCH "^[$]<TARGET_([A-Z_]+):([^,]+),?(.*)$" matched "${reference}")
+    set(kind "${CMAKE_MATCH_1}")
+    set(name "${CMAKE_MATCH_2}")
+    set(property "${CMAKE_MATCH_3}")
+    if(kind MATCHES "^(EXISTS|POLICY)$")
+      continue()
+    elseif(NOT TARGET "${name}")
+      set(later TRUE)
       continue()
     endif()
-    list(APPEND targets "${name}")
+    get_target_property(type "${name}" TYPE)
+    get_target_property(name "${name}" NAME)
+    if(kind STREQUAL "PROPERTY" AND (NOT type STREQUAL "UTILITY"
+       OR property MATCHES "^(SOURCES$|(INTERFACE|INCLUDE|COMPILE|LINK)_)"))
+      # The target can need what this makes files for. So wait for the files that it names only.
+      set(later TRUE)
+      _targets_property(files TARGET "${name}" PROPERTY "${property}")
+      _targets_find_makers(name ${files})
+    endif()
+    list(APPEND targets ${name})
   endforeach()
   list(REMOVE_DUPLICATES targets)
-  list(REMOVE_ITEM targets "" "${ITEM}")
   set(${OUT_VAR} "${targets}" PARENT_SCOPE)
+  set(${OUT_VAR}_later "${later}" PARENT_SCOPE)
+endfunction()
+
+# Import the directories of the labels in TEXT, which names a file that ITEM needs.
+function(_targets_import_expression_targets ITEM TEXT)
+  string(REGEX MATCHALL "[$]<TARGET_[A-Z_]+:[^<>,$]+::[^<>,$]+" names "${TEXT}")
+  list(TRANSFORM names REPLACE "^[$]<[A-Z_]+:" "")
+  foreach(name IN LISTS names)
+    import_dependencies("${ITEM}" "${name}")
+  endforeach()
+endfunction()
+
+# Build item after the targets that the generator expressions in ARGN refer to.
+function(_targets_order_after item)
+  _targets_expression_targets(names ${ARGN})
+  foreach(name IN LISTS names)
+    if(NOT name STREQUAL item)
+      add_dependencies("${item}" "${name}")
+    endif()
+  endforeach()
 endfunction()
 
 # Resolve a path among the inputs of a rule. A relative one is a file of the source directory, or
@@ -240,6 +343,26 @@ function(_targets_input_path OUT_VAR CONTEXT KEYWORD ENTRY)
       "${CONTEXT} lists ${ENTRY} under ${KEYWORD}, but ${path} does not exist, and no rule before "
       "this one makes it. A file that another command makes needs its absolute path.")
   endif()
+  set(${OUT_VAR} "${path}" PARENT_SCOPE)
+endfunction()
+
+# Complete a relative name in an input that has generator expressions, such as
+# $<$<CONFIG:Debug>:checks.txt>. It means a file of the source directory if there is one, or else one of
+# the build directory.
+function(_targets_input_expression OUT_VAR ENTRY)
+  _targets_take_condition(ENTRY)
+  # The value of an expression in the name can be anything.
+  set(name "${ENTRY}")
+  while(name MATCHES "[$]<[^<>]*>")
+    string(REPLACE "${CMAKE_MATCH_0}" "*" name "${name}")
+  endwhile()
+  set(root "${CMAKE_CURRENT_BINARY_DIR}")
+  _targets_glob_path(pattern "${CMAKE_CURRENT_SOURCE_DIR}")
+  file(GLOB found "${pattern}/${name}")
+  if(found)
+    set(root "${CMAKE_CURRENT_SOURCE_DIR}")
+  endif()
+  _targets_absolute_files(path "${root}" "${before}${ENTRY}${behind}")
   set(${OUT_VAR} "${path}" PARENT_SCOPE)
 endfunction()
 
@@ -447,11 +570,17 @@ function(_targets_find_inputs KEYWORD)
     if("${entry}" STREQUAL "")
       continue()
     elseif(entry MATCHES "[$]<")
+      _targets_input_expression(entry "${entry}")
       list(APPEND inputs "${entry}")
       list(APPEND bases "${CMAKE_CURRENT_BINARY_DIR}")
       _targets_find_makers(makers "${entry}")
-      _targets_expression_targets(named "${g_TARGET}" "${entry}")
-      list(APPEND depends ${makers} ${named})
+      _targets_import_expression_targets("${g_TARGET}" "${entry}")
+      _targets_expression_targets(names "${entry}")
+      list(REMOVE_ITEM names "" "${g_TARGET}")
+      list(APPEND depends ${makers} ${names})
+      if(names_later)
+        _targets_at_end_of("${CMAKE_SOURCE_DIR}" _targets_order_after "${g_TARGET}" "${entry}")
+      endif()
       continue()
     endif()
     _targets_find_generator(generator "${g_TARGET}" "${entry}" "${CMAKE_CURRENT_SOURCE_DIR}")
@@ -551,12 +680,14 @@ function(_targets_find_outputs OUT_VAR KEYWORD)
         "a list.")
     endif()
     _targets_fill(path ${KEYWORD} "${entry}")
+    _targets_take_condition(path)  # It stays around the whole path.
     string(FIND "${path}" "${CMAKE_BINARY_DIR}/" position)
     if(NOT path MATCHES "[$]<")
       _targets_build_path(path "${path}" "${context} output")
     elseif(position EQUAL -1 AND NOT IS_ABSOLUTE "${path}" AND NOT path MATCHES "^[$]<TARGET_")
       set(path "${CMAKE_CURRENT_BINARY_DIR}/${path}")
     endif()
+    set(path "${before}${path}${behind}")
     _targets_property(maker GLOBAL PROPERTY "_targets_maker_${path}")
     if(maker)
       message(FATAL_ERROR "${context} makes ${path}, and so does ${maker}.")
@@ -729,6 +860,26 @@ function(_targets_add_argument VALUE)
   set(parameters "${parameters}" PARENT_SCOPE)
 endfunction()
 
+# Have the runner look at a step that CMake did not know when it ran the last time. The step can be
+# older than that, and other rules can have made its files since, which no build system would notice.
+# The tool runs only if something has changed.
+function(_targets_check_step base)
+  set_property(GLOBAL APPEND PROPERTY _targets_steps "${base}")
+  _targets_property(planned GLOBAL PROPERTY _targets_notes_steps)
+  if(NOT planned)
+    set_property(GLOBAL PROPERTY _targets_notes_steps TRUE)
+    cmake_language(DEFER DIRECTORY "${CMAKE_SOURCE_DIR}" CALL _targets_note_steps)
+  endif()
+  _targets_property(known GLOBAL PROPERTY "_targets_known_step_${base}")
+  if(NOT known)
+    _targets_glob_path(pattern "${base}")
+    file(GLOB parameters "${pattern}*.txt")
+    foreach(file IN LISTS parameters)
+      file(TOUCH_NOCREATE "${file}")
+    endforeach()
+  endif()
+endfunction()
+
 # Add the command for one run of the tool. each is the file of FOR_EACH, or empty.
 function(_targets_add_step)
   _targets_find_outputs(outputs OUTPUTS)
@@ -754,6 +905,7 @@ function(_targets_add_step)
   set(rivals "")
   _targets_property(several GLOBAL PROPERTY GENERATOR_IS_MULTI_CONFIG)
   _targets_config_suffix(suffix)
+  _targets_check_step("${base}")
   if(folders OR (several AND NOT CMAKE_GENERATOR MATCHES "Ninja"))
     set(stamp "${base}${suffix}.stamp")
     if(CMAKE_CROSS_CONFIGS AND (shared_files OR shared_folders))
@@ -865,7 +1017,10 @@ function(_targets_add_step)
   else()
     set(depfile DEPFILE "${depfile}")
   endif()
-  file(RELATIVE_PATH name "${CMAKE_CURRENT_BINARY_DIR}" "${first}")
+  set(name "${g_TARGET}")
+  if(NOT first MATCHES "^[$]<")
+    file(RELATIVE_PATH name "${CMAKE_CURRENT_BINARY_DIR}" "${first}")
+  endif()
   set(runner "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/../../tools/run_generator.py")
   # Make has no rule for BYPRODUCTS, so they count as outputs. The runner wants all of them, too.
   add_custom_command(OUTPUT ${outputs} ${byproducts} ${stamp}
@@ -876,17 +1031,18 @@ function(_targets_add_step)
     VERBATIM)
 
   list(APPEND made_files ${outputs} ${byproducts})
+  list(APPEND made_byproducts ${byproducts})
   list(APPEND made_folders ${folders})
   list(APPEND made_stamps ${stamp})
   list(APPEND made_outputs ${outputs} ${stamp})
-  foreach(name files folders stamps outputs)
+  foreach(name files byproducts folders stamps outputs)
     set(made_${name} "${made_${name}}" PARENT_SCOPE)
   endforeach()
 endfunction()
 
 # Add the commands that the g_ variables describe. This sets made_files and made_folders to what
-# they make, made_stamps to the files that stand for the folders, made_outputs to all that a
-# target has to depend on, and used_files to the inputs.
+# they make, made_byproducts to a part of the files, made_stamps to the files that stand for the
+# folders, made_outputs to all that a target has to depend on, and used_files to the inputs.
 function(_targets_add_steps)
   if(g_DEPFILE AND NOT g_LOCAL)
     message(FATAL_ERROR
@@ -907,8 +1063,14 @@ function(_targets_add_steps)
     _targets_codegen_cache(cache)
   endif()
   foreach(name inputs trees watched programs libraries depends listed
-      made_files made_folders made_stamps made_outputs)
+      made_files made_byproducts made_folders made_stamps made_outputs)
     set(${name} "")
+  endforeach()
+
+  foreach(name INPUTS OUTPUTS OUTPUT_DIRECTORIES BYPRODUCTS)
+    if("${g_${name}}" MATCHES "[$]<.*;")
+      _targets_split_conditions(g_${name} ${g_${name}})
+    endif()
   endforeach()
 
   # A variable of the project with such a name would give the placeholder a meaning.
@@ -955,7 +1117,7 @@ function(_targets_add_steps)
       _targets_add_step()
     endforeach()
   endif()
-  foreach(name made_files made_folders made_stamps made_outputs used_files)
+  foreach(name made_files made_byproducts made_folders made_stamps made_outputs used_files)
     set(${name} "${${name}}" PARENT_SCOPE)
   endforeach()
 endfunction()
@@ -996,6 +1158,7 @@ function(_targets_add_genrule rule)
   _targets_record_files("${g_TARGET}" ${made_files})
   set_target_properties("${g_TARGET}" PROPERTIES
     TARGETS_GENERATED_FILES "${made_files}"
+    TARGETS_GENERATED_BYPRODUCTS "${made_byproducts}"
     TARGETS_GENERATED_DIRECTORIES "${made_folders}"
     TARGETS_GENERATED_STAMPS "${made_stamps}")
 endfunction()

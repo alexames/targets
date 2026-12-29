@@ -109,9 +109,14 @@ ${closing} // namespace ${args_NAMESPACE}
 #endif // ${guard}_${identifier}_H
 ")
     list(APPEND headers "${header}")
+    set(folder "${output}")
+    _targets_property(several GLOBAL PROPERTY GENERATOR_IS_MULTI_CONFIG)
+    if(several AND file MATCHES "[$]<")
+      string(APPEND folder "/$<CONFIG>")  # One build can make several configurations.
+    endif()
     _targets_generate("${context}" "${args_TARGET}" TOOL "${tool}"
       INPUTS "${file}"
-      OUTPUTS "${output}/${identifier}.cpp"
+      OUTPUTS "${folder}/${identifier}.cpp"
       ARGUMENTS "${file}" <OUTPUT> "${args_NAMESPACE}::${identifier}")
     list(APPEND sources ${made_files})
   endforeach()

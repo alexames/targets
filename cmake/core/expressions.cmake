@@ -61,6 +61,39 @@ function(_targets_whole_expressions out)
   set(${out} "${entries}" PARENT_SCOPE)
 endfunction()
 
+# Report ARGN, a list of files, with a condition for each of them. Several files under one, as in
+# $<$<CONFIG:Debug>:a.cpp;b.cpp>, are pieces of the list. A name can have an expression without
+# arguments, or a placeholder such as <STEM>.
+function(_targets_split_conditions out)
+  set(entries "${ARGN}")
+  if(entries MATCHES "[$]<.*;")
+    string(ASCII 1 open)
+    string(ASCII 2 close)
+    string(REGEX REPLACE "<([A-Za-z_]+)>" "${open}\\1${close}" entries "${entries}")
+    set(before "")
+    while(NOT "${entries}" STREQUAL "${before}")
+      set(before "${entries}")
+      string(REGEX REPLACE "([$]<([01]|[^;]*>):)([^<>;]+);([^<>]*[^<>;])(>+)" "\\1\\3\\5;\\1\\4\\5"
+        entries "${entries}")
+    endwhile()
+    string(REPLACE "${open}" "<" entries "${entries}")
+    string(REPLACE "${close}" ">" entries "${entries}")
+  endif()
+  set(${out} "${entries}" PARENT_SCOPE)
+endfunction()
+
+# Take the condition off the variable, which names one file, as in $<$<CONFIG:Debug>:debug.cpp>. This
+# sets before and behind to what is around the name.
+macro(_targets_take_condition VAR)
+  set(before "")
+  set(behind "")
+  if("${${VAR}}" MATCHES "^([$]<[01]:|[$]<.*>:)(([^<>,$]|[$]<[A-Za-z_]+>)+)(>+)$")
+    set(before "${CMAKE_MATCH_1}")
+    set(${VAR} "${CMAKE_MATCH_2}")
+    set(behind "${CMAKE_MATCH_4}")
+  endif()
+endmacro()
+
 # Report text without its generator expressions. What a package has no use for is gone: what only a
 # build sees, as in $<BUILD_INTERFACE:...>, and what a condition rules out. A question mark is in
 # front of what depends on a condition that is not decided yet, such as that of a configuration. A

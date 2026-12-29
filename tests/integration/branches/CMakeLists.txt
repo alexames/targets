@@ -1,0 +1,26 @@
+# Two versions of a project make the same files, but with other rules.
+cmake_minimum_required(VERSION 3.20)
+project(Branches LANGUAGES NONE)
+include("${repo}/cmake/Targets.cmake")
+
+function(rule name)
+  genrule(TARGET ${name} ALL TOOL write.cmake ARGUMENTS ${version} ${ARGN})
+endfunction()
+if(version STREQUAL "first")
+  rule(One one.txt OUTPUTS one.txt)
+  rule(Folder folder/a.txt OUTPUT_DIRECTORIES folder)
+  rule(Named named/a.txt OUTPUTS named/a.txt)
+  rule(Whole whole/a.txt OUTPUT_DIRECTORIES whole)
+  rule(Extended extended/a.txt OUTPUT_DIRECTORIES extended)
+  rule(Inner inner/deep/a.txt OUTPUT_DIRECTORIES inner/deep)
+  # Nothing else touches these files, so their tool runs only once.
+  genrule(TARGET Alone ALL LOCAL TOOL write.cmake OUTPUTS alone.txt OUTPUT_DIRECTORIES alone
+    ARGUMENTS first <OUTPUT> <OUTPUT_DIRECTORY>/a.txt "${PROJECT_BINARY_DIR}/runs.txt")
+else()
+  rule(OneRenamed one.txt OUTPUTS one.txt)
+  rule(FolderRenamed folder/a.txt OUTPUT_DIRECTORIES folder)
+  rule(Named named/a.txt OUTPUT_DIRECTORIES named)
+  rule(Whole whole/a.txt OUTPUTS whole/a.txt)
+  rule(Extended extended/a.txt extended/b.txt OUTPUTS extended/a.txt OUTPUT_DIRECTORIES extended)
+  rule(Inner inner/deep/a.txt OUTPUT_DIRECTORIES inner)
+endif()

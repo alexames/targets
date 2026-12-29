@@ -67,6 +67,17 @@ genrule(TARGET FromSources TOOL cmake INPUTS "$<TARGET_PROPERTY:Reading,SOURCES>
   OUTPUTS from_sources.h ARGUMENTS -E touch <OUTPUT>)
 cpp_binary(TARGET Reading SOURCES "${CMAKE_CURRENT_SOURCE_DIR}/main.cpp" DEPENDENCIES Embedded)
 add_dependencies(Reading FromSources)
+# The property names a file of a rule in another directory. Its target needs what this one makes.
+genrule(TARGET FromProperty TOOL cmake INPUTS $<TARGET_PROPERTY:Described,DESCRIPTION>
+  OUTPUTS from_property.h ARGUMENTS -E copy <INPUT> <OUTPUT>)
+# A source can include any file of a rule.
+genrule(TARGET Tokens TOOL write.py OUTPUTS tokens.tbl ARGUMENTS "1, 2, 3" <OUTPUT>)
+cpp_library(TARGET Described SOURCES PRIVATE table.cpp FromProperty Tokens)
+set_property(TARGET Described PROPERTY DESCRIPTION "${CMAKE_CURRENT_BINARY_DIR}/other/description.txt")
+# There is no such target.
+genrule(TARGET FromNobody ALL TOOL cmake INPUTS $<$<TARGET_EXISTS:Nobody>:$<TARGET_FILE:Nobody>>
+  OUTPUTS from_nobody.txt ARGUMENTS -E touch <OUTPUT>)
+targets_resources(TARGET Main FILES $<$<TARGET_EXISTS:Nobody>:$<TARGET_FILE:Nobody>>)
 
 # A killed build leaves copies of its inputs behind.
 file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/_targets/run/0/bin/in/left.txt" "left")

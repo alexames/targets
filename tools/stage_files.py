@@ -260,8 +260,9 @@ class Stage:
                     # Another target was faster, and has a folder in its place now.
                     or stat.S_ISDIR(status.st_mode)
                     or not target.startswith(self.build + "/")
-                    # What something else has changed since is not this script's to remove.
-                    or not self.record[target][1].startswith(f"{identity(status)} ") and target not in folders
+                    # What something else has written since is not this script's to remove. Another time
+                    # says little, because tools that restore a build directory can change all of them.
+                    or self.record[target][1].split()[0] != str(status.st_size) and target not in folders
                     or any(self.sources_elsewhere(target))):
                 continue
             patiently(delete, target)

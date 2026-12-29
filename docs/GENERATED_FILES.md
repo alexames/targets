@@ -114,7 +114,12 @@ under `OUTPUTS`.
 
 Visual Studio and Ninja Multi-Config build all configurations in one folder. If a file is not the same
 in each of them, put the configuration into its name, as in `OUTPUTS $<CONFIG>/shaders.bin`. Otherwise
-the rule makes it again whenever you switch.
+the rule makes it again whenever you switch. An `#include` starts behind such a folder: with
+`OUTPUTS $<CONFIG>/limits.h`, write `#include "limits.h"`.
+
+A condition says that only some configurations have a file: `OUTPUTS $<$<CONFIG:Debug>:checks.cpp>`. In
+the others, a rule without outputs does nothing. `FOR_EACH` needs the names of files, so it takes no
+rule with `$<...>` in its outputs.
 
 ### Placeholders
 
@@ -173,6 +178,10 @@ The name of a rule stands for all files that it makes.
 
 Declare the rule first. Headers are included by their path in `OUTPUTS`: with
 `OUTPUTS enums/color.h`, write `#include "enums/color.h"`.
+
+Under `SOURCES`, a source can also include a file of another kind, such as a table `tokens.def`. The
+project has to use the languages of the files to compile: without `C` under `LANGUAGES` of `project()`, a
+rule that makes `parser.c` is an error.
 
 A rule does not belong under `DEPENDENCIES`, which lists libraries. When several targets need the
 same generated code, put it in one library and depend on that, so it is compiled once.

@@ -19,6 +19,7 @@ import stat
 import subprocess
 import sys
 import time
+import zlib
 
 WINDOWS = os.name == "nt"
 # What genrule() writes for characters that CMake would misread
@@ -87,9 +88,10 @@ def identity(path):
     return f"{status.st_size} {status.st_mtime_ns}"
 
 
-def newer(state, other):
-    """Whether something has written a file after it had the other identity()."""
-    return bool(state and other) and int(state.split()[1]) > int(other.split()[1])
+def rewritten(state, former):
+    """Whether something else has written a file that had another identity() before. The time does not
+    tell, because tools that copy or restore a build directory can change that of every file."""
+    return bool(state and former) and state.split()[0] != former.split()[0]
 
 
 def same(path, other):
@@ -108,12 +110,16 @@ def same(path, other):
     return False
 
 
+def in_the_way(path, result):
+    return f"{path} is in the way of {result}, and this rule did not make it. Delete it, or choose another name"
+
+
 def writable(path):
     os.chmod(path, stat.S_IMODE(os.stat(path).st_mode) | stat.S_IWUSR)
 
 
 def patiently(action):
-    """Do something with a file that a virus scanner or an editor may hold for a moment."""
+    """Do something with a file that a virus scanner, an editor or an update may hold for a moment."""
     for attempt in range(40):
         try:
             return action()
@@ -211,15 +217,17 @@ class Step:
         fields = {}
         self.arguments = []
         with text_file(filename) as file:
-            for line in file:
-                key, _, value = line.rstrip("\n").partition("=")
-                value = value.translate(SEPARATORS)
-                if key == "arg":
-                    self.arguments.append(value)
-                elif key == "args":  # A generator expression, which can stand for any number
-                    self.arguments += [item for item in value.split(";") if item]
-                else:
-                    fields.setdefault(key, []).append(value)
+            parameters = file.read()
+        self.checksum = f"{len(parameters)} {zlib.crc32(parameters.encode('utf-8', 'surrogateescape'))}"
+        for line in parameters.split("\n"):
+            key, _, value = line.partition("=")
+            value = value.translate(SEPARATORS)
+            if key == "arg":
+                self.arguments.append(value)
+            elif key == "args":  # A generator expression, which can stand for any number
+                self.arguments += [item for item in value.split(";") if item]
+            else:
+                fields.setdefault(key, []).append(value)
         self.base = clean(fields["base"][0])
 
         def paths(key):
@@ -266,42 +274,51 @@ class Step:
         return [clean(__file__), self.filename, self.tool, *self.programs, *self.libraries,
                 *self.watched, *self.files()]
 
+    def state(self, path):
+        """The identity() of a file. For the parameters, only the contents count."""
+        return self.checksum if path == self.filename else identity(path)
+
     def finished(self):
         """Whether this ran before and nothing that it read or made has changed since.
 
         Visual Studio and Make attach a command to every target that uses its outputs, and start
-        it again for each of them.
+        it again for each of them. CMake gives the parameters a new time to have this look at a
+        rule that the project has again, see _targets_check_step().
         """
         # From before the run, so that an edit during it counts for the next one.
-        self.states = {path: identity(path) for path in self.reads()}
+        self.states = {path: self.state(path) for path in self.reads()}
         read, made = noted(self.filename + ".read"), noted(self.filename + ".made")
         return (read is not None and made is not None
                 and all(path in read for path in self.states)
                 and all({**read, **made}.get(path) for path in (*self.outputs, self.stamp, self.depfile) if path)
-                and all(identity(path) == state for path, state in (*read.items(), *made.items()))
+                and all(self.state(path) == state for path, state in (*read.items(), *made.items()))
                 # Another version of the rule can have made more since.
                 and all((noted(self.note(folder)) or {}).keys() == {path for path in made if below(path, folder)}
                         for folder in self.folders))
 
     def edited(self):
         """Whether an input has changed since this started."""
-        return any(identity(path) != state for path, state in self.states.items())
+        return any(self.state(path) != state for path, state in self.states.items())
 
     def former(self):
         """What the tool has ever read according to its dependency files."""
         return noted(self.filename + ".former") or {}
 
     def renew(self):
-        """Make the first output, the only one that Make looks at, newer than a file that the tool has
-        read once and does not read any more. CMake up to 3.28 never forgets such a file. If it has
-        changed since, Make starts this in every build."""
-        first = next(iter(self.outputs), "")
-        times = [os.stat(path).st_mtime_ns for path in self.former() if os.path.exists(path)]
-        if (times and max(times) >= os.stat(first).st_mtime_ns
-                and not any(below(first, folder) for folder in self.folders)):
-            touch(first)
-            note = self.filename + ".made"
-            write(note, listing({**noted(note), first: identity(first)}))
+        """Make the results newer than the parameters, and than a file that the tool has read once and
+        does not read any more. Many versions of CMake never forget such a file. Other build systems
+        than Ninja would start this in every build."""
+        results = [path for path in (*self.outputs, self.stamp) if path]
+        times = [os.stat(path).st_mtime_ns for path in (self.filename, *self.former()) if os.path.exists(path)]
+        if max(times) < min(os.stat(path).st_mtime_ns for path in results):
+            return
+        for path in self.outputs[:1]:
+            touch(path)
+            align(self.outputs)
+        for note in (self.stamp, self.filename + ".made", self.filename + ".read"):
+            if note:  # Writing the stamp gives it a new time.
+                write(note, listing({path: identity(path) if path in results else state
+                                     for path, state in noted(note).items()}))
 
     def finish(self, made):
         if self.touch and self.discovered:
@@ -348,8 +365,7 @@ class Step:
         former = set(map(fold, self.made_before(place)))
         for path in walk(place) if os.path.isdir(place) else [place]:
             if fold(path) not in former:
-                raise Failure(f"{path} is in the way of {result}, and this rule did not make it. Delete it, "
-                              "or choose another name")
+                raise Failure(in_the_way(path, result))
         remove(place)
 
     def make_folder(self, folder):
@@ -370,7 +386,7 @@ class Step:
             if others is None:
                 made = self.made_in(folder)
                 others = [path for path in walk(folder) if path not in made]
-                self.rewritten += [path for path in made if newer(identity(path), made[path])]
+                self.rewritten += [path for path in made if rewritten(identity(path), made[path])]
             else:  # Something ended the last run, which had made the rest.
                 remove_links(folder)
             foreign = {path: identity(path) for path in walk(folder)
@@ -391,7 +407,7 @@ class Step:
         if self.local:
             return [path for path in walk(folder) if self.foreign.get(path) != identity(path)]
         made = self.made_in(folder)
-        return [path for path in walk(folder) if path in made and not newer(identity(path), made[path])]
+        return [path for path in walk(folder) if path in made and not rewritten(identity(path), made[path])]
 
 
 class Layout:
@@ -557,9 +573,11 @@ def execute(step, arguments, directory, environment, log):
         command = batch_line([step.tool.replace("/", "\\"), *arguments])
     # A server that the tool leaves behind would keep a pipe open.
     with open(log, "w+b") as file:
+        def run():
+            return subprocess.run(command, cwd=directory, env=environment, stdin=subprocess.DEVNULL,
+                                  stdout=file, stderr=subprocess.STDOUT).returncode
         try:
-            status = subprocess.run(command, cwd=directory, env=environment, stdin=subprocess.DEVNULL,
-                                    stdout=file, stderr=subprocess.STDOUT).returncode
+            status = patiently(run) if WINDOWS else run()
         except OSError as error:
             raise Failure(f"cannot run {step.tool}: {error.strerror}") from None
         file.seek(0)
@@ -716,6 +734,10 @@ def run_in_place(step, folder):
         if step.depfile:
             step.discovered = read_depfile(step)
         results = step.results()
+        for path in step.rewritten:
+            for result in results if path in previous else ():
+                if below(result, path) or below(path, result):
+                    raise Failure(in_the_way(path, result))
     except BaseException:
         # Half a result must not pass for one in the next build.
         step.forget_foreign()
@@ -781,6 +803,14 @@ def touch(path):
         os.utime(path)
 
 
+def align(paths):
+    """Give the first time to all of these files that are older. Make would start a process for each."""
+    changed = os.stat(paths[0]).st_mtime_ns
+    for path in paths[1:]:
+        if os.stat(path).st_mtime_ns < changed and not os.path.islink(path):
+            os.utime(path, ns=(changed, changed))
+
+
 def discard(path, folders):
     """Delete a file, and the folders that have nothing else in them, up to one of those listed."""
     remove(path)
@@ -828,6 +858,8 @@ def publish(step, results, temporary):
         for path in order:
             if os.stat(path).st_mtime_ns <= limit:
                 touch(path)
+        if step.outputs:
+            align(step.outputs)
     for folder in step.folders:
         write(step.note(folder), listing({path: identity(path) for path in made[folder]}))
     step.forget_foreign()
@@ -1019,6 +1051,8 @@ def generate(step, folder):
     """Make the files of a step, or take them from the cache. Put them in place, and return their
     paths."""
     temporary = folder + ".tmp"
+    if not step.outputs and not step.folders:  # Only other configurations have the files.
+        return publish(step, {}, temporary)
     if step.local:
         return publish(step, run_in_place(step, folder), temporary)
     layout = Layout(step)
@@ -1050,8 +1084,6 @@ def private_folder(step):
 
     Its name does not change from run to run, because some tools write it into their results.
     """
-    import zlib
-
     def clear(folder):
         remove(folder)
         for path in (folder + ".txt", folder + ".tmp"):  # What the tool printed, half a result

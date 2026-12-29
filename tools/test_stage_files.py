@@ -130,6 +130,17 @@ class StageFiles(unittest.TestCase):
         self.assertEqual(self.copies(), {
             "data/made_by_a_test.txt": "x", "data/deep/b.txt": "changed since", "one.txt": "1"})
 
+    def test_removes_copies_with_new_times(self):
+        # Some tools that copy or restore a build directory change them.
+        self.stage()
+        for path in (self.root / "bin").rglob("*.txt"):
+            os.utime(path)
+        self.write("bin/one.txt", "a test wrote this")
+        self.entries = self.entries[:1]
+        (self.root / "source/data/a.txt").unlink()
+        self.stage()
+        self.assertEqual(self.copies(), {"data/deep/b.txt": "b", "one.txt": "a test wrote this"})
+
     def test_keeps_what_another_target_lists(self):
         self.stage(name="lists/other")
         self.stage()

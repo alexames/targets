@@ -1516,6 +1516,8 @@ add_error_test(genrule_errors data_target "there is no target Unknown so far")
 add_error_test(genrule_errors library_source
   "Library under SOURCES, which is no rule that makes files. A library belongs under DEPENDENCIES")
 add_error_test(genrule_errors folder_source "Folder under SOURCES, which has OUTPUT_DIRECTORIES")
+add_error_test(genrule_errors language
+  "Parser under SOURCES, which makes parser.c[.] .*does not use the language C[.] Add C to the LANGUAGES")
 add_error_test(genrule_errors schema_rule "Header under SCHEMAS, which makes no such file")
 add_error_test(genrule_errors schema_import "imports the undeclared schema .*/inner/common.proto. Declare it")
 add_error_test(genrule_errors schema_misspelled "misspelled.proto imports comon.proto, which is in none of")
@@ -1665,6 +1667,9 @@ add_test(NAME shared_libraries COMMAND "${CMAKE_COMMAND}" "-Drepo=${PROJECT_SOUR
 add_test(NAME data_staging COMMAND "${CMAKE_COMMAND}" "-Drepo=${PROJECT_SOURCE_DIR}"
   "-Dwork=${CMAKE_CURRENT_BINARY_DIR}/staging"
   -P "${CMAKE_CURRENT_LIST_DIR}/integration/staging/run.cmake")
+add_test(NAME branches COMMAND "${CMAKE_COMMAND}" "-Drepo=${PROJECT_SOURCE_DIR}"
+  "-Dwork=${CMAKE_CURRENT_BINARY_DIR}/branches"
+  -P "${CMAKE_CURRENT_LIST_DIR}/integration/branches/run.cmake")
 add_test(NAME configurations COMMAND "${CMAKE_COMMAND}" "-Drepo=${PROJECT_SOURCE_DIR}"
   "-Dwork=${CMAKE_CURRENT_BINARY_DIR}/configurations"
   -P "${CMAKE_CURRENT_LIST_DIR}/integration/configurations/run.cmake")

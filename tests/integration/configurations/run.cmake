@@ -37,6 +37,33 @@ function(build tree config)
     endif()
   endforeach()
   set(printed "${printed}" PARENT_SCOPE)
+  check_own(${tree} ${config})
+endfunction()
+
+# Look at the program whose files are different in each configuration.
+set(own_Debug "Debug Debug debugging")
+set(own_Release "Release Release table")
+set(joined_Debug "severalhardeasythere")
+set(joined_Release "hard")
+function(check_own tree config)
+  set(place "${work}/${tree}/own/${config}")
+  run("${place}/Own")
+  if(NOT printed STREQUAL "${own_${config}}")
+    message(SEND_ERROR "${place}/Own printed '${printed}'")
+  endif()
+  file(REMOVE_RECURSE "${work}/package")
+  run("${CMAKE_COMMAND}" --install "${work}/${tree}" --config ${config} --prefix "${work}/package")
+  set(shared "${work}/package/share/Configurations")
+  foreach(path "${place}/more/notes" "${work}/package/bin/more/notes" "${shared}/more/notes"
+      "${shared}/a.txt" "${shared}/b.txt" "${shared}/alone.txt")
+    if((config STREQUAL "Debug" AND NOT EXISTS "${path}") OR (config STREQUAL "Release" AND EXISTS "${path}"))
+      message(SEND_ERROR "${tree} treats ${path} as if ${config} were another configuration.")
+    endif()
+  endforeach()
+  file(READ "${shared}/joined/${config}.txt" text)
+  if(NOT text STREQUAL "${joined_${config}}")
+    message(SEND_ERROR "joined/${config}.txt of ${tree} says ${text}")
+  endif()
 endfunction()
 
 # One build tree
@@ -66,3 +93,14 @@ foreach(again 1 2)
   build(first Debug)
   build(second Release)
 endforeach()
+
+# All configurations in one build
+if(generator MATCHES "Ninja")
+  run("${CMAKE_COMMAND}" -S . -B "${work}/cross" "-Drepo=${repo}" "-Dbin=${work}/cross/bin/$<CONFIG>"
+    -G "Ninja Multi-Config" -DCMAKE_CROSS_CONFIGS=all -DCMAKE_DEFAULT_CONFIGS=all
+    "-DCMAKE_CONFIGURATION_TYPES=Debug\;Release")
+  run("${CMAKE_COMMAND}" --build "${work}/cross")
+  foreach(config Debug Release)
+    check_own(cross ${config})
+  endforeach()
+endif()
