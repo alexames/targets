@@ -824,6 +824,14 @@ def expand(word: str, values: Dict[str, List[str]]) -> List[str]:
     return [before + value + other for value in found for other in more]
 
 
+def directories_of(word: str, values: Dict[str, List[str]]) -> List[str]:
+    """The directories that a word names. If it ends in a variable that is empty, as in Plugins/${EXTRA},
+    the user gives the last part, so this does not mean the folder Plugins."""
+    variable = word.rpartition('${')[2]
+    empty = variable[-1:] == '}' and values.get(variable[:-1]) == ['']
+    return [name for name in expand(word, values) if name and not (empty and name[-1] == '/')]
+
+
 def projects_around(folder: Path) -> List[Project]:
     """The projects that a directory is in. The closest one comes first."""
     found: List[Project] = []
@@ -1648,22 +1656,23 @@ def _note_directories(script: CMakeScript, here: Path, registry: TargetRegistry)
         command = statement.command
         blocks += (command == 'if') - (command == 'endif')
         call = Addition(here, conditions[id(statement)])
-        words = [expand(strip_quotes(token.value), values) for token in statement.arguments]
+        written = [strip_quotes(token.value) for token in statement.arguments]
+        words = [expand(word, values) for word in written]
         first, rest = words[0] if words else [], [word for each in words[1:] for word in each]
+        folders = directories_of(written[0], values) if written else []
         # A label of the project gives a directory below the source root.
         starts = [here] if command != 'import_subdirectory' or root is None else [root, here]
         if command in ADDING_COMMANDS:
-            for folder in filter(None, (resolve_list_directory(start, name) for start in starts
-                                        for name in first if name)):
+            for folder in filter(None, (resolve_list_directory(start, name) for start in starts for name in folders)):
                 if full_path(folder) != full_path(here):  # A part of the name can be empty.
                     registry.additions.setdefault(full_path(folder), []).append(call)
         elif command in IMPORTING_COMMANDS and root is not None:
             for folder in filter(None, (resolve_list_directory(root, name)
-                                        for name in (first if command == 'import_all' else ['.']))):
+                                        for name in (folders if command == 'import_all' else ['.']))):
                 registry.imports.append((absolute(folder), project, call))
         elif command == 'find_targets':
-            folder = resolve_list_directory(here, dict(zip(first + rest, rest)).get('DIRECTORY', '.'))
-            if folder:
+            place = dict(zip(written, written[1:])).get('DIRECTORY', '.')
+            for folder in filter(None, (resolve_list_directory(here, name) for name in directories_of(place, values))):
                 registry.imports.append((absolute(folder), None, call))
         elif not first:
             continue

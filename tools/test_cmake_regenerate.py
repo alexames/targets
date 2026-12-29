@@ -1454,6 +1454,16 @@ class TestWholeRuns(unittest.TestCase):
         for command in ('import_all(Player)', 'import_all(Core)', 'targets_configure(SOURCE_ROOT Source)',
                         'find_targets(DIRECTORY Source/Player)'):
             check(top.format(f'{add}{command}\n'), 'NOT WIN32')
+        # The user gives the rest of these names, so they do not mean a folder that is there.
+        for command in ('add_subdirectory(Source/Core/${MORE})', 'import_subdirectory("Core/${MORE}")', 'import_all(${MORE})',
+                        'add_subdirectory("${PROJECT_SOURCE_DIR}/Source/Core/${MORE}")', 'find_targets(DIRECTORY ${MORE})',
+                        'find_targets(NAME CMakeLists.txt DIRECTORY Source/${MORE})'):
+            check(top.format(f'set(MORE "" CACHE STRING "Something else")\nif(MORE)\n  {command}\nendif()\n'))
+        # But a slash at the end can be there on purpose, and so can a part that is empty.
+        for text in ('set(where Source/Core)\nif(WIN32)\n  add_subdirectory(${where}/)\nendif()\n',
+                     'if(WIN32)\n  foreach(where Source/Core/)\n    add_subdirectory(${where})\n  endforeach()\nendif()\n',
+                     'set(more "")\nif(WIN32)\n  add_subdirectory(Source/Core${more})\nendif()\n'):
+            check(top.format(text), 'NOT WIN32')
         # What leaves out the user as well does not matter, however that is added.
         check('project(App LANGUAGES CXX)\nif(A)\n  return()\nendif()\nadd_subdirectory(Source/Core)\n'
               'targets_import_all()\n')
