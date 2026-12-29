@@ -203,6 +203,17 @@ class TestApplyRename(unittest.TestCase):
                     changes = renames
                 self.assertEqual(apply_rename(entry, changes, folder), expected)
 
+    def test_the_closest_match_counts(self):
+        # A path that is relative to the repository can fit several files.
+        files = {'a.cpp': 'b.cpp', 'Net/a.cpp': 'Net/c.cpp'}
+        folders = {'Old/Net/a.cpp': 'New/Net/a.cpp', 'Old/Net/deep/b.cpp': 'New/Net/deep/b.cpp', 'Old/c.cpp': 'Old/d.cpp'}
+        for entry, renames, expected in (
+                ('Net/a.cpp', files, 'Net/c.cpp'), ('NET/A.CPP', files, 'NET/c.cpp'), ('Core/a.cpp', files, 'Core/b.cpp'),
+                ('Old/Net', folders, 'New/Net'), ('Old/Net/deep', folders, 'New/Net/deep'),
+                ('Old/Net/gone', folders, 'Old/Net/gone'), ('Old', folders, 'Old')):  # One file stays in the last one.
+            with self.subTest(entry=entry):
+                self.assertEqual(apply_rename(entry, renames, Path('/none/Source')), expected)
+
     def test_empty_renames(self):
         result = apply_rename('main.cpp', {}, Path('/project'))
         self.assertEqual(result, 'main.cpp')

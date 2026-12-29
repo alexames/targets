@@ -42,7 +42,6 @@ from cmake_file_sync import (
 )
 from cmake_parser import (
     ALL_RULE_KEYWORDS,
-    ALWAYS,
     LITERAL_KEYWORD,
     PLATFORM_SENTINELS,
     VISIBILITY_KEYWORDS,
@@ -174,6 +173,8 @@ READING_COMMANDS = ADDING_COMMANDS | IMPORTING_COMMANDS | {
 OPENING_COMMANDS = frozenset(("if", "foreach", "while", "function", "macro", "block"))
 # How many combinations of conditions this tool tries before it only says that there are some
 MOST_STATES = 500
+# How many words a word with variables stands for at most, before this tool leaves it as it is
+MOST_WORDS = 1000
 
 
 class Addition(NamedTuple):
@@ -501,11 +502,7 @@ class TargetRegistry:
         if library.third_party:
             return ''
         # As the file of the user runs, so do those around it that call project().
-        tops: Set[str] = set()
-        project = target.project
-        while project is not None:
-            tops.add(full_path(project.directory))
-            project = project_of(project.directory.parent)
+        tops = {full_path(project.directory) for project in projects_around(self.directory(target))}
 
         @functools.lru_cache(maxsize=None)
         def calls_for(folder: Path, by_label: bool) -> List[Addition]:
@@ -821,8 +818,25 @@ def expand(word: str, values: Dict[str, List[str]]) -> List[str]:
     name, end, rest = rest.partition('}')
     if not end:
         return [word]
-    return [before + value + more for value in values.get(name, [f'${{{name}}}'])
-            for more in expand(rest, values)]
+    found, more = values.get(name, [f'${{{name}}}']), expand(rest, values)
+    if len(found) * len(more) > MOST_WORDS:
+        return [word]  # A text that has several lists, and no name of a directory.
+    return [before + value + other for value in found for other in more]
+
+
+def projects_around(folder: Path) -> List[Project]:
+    """The projects that a directory is in. The closest one comes first."""
+    found: List[Project] = []
+    project = project_of(folder)
+    while project is not None and project not in found:  # Above the root of a drive, there is the root again.
+        found.append(project)
+        project = project_of(project.directory.parent)
+    return found
+
+
+def entries_of(words: List[str]) -> List[str]:
+    """The entries of a list that has some words, as set() makes it."""
+    return [entry for word in words for entry in word.split(';') if entry]
 
 
 def ask_git(repository: Path, *arguments: str) -> str:
@@ -1618,22 +1632,31 @@ def _note_directories(script: CMakeScript, here: Path, registry: TargetRegistry)
     """Note which directories a file adds, and when."""
     here = absolute(here)
     conditions = script.conditions()
-    project = project_of(here)
+    projects = projects_around(here)
+    project = projects[0] if projects else None
     root = project.source_root if project else None
     # What variables stand for, as far as the file tells it without a condition
     values = dict.fromkeys(('CMAKE_CURRENT_SOURCE_DIR', 'CMAKE_CURRENT_LIST_DIR'), [here.as_posix()])
-    if project:
-        values['PROJECT_SOURCE_DIR'] = [absolute(project.directory).as_posix()]
+    for each in projects:
+        place = [absolute(each.directory).as_posix()]
+        values.setdefault('PROJECT_SOURCE_DIR', place)
+        values.setdefault(f'{each.name}_SOURCE_DIR', place)
+    if len(projects) == 1:  # Of several, this tool cannot tell whether the outermost one is part of the build.
+        values['CMAKE_SOURCE_DIR'] = values['PROJECT_SOURCE_DIR']
+    blocks = 0  # The if() blocks that are open
     for statement in script.calls():
         command = statement.command
+        blocks += (command == 'if') - (command == 'endif')
         call = Addition(here, conditions[id(statement)])
         words = [expand(strip_quotes(token.value), values) for token in statement.arguments]
         first, rest = words[0] if words else [], [word for each in words[1:] for word in each]
         # A label of the project gives a directory below the source root.
         starts = [here] if command != 'import_subdirectory' or root is None else [root, here]
         if command in ADDING_COMMANDS:
-            for folder in filter(None, (resolve_list_directory(start, name) for start in starts for name in first)):
-                registry.additions.setdefault(full_path(folder), []).append(call)
+            for folder in filter(None, (resolve_list_directory(start, name) for start in starts
+                                        for name in first if name)):
+                if full_path(folder) != full_path(here):  # A part of the name can be empty.
+                    registry.additions.setdefault(full_path(folder), []).append(call)
         elif command in IMPORTING_COMMANDS and root is not None:
             for folder in filter(None, (resolve_list_directory(root, name)
                                         for name in (first if command == 'import_all' else ['.']))):
@@ -1651,11 +1674,15 @@ def _note_directories(script: CMakeScript, here: Path, registry: TargetRegistry)
                     kind = word
                 else:
                     items += [word] if kind == 'ITEMS' else values.get(word, [f'${{{word}}}'])
-            values[first[0]] = items
-        elif command == 'foreach' or command == 'set' and call.condition == ALWAYS:
-            values[first[0]] = rest
-        elif command == 'list' and first == ['APPEND'] and rest and call.condition == ALWAYS:
-            values[rest[0]] = values.get(rest[0], [f'${{{rest[0]}}}']) + rest[1:]
+            values[first[0]] = entries_of(items)
+        elif command == 'foreach':
+            values[first[0]] = entries_of(rest)
+        elif command == 'set' and rest[-1:] == ['PARENT_SCOPE']:
+            continue  # It keeps its value here.
+        elif command == 'set' and not blocks:
+            values[first[0]] = entries_of(rest[:rest.index('CACHE')] if 'CACHE' in rest else rest) or ['']
+        elif command == 'list' and first == ['APPEND'] and rest and not blocks:
+            values[rest[0]] = entries_of(values.get(rest[0], [f'${{{rest[0]}}}']) + rest[1:]) or ['']
         elif command in ('set', 'list'):
             for name in (*first, *rest[:1]):
                 values.pop(name, None)

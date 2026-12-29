@@ -448,6 +448,33 @@ def normalize_path(path: str) -> str:
     return str(path).replace('\\', '/').lower()
 
 
+@functools.lru_cache(maxsize=2)
+def _index_renames(renames: Tuple[Tuple[str, str], ...]) -> Tuple[Dict[str, Tuple[str, str]],
+                                                                  Dict[str, List[Tuple[str, str, str]]]]:
+    """Prepare renames, so that nobody has to look at each of them for each entry of a list.
+
+    Args:
+        renames: The old and the new path of each file
+
+    Returns:
+        Two dictionaries whose keys are paths in lowercase. One gives the rename of a file by its old
+        path. The other one has the folders that a file was in, with the old path of the file, that of
+        the folder, and the new one of the folder, which is empty if the file has another name there.
+    """
+    files: Dict[str, Tuple[str, str]] = {}
+    folders: Dict[str, List[Tuple[str, str, str]]] = {}
+    for old, new in renames:
+        old, new = old.replace('\\', '/'), new.replace('\\', '/')
+        files.setdefault(old.lower(), (old, new))
+        folder = posixpath.dirname(old)
+        while folder.strip('/'):
+            name = old[len(folder):]
+            folders.setdefault(folder.lower(), []).append(
+                (old, folder, new[:-len(name)] if new.endswith(name) else ''))
+            folder = posixpath.dirname(folder)
+    return files, folders
+
+
 def find_rename(
     file_path: str,
     renames: Dict[str, str],
@@ -465,21 +492,21 @@ def find_rename(
         The old and new path of the rename, with forward slashes, or None.
     """
     full = _real_path(file_path, directory)
-    path = '/' + full.lower()
-    renames = {old.replace('\\', '/'): new.replace('\\', '/') for old, new in renames.items()}
-    for old_path, new_path in renames.items():
-        if path.endswith('/' + old_path.lower()):
-            return old_path, new_path
+    files, folders = _index_renames(tuple(renames.items()))
+    # The paths can be relative to the repository.
+    parts = full.lower().split('/')
+    ends = ['/'.join(parts[index:]) for index in range(len(parts))]
+    for end in ends:
+        if end in files:
+            return files[end]
 
-    folders: Set[Tuple[str, str]] = set()
-    for old_path, new_path in renames.items():
-        folder = posixpath.dirname(old_path)
-        while folder.strip('/') and not path.endswith('/' + folder.lower()):
-            folder = posixpath.dirname(folder)
-        if folder.strip('/'):
-            name = old_path[len(folder):]
-            folders.add((folder, new_path[:-len(name)] if new_path.endswith(name) else ''))
-    folder, moved = folders.pop() if len(folders) == 1 else ('', '')
+    # Of the folders that a file was in, the closest one counts.
+    moves: Dict[str, Tuple[str, str]] = {}
+    for end in ends:
+        for old_path, folder, moved in folders.get(end, ()):
+            moves.setdefault(old_path, (folder, moved))
+    found = set(moves.values())
+    folder, moved = found.pop() if len(found) == 1 else ('', '')
     # Files can have stayed behind. But on Windows, the old name also leads to a folder of which only
     # the case has changed.
     if not moved or _has_files(Path(full)) and not _is_same(full, full[:-len(folder)] + moved):

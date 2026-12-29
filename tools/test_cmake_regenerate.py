@@ -38,9 +38,11 @@ from cmake_regenerate import (
     FBS_INCLUDE_RE,
     TargetRegistry,
     analyze_target_dependencies,
+    expand,
     find_cmake_lists,
     main,
     parse_cmake_directory,
+    projects_around,
     regenerate_target,
     parse_fbs_includes,
     read_c_includes,
@@ -1428,6 +1430,14 @@ class TestWholeRuns(unittest.TestCase):
             check('project(App LANGUAGES CXX)\nset(names Core)\nlist(APPEND names Player)\nif(WIN32)\n'
                   f'  foreach({name} IN LISTS none names)\n    add_subdirectory(Source/${{{name}}})\n  endforeach()\n'
                   'endif()\nadd_subdirectory(Source/Player)\n', 'NOT WIN32')
+        loop = 'foreach(name IN LISTS names)\n  add_subdirectory(Source/${name})\nendforeach()\n'
+        check(top.format(f'set(names "Net;Core")\nif(WIN32)\n{loop}endif()\n'), 'NOT WIN32')
+        for name in ('CMAKE_SOURCE_DIR', 'App_SOURCE_DIR'):
+            check(top.format(f'if(WIN32)\n  add_subdirectory(${{{name}}}/Source/Core)\nendif()\n'), 'NOT WIN32')
+        # A return() in an if() says nothing about a variable further below.
+        check(top.format('') + f'if(A)\n  return()\nendif()\nset(names Core)\nlist(APPEND names Net)\n{loop}', 'A')
+        # This changes the variable for the file above only.
+        check(top.format(f'set(names Core)\nset(names Net PARENT_SCOPE)\nif(WIN32)\n{loop}endif()\n'), 'NOT WIN32')
         # Only CMake knows what these names are.
         for first, change in (('Net', 'list(APPEND names Core)'), ('Net', 'set(names Core)'),
                               ('Core', 'set(names Net)'), ('Core', 'list(REMOVE_ITEM names Core)')):
@@ -1455,6 +1465,15 @@ class TestWholeRuns(unittest.TestCase):
         # What a file imports does not add the folder of the file itself.
         self.write('Source/Core/CMakeLists.txt', 'cpp_library(TARGET Core SOURCES PUBLIC core/core.h)\nimport_all(Core)\n')
         check(top.format(add), 'NOT WIN32')
+        # Nor does a name that is empty.
+        for text in ('set(names "")\nlist(APPEND names Net)\nif(A)\n  foreach(name IN LISTS names)\n    {}\n'
+                     '  endforeach()\nendif()\n', 'set(name "" CACHE PATH "Core")\nif(name)\n  {}\nendif()\n'):
+            for command in ('add_subdirectory(${name})', 'import_subdirectory(${name})', 'import_all(${name})',
+                            'add_subdirectory("${CMAKE_CURRENT_SOURCE_DIR}/${name}" more)'):
+                inner = text.format(command)
+                self.write('Source/Core/CMakeLists.txt', inner + 'cpp_library(TARGET Core SOURCES PUBLIC core/core.h)\n')
+                check(top.format('') + '# ' + inner.replace('\n', ' '))
+        self.write('Source/Core/CMakeLists.txt', 'cpp_library(TARGET Core SOURCES PUBLIC core/core.h)\n')
         # An example that embeds the project says nothing about the project.
         self.write('Source/Example/CMakeLists.txt', 'project(Example)\nif(B)\n  add_subdirectory(../.. app)\nendif()\n')
         check(top.format(add), 'NOT WIN32')
@@ -1481,6 +1500,27 @@ class TestWholeRuns(unittest.TestCase):
                     why = condition or (add_core == add and 'NOT WIN32')
                     self.check('', None if why else ' DEPENDENCIES Core::Deep::Deep', main='#include "deep.h"\n',
                                says=why and f'add Core::Deep::Deep. Mind that it is missing if({why})')
+
+    def test_words_with_variables(self):
+        values = {'a': ['1', '2'], 'none': [], 'empty': [''], 'many': [str(number) for number in range(200)]}
+        for word, expected in (('x', ['x']), ('${a}', ['1', '2']), ('${a', ['${a']), ('${none}/x', []),
+                               ('<${a}/${a}>', ['<1/1>', '<1/2>', '<2/1>', '<2/2>']), ('${empty}/x', ['/x']),
+                               ('${b}/${a}', ['${b}/1', '${b}/2'])):
+            with self.subTest(word=word):
+                self.assertEqual(expand(word, values), expected)
+        # This is the text of a message.
+        self.assertEqual(expand('${many}, ${many}, ${many}', values)[7], '7, ${many}, ${many}')
+
+    def test_projects_around_a_folder(self):
+        for folder in ('.', 'Libs', 'Libs/Net'):
+            self.write(f'{folder}/CMakeLists.txt', f'project({Path("Top", folder).name})\n')
+        self.write('Libs/Net/Source/CMakeLists.txt', '')
+        names = [project.name for project in projects_around(self.root / 'Libs/Net/Source')]
+        self.assertEqual(names[:3], ['Net', 'Libs', 'Top'])
+        # There is nothing above the root of a drive.
+        top = Project(Path(os.path.abspath(os.sep)), 'Top', None, 'Include')
+        with mock.patch('cmake_regenerate.project_of', return_value=top):
+            self.assertEqual(projects_around(Path('Source')), [top])
 
     def test_the_directories_around_a_directory_count(self):
         self.write('CMakeLists.txt', 'project(App LANGUAGES CXX)\nadd_subdirectory(Source)\n')
