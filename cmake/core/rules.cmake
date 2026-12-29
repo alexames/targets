@@ -130,6 +130,12 @@ endfunction()
 
 # Stop if an exported target refers to a path of this computer, which a consumer does not have.
 function(_targets_validate_install_paths)
+  # The include directories of a library are complete when its package is.
+  _targets_property(waiting GLOBAL PROPERTY "_targets_waiting_in_${PROJECT_BINARY_DIR}")
+  if(NOT "${waiting}" STREQUAL "")
+    _targets_at_end_of_project(_targets_validate_install_paths)
+    return()
+  endif()
   set(root "((^|[;? ])-[A-Za-z]+|^|[;,=\"? ])(/[A-Za-z0-9_.][^;,\"]*)")
   # An option for MSVC, as in /utf-8 or /STACK:8000000, is no path.
   set(root_in_options "((^|[;? ])-[A-Za-z]+|^|[;,=\"? ])(/[A-Za-z0-9_.][^/:;,\" ]*/[^;,\"]*)")
@@ -190,7 +196,6 @@ function(targets_validate)
     "NO_CYCLES;NO_TEST_DEPENDENCIES;NO_UNRESOLVED_DEPENDENCIES;NO_ABSOLUTE_INSTALL_PATHS" "" "")
   _targets_check(targets_validate check)
   if(check_NO_ABSOLUTE_INSTALL_PATHS)
-    # INSTALL and EXPORT complete the include directories at the end of the project.
     _targets_at_end_of_project(_targets_validate_install_paths)
   endif()
   targets_get_targets(OUTPUT items)

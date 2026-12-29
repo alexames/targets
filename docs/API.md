@@ -1100,7 +1100,7 @@ targets_package(
 | `FILES`, `DIRECTORIES`, `PROGRAMS` | Anything else. `PROGRAMS` are files to run, such as shell scripts. The name of a [rule](GENERATED_FILES.md) stands for what it makes, which keeps its folders. A directory keeps its name. With a slash at the end, as in `Assets/`, only its contents are installed. A file that is called like an argument needs a path, as in `./LICENSE`. |
 | `INTO` | The folder of the package for the entries after it. At first it is `bin` for `BINARIES` and `PROGRAMS`, and `share/<NAME>` for `FILES` and `DIRECTORIES`. |
 | `EXCLUDE` | Files and folders to leave out of `DIRECTORIES`, such as `"*.psd"`. |
-| `DEPENDENCIES` | Packages for the config to find first, each in quotes, such as `"fmt 10 CONFIG"`. The config finds the packages behind the exported libraries by itself, with the version and components that `targets_configure(DEPENDENCIES)` names. List one to ask for others, or when CMake cannot tell which package provides a target, which stops with a message. Also list one that only a Find module of your project finds. Its name alone, such as `"Mpeg"`, says that your users have such a module, too. If only your build needs a library, write `$<BUILD_INTERFACE:Some::library>` in the rule instead. |
+| `DEPENDENCIES` | Packages for the config to find first, each in quotes, such as `"fmt 10 CONFIG"`. The config finds the packages behind the exported libraries by itself, with the version and components that `targets_configure(DEPENDENCIES)` names. List one to ask for others, or when CMake cannot tell which package provides a target, which stops with a message. Also list one with `COMPONENTS` that a function finds, because nothing outside of the function sees them. The same goes for one that only a Find module of your project finds: its name alone, such as `"Mpeg"`, says that your users have such a module, too. If only your build needs a library, write `$<BUILD_INTERFACE:Some::library>` in the rule instead. |
 | `VERSION` | Default: the version of the project. With `LIBRARIES`, it consists of numbers, as in `1.2.0`. |
 | `COMPATIBILITY` | The requests that the version satisfies, as for CMake's `write_basic_package_version_file()`. Default: `SameMinorVersion` before 1.0, when a minor version may break its users, and `SameMajorVersion` from then on. |
 | `LICENSE`, `README` | Go to `share/<NAME>`, and into the archives. |
@@ -1163,7 +1163,7 @@ targets_distribution(
 
 | Argument | |
 | --- | --- |
-| `PACKAGES` | The packages to include, with all of their components but the symbols. Another package whose components have the same names comes along. Default: everything that the build installs. |
+| `PACKAGES` | The packages to include, with all of their components but the symbols. Another package whose components have the same names comes along. Default: everything that the build installs. Packages in one archive should share their components. Otherwise, older versions of CMake, such as 3.28, put a shared library that two of them need into the archive twice. |
 | `COMPONENTS` | A choice of components instead. Some of them may be empty in this build, such as `Runtime` if a package has only static libraries. |
 | `GENERATORS` | As `ARCHIVES` above. CMake stops if the tool for `NSIS`, `DEB` or `RPM` is missing. |
 | `CONTACT` | The person who maintains the package, such as `"Jane Doe <jane@example.com>"`. `DEB` needs one. |

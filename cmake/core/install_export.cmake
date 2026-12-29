@@ -58,7 +58,7 @@ function(_targets_is_script out item)
 endfunction()
 
 # Install one file or directory. kind is FILES, PROGRAMS, DIRECTORIES, or PROGRAM_DIRECTORIES for
-# a directory with programs only.
+# a directory with programs only. ARGN can add advice for the case that another file has the place.
 function(_targets_install_file kind folder component source)
   cmake_path(NORMAL_PATH folder)
   string(REGEX REPLACE "(.)/$" "\\1" folder "${folder}")
@@ -75,9 +75,7 @@ function(_targets_install_file kind folder component source)
   if(name AND NOT source MATCHES "[$]<" AND NOT source MATCHES "/$")
     set(path "${folder}/${name}")
     cmake_path(NORMAL_PATH path)
-    _targets_claim("package/${package}" "${path}" "${source}"
-      "Remove INSTALL from the rule of one program, and list it in targets_package() as BINARIES INTO "
-      "<folder> <program>. This gives it a folder of its own, along with its data.")
+    _targets_claim("package/${package}" "${path}" "${source}" ${ARGN})
     if(IS_SYMLINK "${source}" AND NOT name MATCHES "[.](so|dylib)([.]|$)")
       # install() copies a link as such, and the package may not have what it points to. Shared
       # libraries have links beside them on purpose.
@@ -140,7 +138,9 @@ function(_targets_install_data item first folder)
       endif()
     endif()
     get_filename_component(directory "${DEST}" DIRECTORY)
-    _targets_install_file(${KIND} "${folder}/${directory}" "${run}" "${RESOURCE}")
+    _targets_install_file(${KIND} "${folder}/${directory}" "${run}" "${RESOURCE}"
+      "Remove INSTALL from the rule of one program, and list it in targets_package() as BINARIES INTO "
+      "<folder> <program>. This gives it a folder of its own, along with its data.")
     math(EXPR index "${index}+1")
   endwhile()
   _targets_install_target_files("${item}" "${folder}" FALSE)
@@ -240,11 +240,17 @@ function(_targets_header_roots out item)
   set(${out} "${roots}" PARENT_SCOPE)
 endfunction()
 
-# Report which of the folders in ARGN gives a header its path in a package: the first that holds
-# the header. One that leaves an expression such as $<CONFIG> in this path comes after the others.
-# For a generated header, folders around the build directory come last, because the path from
-# there to the build directory means nothing in a package.
-function(_targets_header_base out header)
+# Report which of the folders in ARGN gives a header of a library its path in packages: the first
+# that holds the header. One that leaves an expression such as $<CONFIG> in this path comes after the
+# others. For a generated header, folders around the build directory come last, because the path from
+# there to the build directory means nothing in a package. The answer stays the same when the library
+# gets more include directories, because a package can have the header by then.
+function(_targets_header_base out item header)
+  _targets_property(base GLOBAL PROPERTY "_targets_base_${item}_${header}")
+  if(base)
+    set(${out} "${base}" PARENT_SCOPE)
+    return()
+  endif()
   cmake_path(IS_PREFIX CMAKE_BINARY_DIR "${header}" NORMALIZE generated)
   set(bases "")
   set(varying "")
@@ -268,6 +274,7 @@ function(_targets_header_base out header)
   set(base "")
   if(NOT "${bases}" STREQUAL "")
     list(GET bases 0 base)
+    set_property(GLOBAL PROPERTY "_targets_base_${item}_${header}" "${base}")
   endif()
   set(${out} "${base}" PARENT_SCOPE)
 endfunction()
@@ -284,7 +291,7 @@ function(_targets_install_headers left item)
     set(folders "")
     set(folder "${header}")
     foreach(path IN LISTS paths)
-      _targets_header_base(base "${path}" ${roots})
+      _targets_header_base(base "${item}" "${path}" ${roots})
       if(base)
         file(RELATIVE_PATH name "${base}" "${path}")
         get_filename_component(directory "${name}" DIRECTORY)
@@ -368,7 +375,7 @@ function(_targets_finish_headers item)
   foreach(header IN LISTS headers)
     _targets_whole_paths(paths "${header}")
     foreach(path IN LISTS paths)
-      _targets_header_base(base "${path}" ${roots})
+      _targets_header_base(base "${item}" "${path}" ${roots})
       foreach(root IN LISTS roots)
         cmake_path(IS_PREFIX base "${root}" NORMALIZE inside)
         cmake_path(IS_PREFIX root "${path}" NORMALIZE holds)

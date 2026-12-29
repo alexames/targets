@@ -1,6 +1,7 @@
 # Which package has a target, and how the config of another package finds it
 cmake_minimum_required(VERSION 3.20)
-include("${CMAKE_CURRENT_LIST_DIR}/../../cmake/core/package_config.cmake")
+project(TestPackageNames LANGUAGES NONE)
+include("${CMAKE_CURRENT_LIST_DIR}/../../../cmake/core/package_config.cmake")
 
 function(expect actual wanted)
   if(NOT "${actual}" STREQUAL "${wanted}")
@@ -35,25 +36,25 @@ set(Pressed_CONFIG /lib/cmake/Pressed/PRESSEDConfig.cmake)
 set(squeeze_CONFIG /lib/cmake/squeeze-ng/squeeze-ng-config.cmake)
 set(zstd_CONFIG /lib/cps/zstd.cps)
 set(Kits_CONFIG /lib/cmake/Kits/kits-config.cmake)
+set(Kits_Extra_FOUND TRUE)
+set(here "${CMAKE_CURRENT_SOURCE_DIR}")
 foreach(pair "expat::expat=expat CONFIG" "EXPAT::EXPAT=EXPAT" "ZLIB::ZLIB=ZLIB"
     "Pressed::pressed=Pressed NAMES PRESSED CONFIG" "squeeze::squeeze=squeeze NAMES squeeze-ng CONFIG"
     "zstd::libzstd=zstd CONFIG" "Kits::kits=Kits CONFIG" "OwnThing::OwnThing=OwnThing"
+    "Kits::Extra=Kits CONFIG COMPONENTS Extra" "Kits::Other=Kits CONFIG"
     "PkgConfig::expat=" "unknown::unknown=")
   string(FIND "${pair}" "=" position)
   string(SUBSTRING "${pair}" 0 ${position} label)
   math(EXPR position "${position}+1")
   string(SUBSTRING "${pair}" ${position} -1 wanted)
-  _targets_guess_package(spec "${label}")
+  _targets_guess_package(spec "${label}" "${here}")
   expect("${spec}" "${wanted}")
 endforeach()
 # Only a Find module of the project knows OwnThing.
-get_property(module GLOBAL PROPERTY "_targets_module_OwnThing::OwnThing")
-expect("${module}" OwnThing)
-get_property(module GLOBAL PROPERTY "_targets_module_ZLIB::ZLIB")
-expect("${module}" "")
-
-# What targets_configure() says comes first.
-set_property(GLOBAL PROPERTY _targets_configured_calls "zstd=zstd 1.5 CONFIG")
-_targets_guess_package(spec zstd::libzstd)
-expect("${spec}" "zstd 1.5 CONFIG")
+foreach(pair "OwnThing=TRUE" "ZLIB=FALSE" "zstd=FALSE")
+  string(REPLACE "=" ";" pair "${pair}")
+  list(POP_FRONT pair name)
+  _targets_has_own_module(own ${name} "${here}")
+  expect("${own}" "${pair}")
+endforeach()
 message(STATUS "PACKAGE_NAMES_OK")

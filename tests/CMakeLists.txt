@@ -1675,7 +1675,8 @@ add_test(NAME configurations COMMAND "${CMAKE_COMMAND}" "-Drepo=${PROJECT_SOURCE
   -P "${CMAKE_CURRENT_LIST_DIR}/integration/configurations/run.cmake")
 
 add_test(NAME package_names COMMAND "${CMAKE_COMMAND}"
-  -P "${CMAKE_CURRENT_LIST_DIR}/unit/test_package_names.cmake")
+  -S "${CMAKE_CURRENT_LIST_DIR}/integration/package_names"
+  -B "${CMAKE_CURRENT_BINARY_DIR}/integration/package_names")
 add_test(NAME expressions COMMAND "${CMAKE_COMMAND}"
   -P "${CMAKE_CURRENT_LIST_DIR}/unit/test_expressions.cmake")
 add_test(NAME schema_imports COMMAND "${CMAKE_COMMAND}"

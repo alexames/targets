@@ -3,6 +3,13 @@ project(Own VERSION 1.0 LANGUAGES CXX)
 add_library(odd::odd INTERFACE IMPORTED)
 cpp_library(TARGET Own ${places} INSTALL SOURCES PUBLIC Own.h PRIVATE Own.cpp
   DEPENDENCIES PUBLIC odd::odd)
+# Its config loads the libraries, which still get their labels and their include directories from here.
+cpp_library(TARGET Inner ${places} INSTALL NAMESPACE_ROOT "${CMAKE_SOURCE_DIR}"
+  SOURCES PUBLIC Inner.h PRIVATE Inner.cpp)
+add_library(Native STATIC "${CMAKE_SOURCE_DIR}/Native.cpp")
+target_include_directories(Native PUBLIC "${CMAKE_SOURCE_DIR}/include")
+install(FILES "${CMAKE_SOURCE_DIR}/include/Native.h" DESTINATION include COMPONENT Development)
+targets_package(NAME Own LIBRARIES Native)
 include(CMakePackageConfigHelpers)
 file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/config.in" "@PACKAGE_INIT@
 add_library(odd::odd INTERFACE IMPORTED)

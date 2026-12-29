@@ -10,7 +10,7 @@ if(CMAKE_HOST_WIN32)
 endif()
 file(COPY "${CMAKE_CURRENT_LIST_DIR}/project/" DESTINATION "${source}")
 foreach(name Plain Varying Alone Above Below Needy Common Lonely Core CoreExtra Mixer Effects Listed
-    Guessed solo Kept Lost Own)
+    Guessed solo Kept Lost Own Inner Native Moved Middle Wide Renamed Spread)
   file(WRITE "${source}/include/${name}.h" "#pragma once\nint ${name}();\n")
   file(WRITE "${source}/${name}.cpp" "#include \"${name}.h\"\nint ${name}() { return 1; }\n")
 endforeach()
@@ -18,6 +18,7 @@ foreach(name Common Lonely)
   file(WRITE "${source}/${name}.cpp"
     "#include \"${name}.h\"\n#include <glue.h>\nint ${name}() { return glue() - 999; }\n")
 endforeach()
+file(WRITE "${source}/include/Moved.h" "#pragma once\n#include <moved_export.h>\nMOVED_EXPORT int Moved();\n")
 foreach(name CycleW CycleX CycleY CycleZ Portable)
   file(WRITE "${source}/include/${name}.h" "#pragma once\n")
 endforeach()
@@ -89,17 +90,24 @@ endif()
 run("${CMAKE_COMMAND}" --build "${build}" --config RelWithDebInfo --parallel)
 
 # Now that everything is there, the folder of the rule still has to follow its input. What version
-# 0.15 has left in the build directory does not count.
-file(REMOVE_RECURSE "${build}/two/_targets/packages")
-set(former "\ninclude(\"\${CMAKE_CURRENT_LIST_DIR}/FirstTargets.cmake\")\ncheck_required_components(First)\n")
-file(WRITE "${build}/two/FirstConfig.cmake.in" "@PACKAGE_INIT@${former}")
-foreach(name FirstConfig FirstConfigVersion)
-  file(WRITE "${build}/two/${name}.cmake" "message(FATAL_ERROR \"${name} is out of date\")${former}")
-endforeach()
+# 0.15 has left in the build directory does not count: from INSTALL, and from targets_package().
+function(leave_former_config file template)
+  get_filename_component(name "${file}" NAME)
+  string(CONCAT former "\n" ${ARGN} "check_required_components(${name})\n")
+  file(WRITE "${file}Config${template}" "@PACKAGE_INIT@${former}")
+  foreach(ending Config ConfigVersion)
+    file(WRITE "${file}${ending}.cmake" "message(FATAL_ERROR \"${name} is out of date\")${former}")
+  endforeach()
+endfunction()
+set(include "include(\"\${CMAKE_CURRENT_LIST_DIR}/")
+leave_former_config("${build}/two/First" .cmake.in "${include}FirstTargets.cmake\")\n"
+  "if(NOT TARGET First::Alone)\n  add_library(First::Alone ALIAS First::a::Alone)\nendif()\n")
+leave_former_config("${build}/headers/Headers" .in "include(CMakeFindDependencyMacro)\n"
+  "find_dependency(one 1.2 CONFIG)\nfind_dependency(two)\n" "${include}HeadersTargets.cmake\")\n")
 configure("${build}")
 if(NOT output MATCHES "The package Own has the project's own .*/OwnConfig.cmake[.] If"
    OR NOT output MATCHES "The package Own has the project's own .*/OwnConfigVersion.cmake[.] If"
-   OR output MATCHES "The package First has")
+   OR output MATCHES "The package (First|Headers) has")
   message(SEND_ERROR "Which package has a config of its own? ${output}")
 endif()
 execute_process(COMMAND "${CMAKE_COMMAND}" -E sleep 1.1)
@@ -112,7 +120,8 @@ foreach(part all Runtime Development Tools Symbols)
   endif()
   run("${CMAKE_COMMAND}" --install "${build}" --config RelWithDebInfo --prefix "${work}/${part}" ${component})
 endforeach()
-set(basic bin/Reader bin/Player bin/Common bin/Lonely bin/file.txt bin/folder/inside.txt tools/gluer
+set(basic bin/Reader bin/Player bin/Common bin/Lonely bin/Moved bin/file.txt bin/folder/inside.txt
+  tools/gluer
   scripts/Script scripts/Script.wasm include/Plain.h
   share/Details/LICENSE share/Details/README share/Details/pages/page.txt share/Details/~drafts/draft.txt)
 set(glue "")
@@ -153,14 +162,24 @@ foreach(path IN LISTS configs)
     message(SEND_ERROR "${path} contains ${work}")
   endif()
 endforeach()
-file(READ "${work}/Development/lib/cmake/Needs/NeedsConfig.cmake" config)
-foreach(call "format 2 CONFIG COMPONENTS core wide" "Squeeze NAMES squeeze-ng CONFIG"
-    "Pressed NAMES PRESSED CONFIG" "extra-sdk 3 CONFIG")
-  string(FIND "${config}" "find_dependency(${call})" position)
-  if(position EQUAL -1)
-    message(SEND_ERROR "The config does not have find_dependency(${call}): ${config}")
+# Compare the packages that a config finds.
+function(expect_dependencies package)
+  file(READ "${work}/Development/lib/cmake/${package}/${package}Config.cmake" config)
+  string(REGEX MATCHALL "\nfind_dependency[(][^)]*" found "${config}")
+  list(TRANSFORM found REPLACE "^\nfind_dependency[(]" "")
+  list(SORT found)
+  set(wanted ${ARGN})
+  list(SORT wanted)
+  if(NOT "${found}" STREQUAL "${wanted}")
+    message(SEND_ERROR "${package} finds [${found}] instead of [${wanted}]")
   endif()
-endforeach()
+endfunction()
+expect_dependencies(Needs "extra-sdk 3 CONFIG" "format 2 CONFIG COMPONENTS core wide"
+  "Squeeze NAMES squeeze-ng CONFIG" "Pressed NAMES PRESSED CONFIG")
+# Neither a project around it nor a later one changes what a package needs.
+expect_dependencies(Middle "Squeeze NAMES squeeze-ng CONFIG" "format CONFIG COMPONENTS wide")
+expect_dependencies(Finding "format 2 CONFIG COMPONENTS core wide" "Pressed NAMES PRESSED CONFIG")
+expect_dependencies(Later "format 2.1 CONFIG COMPONENTS core extra")
 file(READ "${work}/Development/lib/cmake/Parts/PartsConfig.cmake" config)
 if(NOT CMAKE_HOST_WIN32 AND NOT config MATCHES "find_package[(]glue CONFIG QUIET[)]")
   message(SEND_ERROR "The linker needs glue for Lonely: ${config}")
