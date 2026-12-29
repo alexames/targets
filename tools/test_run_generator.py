@@ -370,14 +370,14 @@ class Apart(Base):
         for local in ([], ["local=1"]):
             with self.subTest(local=local):
                 for path, name in (("one/a", "one"), ("two", "two/x/y")):
-                    self.assertIn(f"{name} is in the way of {self.here.as_posix()}/{path[:3]}", self.generate(
+                    self.assertIn(f"{name} is in the way of {self.here.as_posix()}/{path}, and", self.generate(
                         code, f"output={path}", *local, arguments=[path], status=1))
                 self.assertEqual(self.made(), {"one": "theirs", "two/x/y": "theirs"})
         self.generate("open('three', 'w')", "output=three")
         self.assertEqual(self.made()["three"], "")
         # Something has written to the folder of the rule since.
         code = "import os, sys; os.makedirs(os.path.dirname(sys.argv[1]), exist_ok=True); open(sys.argv[1], 'w')"
-        for before, after, local in (("a", "a/b", ["local=1"]), ("a/b", "a", ["local=1"]), ("a/b", "a", [])):
+        for before, after, *local in (("a", "a/b"), ("a/b", "a"), ("a", "a/b", "local=1"), ("a/b", "a", "local=1")):
             with self.subTest(before=before, local=local):
                 self.generate(code, "folder=all", *local, arguments=[f"all/{before}"])
                 self.write(self.here / f"all/{before}", "theirs")
@@ -387,6 +387,23 @@ class Apart(Base):
                 self.assertEqual([path.read_text() for path in (self.here / "all").rglob("*") if path.is_file()],
                                  ["theirs"])
                 run_generator.remove(self.here / "all")
+
+    def test_configurations_whose_results_have_different_sizes(self):
+        code = ("import os, sys; os.makedirs(os.path.dirname(sys.argv[1]) or '.', exist_ok=True)\n"
+                "open(sys.argv[1], 'w').write(sys.argv[2])")
+        for local in ([], ["local=1"]):
+            for first, second in (("Debug", "Release"), ("Release", "Debug")):
+                for before, after in (("a/x", "a"), ("a", "a/x")):
+                    with self.subTest(local=local, second=second, before=before):
+                        for config in (first, second):
+                            self.generate(code, f"output={before}", *local, arguments=[before, config],
+                                          name=f"step.{config}.txt")
+                        self.generate(code, f"output={after}", *local, arguments=[after, second],
+                                      name=f"step.{second}.txt")
+                        self.assertEqual(self.made(), {after: second})
+                    for path in (self.here, self.binary / "_targets"):
+                        run_generator.remove(path)
+                    self.here.mkdir()
 
     def test_an_empty_folder_where_a_result_goes(self):
         for local in ([], ["local=1"]):

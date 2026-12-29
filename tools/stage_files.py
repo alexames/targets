@@ -338,7 +338,7 @@ class Stage:
     def check(self, path, target, copied):
         """Stop if the place of a copy is not for this one."""
         if stat.S_ISDIR(copied.st_mode):
-            raise Problem(f"{unix(path)} goes to {target}, where a folder with other files is. Delete it")
+            raise Problem(f"{unix(path)} goes to {target}, but that is a folder. Delete it")
         for other in self.sources_elsewhere(target):
             if other != path and not is_same(other, path):
                 raise Problem(f"{unix(other)} and {unix(path)} both go to {target}")

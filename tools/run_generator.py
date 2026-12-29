@@ -93,9 +93,10 @@ def checksum(text):
 
 
 def rewritten(state, former):
-    """Whether something else has written a file that had another identity() before. The time does not
-    tell, because tools that copy or restore a build directory can change that of every file."""
-    return bool(state and former) and state.split()[0] != former.split()[0]
+    """Whether something else has written a file. This gets its identity(), and each one that it had
+    after a run of the rule. The time does not tell, because tools that copy or restore a build
+    directory can change that of every file."""
+    return bool(state) and all(known and known.split()[0] != state.split()[0] for known in former)
 
 
 def same(path, other):
@@ -354,38 +355,40 @@ class Step:
 
     def made_before(self, folder):
         """What the rule has ever made, whatever its OUTPUTS and OUTPUT_DIRECTORIES were, as far as
-        that matters in this folder."""
+        that matters in this folder. Each configuration can have given a file another identity()."""
         place = os.path.dirname(self.filename)
         made = {}
         for note in (*(f"{place}/{name}" for name in os.listdir(place) if name.endswith(".made")),
                      *self.former_notes(folder), self.note(folder)):
-            made.update(noted(note) or {})
+            for path, state in (noted(note) or {}).items():
+                made.setdefault(path, []).append(state)
         return made
 
     def made_in(self, folder):
         """The files that the rule has made in one of its folders."""
         made = noted(self.note(folder))
         if made is None:
-            made = self.made_before(folder) if any(walk(folder)) else {}
-        return made
+            return self.made_before(folder) if any(walk(folder)) else {}
+        return {path: [state] for path, state in made.items()}
 
     def make_way(self, result, place):
         """Remove a file where a result needs a folder, or a folder where it is a file, if the rule has
-        made that before. A file in the folder that something else has written since is not its own."""
-        former = {fold(path): state for path, state in self.made_before(place).items()}
-        folder = os.path.isdir(place)
-        for path in walk(place) if folder else [place]:
-            state = former.get(fold(path))
-            if state is None or folder and rewritten(identity(path), state):
+        made that before. A file that something else has written since is not its own."""
+        former = {}
+        for path, states in self.made_before(place).items():
+            former.setdefault(fold(path), []).extend(states)
+        for path in walk(place) if os.path.isdir(place) else [place]:
+            if fold(path) not in former or rewritten(identity(path), former[fold(path)]):
                 raise Failure(in_the_way(path, result))
         remove(place)
 
-    def make_folder(self, folder):
+    def make_folder(self, folder, result=None):
+        """Make a folder for a result, or one that is a result itself."""
         place = folder
         while not os.path.lexists(place):
             place = os.path.dirname(place)
         if not os.path.isdir(place):
-            self.make_way(folder, place)
+            self.make_way(result or folder, place)
         os.makedirs(folder, exist_ok=True)
 
     def find_foreign(self):
@@ -713,7 +716,9 @@ def run_in_place(step, folder):
     for path in step.outputs:
         if os.path.isdir(path):
             step.make_way(path, path)
-    for path in (*map(os.path.dirname, step.outputs), step.directory, *step.folders):
+    for path in step.outputs:
+        step.make_folder(os.path.dirname(path), path)
+    for path in (step.directory, *step.folders):
         step.make_folder(path)
     step.find_foreign()
     previous = {}
@@ -863,7 +868,7 @@ def publish(step, results, temporary):
         if results[dest] != dest and not same(results[dest], dest):
             if os.path.isdir(dest):
                 step.make_way(dest, dest)
-            step.make_folder(os.path.dirname(dest))
+            step.make_folder(os.path.dirname(dest), dest)
             copy(results[dest], dest, temporary)
     if step.touch:
         limit = newest(step)

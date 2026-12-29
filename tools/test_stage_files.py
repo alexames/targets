@@ -231,7 +231,7 @@ class StageFiles(unittest.TestCase):
         self.stage()
         self.write("bin/data/a.txt/of_a_test.txt", "")
         self.write("source/data/a.txt", "a")
-        self.assertIn("data/a.txt goes to bin/data/a.txt, where a folder with other files is", self.stage(1))
+        self.assertIn("data/a.txt goes to bin/data/a.txt, but that is a folder. Delete it", self.stage(1))
 
     def test_a_file_outside_of_the_build_becomes_a_folder(self):
         command = self.command(name="build/_targets/lists/main")
@@ -277,7 +277,7 @@ class StageFiles(unittest.TestCase):
         self.write("bin/blocked/theirs.txt", "t")
         entries = self.entries
         self.entries = [("file", "source/new.txt", "bin/new.txt"), ("file", "source/one.txt", "bin/blocked")]
-        self.assertIn("goes to bin/blocked, where a folder with other files is", self.stage(1))
+        self.assertIn("goes to bin/blocked, but that is a folder. Delete it", self.stage(1))
         self.entries = entries
         self.stage()
         self.assertEqual(self.copies(), {
