@@ -87,6 +87,40 @@ class StageFiles(unittest.TestCase):
             self.stage()
             self.assertEqual(self.copies(), {"colors.txt": theme})
 
+    def test_files_that_swap_their_places(self):
+        paths = [self.write(f"source/data/{name}.txt", name) for name in "xy"]
+        for path in paths:  # As in an archive that has one time for all of its files
+            os.utime(path, ns=(10**18, 10**18))
+        self.stage()
+        for old, new in (("x", "z"), ("y", "x"), ("z", "y")):
+            (self.root / f"source/data/{old}.txt").rename(self.root / f"source/data/{new}.txt")
+        self.stage()
+        self.assertEqual((self.copies()["data/x.txt"], self.copies()["data/y.txt"]), ("y", "x"))
+
+    def test_configurations_that_share_a_folder(self):
+        def build(name, content, folder="bin"):
+            path = self.write(f"source/{name}/one.txt", content)
+            os.utime(path, ns=(10**18, 10**18))
+            self.entries = [("file", f"source/{name}/one.txt", f"{folder}/one.txt")]
+            self.stage(name=f"_targets/resources-{name}/main", folder=folder)
+            return (self.root / f"_targets/resources-{name}/main.staged").exists()
+
+        self.assertTrue(build("Debug", "d"))  # There is no other list so far.
+        self.assertFalse(build("Release", "r"))
+        for name, content in (("Debug", "d"), ("Release", "r"), ("Debug", "d")):
+            self.assertFalse(build(name, content))  # so that the next build looks again
+            self.assertEqual(self.copies(), {"one.txt": content})
+        self.assertTrue(build("Release", "r", "bin/Release"))
+        self.assertTrue(build("Debug", "d"))
+
+    def test_builds_that_share_a_folder(self):
+        for name, content in (("one", "1"), ("two", "2"), ("one", "1")):
+            self.write(f"source/{name}/x.txt", content)
+            self.entries = [("file", f"source/{name}/x.txt", "bin/x.txt")]
+            self.stage(name=f"{name}/_targets/resources/main")
+            self.assertEqual(self.copies(), {"x.txt": content})
+            self.assertFalse((self.root / f"{name}/_targets/resources/main.staged").exists())
+
     def test_removes_what_is_no_longer_listed(self):
         self.stage()
         self.write("bin/data/made_by_a_test.txt", "x")

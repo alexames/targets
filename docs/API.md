@@ -180,8 +180,8 @@ The arguments mean the same as for [`cpp_library()`](#cpp_library), with these d
 - For a plugin that the program loads, or another program that it starts, write
   `DATA $<TARGET_FILE:Plugin>`. Its shared libraries come along, in the build and in a package.
 - `WORKING_DIRECTORY` and `COMMAND_ARGUMENTS` are for the debugger of Visual Studio. The default is the
-  folder of the program, as in other IDEs. A relative path starts at the `CMakeLists.txt`. The arguments are
-  one text: `"--level 3"`.
+  folder of the program, as in other IDEs. A relative path names a folder beside the `CMakeLists.txt`, or
+  else one in the build directory. The arguments are one text: `"--level 3"`.
 
 On Windows, the DLLs that a program needs are [copied beside it](#shared-libraries-on-windows).
 
@@ -427,6 +427,8 @@ targets_resources(
 - A file or folder that does not exist is an error, unless a rule before this one makes it.
 - The build copies what has changed, on either side: a file that a test overwrote is restored. A
   copy whose original or entry is gone is removed. Files outside of the build directory never are.
+- As for source files, the time of a file tells whether it has changed. Tools that write an older version
+  into the same file and keep its time, such as `cp -p`, go unnoticed.
 - Two different files for the same place are an error, also when they belong to two programs in one
   folder. Such programs can share a file.
 - A folder is copied without the build directory, if that is in there. A link in it that leads to another

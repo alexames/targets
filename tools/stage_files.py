@@ -9,8 +9,9 @@ The first line of <name>.txt is the folder of the target. Each of the others is 
 "directory", a source and a destination, separated by tabs. "any" stands for the files and
 directories that a generator expression names, if there are any, and for the folder to put them in.
 The lists of all targets are in <build directory>/_targets/<some folder>. <name>.record beside the
-list remembers the source and the size and time of both files for every copy, so a run without a change
-reads no contents. <depfile> names every source, directory and copy for the build system.
+list remembers the source and the size, time and number of both files for every copy, so a run without a
+change reads no contents. <depfile> names every source, directory and copy for the build system. If
+something else can replace the copies, there is no <stamp>, so that the build runs this every time.
 
 The second form is for lists that the project no longer has. The others only copy files into a
 folder, which the last one looks for below that of the target. Programs in one folder can do that with
@@ -97,9 +98,15 @@ def identity(status):
     return status and f"{status.st_size} {status.st_mtime_ns}"
 
 
+def mark(status):
+    """The same with the number of the file. Another one can have the same size and time, such as all that
+    come from one archive."""
+    return status and f"{identity(status)} {status.st_ino}"
+
+
 def origin(status, path):
-    """The same for a source, with its path. Another file can have the same size and time."""
-    return f"{identity(status)} {unix(path)}"
+    """The state of a source, with its path."""
+    return f"{mark(status)} {unix(path)}"
 
 
 def number(status):
@@ -227,8 +234,8 @@ class Stage:
         """Map each copy to its source, and list everything that the copies are made from."""
         wanted, places, inputs = {}, {}, []
         for kind, source, dest in self.entries:
-            if kind == "file" and not source.startswith(self.build + "/"):
-                # Its time tells that an older file has taken the place of this one.
+            if not source.startswith(self.build + "/"):
+                # Its time tells that an older file or folder has taken the place of this one.
                 inputs.append(os.path.dirname(source))
             for path, target in walk(source, dest, self.build) if kind == "directory" else [(source, dest)]:
                 inputs.append(path)
@@ -254,7 +261,7 @@ class Stage:
                     or stat.S_ISDIR(status.st_mode)
                     or not target.startswith(self.build + "/")
                     # What something else has changed since is not this script's to remove.
-                    or identity(status) != self.record[target][1] and target not in folders
+                    or not self.record[target][1].startswith(f"{identity(status)} ") and target not in folders
                     or any(self.sources_elsewhere(target))):
                 continue
             patiently(delete, target)
@@ -281,14 +288,14 @@ class Stage:
                 source, copied = states[path], look(target)
                 if number(copied) and number(copied) == number(source):
                     continue  # It is where it should be, and no copy.
-                both = origin(source, path), identity(copied)
+                both = origin(source, path), mark(copied)
                 if copied is None or self.record.get(target) != both:
                     if copied is None:
                         patiently(copy, path, target, private)
                     elif not patiently(is_same, path, target):
                         self.check(path, target, copied)
                         patiently(copy, path, target, private)
-                    both = origin(look(path), path), identity(look(target))
+                    both = origin(look(path), path), mark(look(target))
                 result[target] = both
         except BaseException:
             # The next run may have to remove what this one has copied.
@@ -296,6 +303,19 @@ class Stage:
             raise
         self.remember(result)
         return list(dict.fromkeys(inputs + list(wanted)))
+
+    def is_shared(self):
+        """Whether something else can replace the copies without the build system noticing.
+
+        That is another build with the same folder, or another configuration of this one.
+        """
+        if not f"{self.folder}/".startswith(self.build + "/"):
+            return True
+        folder, name = os.path.split(self.path)
+        above, own = os.path.split(folder)
+        return any(os.path.isfile(full(path)) and read_lines(path)[0][0] == self.folder
+                   for path in (f"{above}/{other}/{name}" for other in os.listdir(full(above))
+                                if other.startswith("resources-") and other != own))
 
     def remember(self, copies):
         write_text(self.record_path, "".join(
@@ -345,12 +365,16 @@ def main(*arguments):
             forget(arguments[1:])
         else:
             path, stamp, depfile = arguments
-            inputs = Stage(path).update()
+            stage = Stage(path)
+            inputs = stage.update()
             os.makedirs(full(os.path.dirname(depfile)), exist_ok=True)
             write_depfile(depfile, stamp, inputs)
-            # Last, because the build system compares its time with the copies.
-            with open(full(stamp), "w", encoding="utf-8"):
-                pass
+            if stage.is_shared():
+                delete(stamp)  # Without it, this runs in every build.
+            else:
+                # Last, because the build system compares its time with the copies.
+                with open(full(stamp), "w", encoding="utf-8"):
+                    pass
     except OSError as error:
         sys.exit(f"Cannot stage {unix(str(error.filename2 or error.filename))}: {error.strerror}")
     except Problem as error:

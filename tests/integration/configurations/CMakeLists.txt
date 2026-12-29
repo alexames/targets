@@ -1,0 +1,7 @@
+cmake_minimum_required(VERSION 3.20)
+project(Configurations LANGUAGES CXX)
+include("${repo}/cmake/Targets.cmake")
+set(CMAKE_RUNTIME_OUTPUT_DIRECTORY "$<1:${bin}>")
+file(CONFIGURE OUTPUT "${PROJECT_BINARY_DIR}/tree.txt" CONTENT "${tree}")
+genrule(TARGET Maps TOOL write.cmake OUTPUT_DIRECTORIES maps ARGUMENTS $<CONFIG> <OUTPUT_DIRECTORY>/name.txt)
+cpp_binary(TARGET App SOURCES main.cpp DATA $<CONFIG>/level.txt "${PROJECT_BINARY_DIR}/tree.txt" Maps)

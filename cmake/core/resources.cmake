@@ -60,7 +60,7 @@ endmacro()
 # ran the last time and no longer has.
 function(_targets_forget_resources)
   _targets_glob_path(root "${CMAKE_BINARY_DIR}")
-  file(GLOB lists "${root}/_targets/resources-*/*.txt")
+  file(GLOB lists "${root}/_targets/resources*/*.txt")
   _targets_property(stages GLOBAL PROPERTY _targets_stages)
   set(stale "")
   foreach(list IN LISTS lists)
@@ -124,7 +124,8 @@ endfunction()
 # directory and each copy, so with Ninja it runs when a file is edited, added or removed on
 # either side. Elsewhere it runs in every build and compares sizes and times: Visual Studio
 # always does that, and so do directories with Make, which never forgets a file that is gone, and
-# on Windows, which does not keep the time of a directory up to date where Ninja reads it.
+# on Windows, which does not keep the time of a directory up to date where Ninja reads it. The
+# script also asks for that where another build or configuration can replace the copies.
 function(_targets_copy_resources destination given_FILES given_DIRECTORIES)
   if("${given_FILES}${given_DIRECTORIES}" STREQUAL "")
     return()
@@ -228,7 +229,8 @@ function(_targets_copy_resources destination given_FILES given_DIRECTORIES)
   set(stage "_targets_resources_${item}_${call}")
   set_property(GLOBAL APPEND PROPERTY _targets_stages "${stage}")
   # In one folder, so that a target can see what others list for the same place.
-  set(base "${CMAKE_BINARY_DIR}/_targets/resources-$<CONFIG>/${stage}")
+  _targets_config_suffix(suffix)
+  set(base "${CMAKE_BINARY_DIR}/_targets/resources${suffix}/${stage}")
   file(GENERATE OUTPUT "${base}.txt" CONTENT "$<TARGET_FILE_DIR:${item}>\n${list}")
   _targets_python(python)
   set(script "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/../../tools/stage_files.py")

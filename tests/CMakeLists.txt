@@ -1665,6 +1665,9 @@ add_test(NAME shared_libraries COMMAND "${CMAKE_COMMAND}" "-Drepo=${PROJECT_SOUR
 add_test(NAME data_staging COMMAND "${CMAKE_COMMAND}" "-Drepo=${PROJECT_SOURCE_DIR}"
   "-Dwork=${CMAKE_CURRENT_BINARY_DIR}/staging"
   -P "${CMAKE_CURRENT_LIST_DIR}/integration/staging/run.cmake")
+add_test(NAME configurations COMMAND "${CMAKE_COMMAND}" "-Drepo=${PROJECT_SOURCE_DIR}"
+  "-Dwork=${CMAKE_CURRENT_BINARY_DIR}/configurations"
+  -P "${CMAKE_CURRENT_LIST_DIR}/integration/configurations/run.cmake")
 
 add_test(NAME package_names COMMAND "${CMAKE_COMMAND}"
   -P "${CMAKE_CURRENT_LIST_DIR}/unit/test_package_names.cmake")

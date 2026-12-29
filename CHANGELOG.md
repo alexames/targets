@@ -165,8 +165,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - With Visual Studio and Ninja Multi-Config, `ctest -C <configuration>` runs the test cases of that
   configuration. It used to take the list of the one that was built last.
 - `cpp_test(ARGS)` and `targets_test(COMMAND)` take arguments with semicolons, empty ones, and words such as
-  `COMMAND`. For Google Test, the first two need CMake 3.31.
-- `INCLUDES` takes generator expressions with several folders.
+  `COMMAND`. For Google Test, the first two need CMake 3.31. A list in quotes, as in `ARGS "${arguments}"`,
+  is therefore one argument. Leave out the quotes to pass each entry by itself.
+- `INCLUDES`, `PRECOMPILE_HEADERS` and `DEPENDENCIES` take generator expressions with several entries, such
+  as `"$<$<CONFIG:Debug>:Core;Tracing>"`.
 - Builds with Make and Visual Studio no longer copy the `DATA` of a target twice at the same time.
 - Cache variables with common names, such as `name`, no longer get into the results of the rules.
 - A library whose only `PRIVATE` files are not for the compiler, such as a `.natvis` file, configures.

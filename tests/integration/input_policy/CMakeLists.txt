@@ -58,6 +58,12 @@ put(pch_rogue.cpp "int precompiled_rogue;")
 cpp_library(TARGET Precompiled ${dirs} SOURCES PRIVATE pch.cpp PRECOMPILE_HEADERS "${root}/pch.h" <string>)
 cpp_library(TARGET PrecompiledRogue ${dirs} SOURCES PRIVATE pch_rogue.cpp
   PRECOMPILE_HEADERS "${root}/pch_rogue.h")
+# One condition can have several headers. The C file gets none of them.
+put(pch_more.h "#pragma once|struct More {};")
+put(pch_more.cpp "std::string more; More most;")
+put(pch.c "int no_class;")
+cpp_library(TARGET PrecompiledIf ${dirs} SOURCES PRIVATE pch_more.cpp pch.c
+  PRECOMPILE_HEADERS "$<$<COMPILE_LANGUAGE:CXX>:${root}/pch.h;<string$<ANGLE-R>;${root}/pch_more.h>")
 
 # Another platform's header and dependency are declared, but no compile here may use them.
 put(platform/here.h "#pragma once")
@@ -69,7 +75,8 @@ set(elsewhere LINUX)
 if(here STREQUAL "LINUX")
   set(elsewhere WINDOWS)
 endif()
-set(sources ${here} here.h ${elsewhere} elsewhere.h)
+set(sources ${here} here.h ${elsewhere} elsewhere.h $<TARGET_OBJECTS:OnlyThere>
+  $<TARGET_PROPERTY:OnlyThere,SOURCE_DIR>/only.h)
 cpp_library(TARGET Platform SOURCE_DIR "${root}/platform" SOURCES PRIVATE use.cpp ${sources}
   DEPENDENCIES PRIVATE ${elsewhere} Leaf)
 cpp_library(TARGET PlatformCompiled SOURCE_DIR "${root}/platform" SOURCES PRIVATE compile.cpp ${sources}
@@ -145,6 +152,9 @@ put(one.cpp "#include <one.h>")
 add_library(several INTERFACE)
 target_include_directories(several INTERFACE "$<BUILD_INTERFACE:${root}/several/one;${root}/several/two>")
 cpp_library(TARGET Several ${dirs} SOURCES PRIVATE several.cpp DEPENDENCIES PRIVATE several)
+put(together.cpp "#include <leaf.h>|#include <middle.h>|#include <one.h>")
+cpp_library(TARGET Together ${dirs} SOURCES PRIVATE together.cpp
+  DEPENDENCIES PRIVATE "$<$<NOT:$<CONFIG:Debug>>:Leaf;Middle;several>")
 cpp_library(TARGET ByInclude ${dirs} SOURCES PRIVATE one.cpp INCLUDES PRIVATE "$<1:${root}/several/one>")
 cpp_library(TARGET ByOption ${dirs} SOURCES PRIVATE one.cpp COPTS PRIVATE "-I${root}/several/one")
 
@@ -217,8 +227,8 @@ endfunction()
 cmake_language(DEFER CALL put_off_again)
 
 add_custom_target(Passing)
-add_dependencies(Passing Good Native Dual Precompiled Platform Plain ByKeyword ByExpression ByFolder New Clock
-  Several Program NativeSources Raw ${newer} UsesUnchecked Package Made MovedLabel MovedExpression
+add_dependencies(Passing Good Native Dual Precompiled PrecompiledIf Platform Plain ByKeyword ByExpression ByFolder
+  New Clock Several Together Program NativeSources Raw ${newer} UsesUnchecked Package Made MovedLabel MovedExpression
   MovedNative)
 add_custom_target(Failing)
 add_dependencies(Failing Transitive Rogue Macro Escape PublicLeak WrongScope Neighbor

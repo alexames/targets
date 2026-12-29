@@ -114,6 +114,10 @@ elseif(SCENARIO STREQUAL "labels")
   cpp_test(TARGET LabelsTest SOURCE_DIR "${CMAKE_CURRENT_BINARY_DIR}" SOURCES "${_src}"
     LABELS unit fast)
   _expect_props_file(LabelsTest "LABELS \"unit;fast\"")
+  # A list in quotes is the same. CTest would warn about a backslash.
+  cpp_test(TARGET QuotedTest SOURCE_DIR "${CMAKE_CURRENT_BINARY_DIR}" SOURCES "${_src}"
+    LABELS "unit;fast")
+  _expect_props_file(QuotedTest "LABELS \"unit;fast\"")
   message(FATAL_ERROR "LABELS_OK")
 
 elseif(SCENARIO STREQUAL "args")

@@ -1,0 +1,1 @@
+file(WRITE "${CMAKE_ARGV5}" "${CMAKE_ARGV4}")

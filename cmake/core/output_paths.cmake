@@ -49,6 +49,19 @@ function(_targets_glob_path out path)
   set(${out} "${path}" PARENT_SCOPE)
 endfunction()
 
+# Report what ends the names of the files that tell the build what a rule has made. The configurations
+# of Visual Studio and Ninja Multi-Config each have their own. With another generator, they follow each
+# other in the same place, and so do these files. Otherwise, a build that goes back to a configuration
+# would take what another one has made since for its own.
+function(_targets_config_suffix OUT_VAR)
+  _targets_property(several GLOBAL PROPERTY GENERATOR_IS_MULTI_CONFIG)
+  set(suffix "")
+  if(several)
+    set(suffix "-$<CONFIG>")
+  endif()
+  set(${OUT_VAR} "${suffix}" PARENT_SCOPE)
+endfunction()
+
 # Report whether the custom commands of this directory can have a DEPFILE. For a directory with a space
 # in its name, CMake 3.20 writes a Makefile that has no rule for the file.
 function(_targets_takes_depfile OUT_VAR)

@@ -30,6 +30,37 @@ function(_targets_known_compiler out)
   set(${out} "${values}" PARENT_SCOPE)
 endfunction()
 
+# Report ARGN as a list that has each generator expression in one piece. CMake takes an unquoted
+# $<$<CONFIG:Debug>:a;b>, which stands for two entries, for the end of one entry and the start of another.
+function(_targets_whole_expressions out)
+  set(${out} "${ARGN}" PARENT_SCOPE)
+  if(NOT "${ARGN}" MATCHES "[$]<.*;")
+    return()
+  endif()
+  set(entries "")
+  set(separator "")
+  set(depth 0)
+  foreach(piece IN LISTS ARGN)
+    string(REPLACE ";" "\\;" escaped "${piece}")
+    string(APPEND entries "${separator}${escaped}")
+    # Outside of an expression, these signs mean nothing, as in <vector>.
+    if(depth GREATER 0 OR piece MATCHES "[$]<")
+      string(REGEX MATCHALL "[$]<" opened "${piece}")
+      string(REGEX MATCHALL ">" closed "${piece}")
+      list(LENGTH opened opened)
+      list(LENGTH closed closed)
+      math(EXPR depth "${depth} + ${opened} - ${closed}")
+    endif()
+    set(separator ";")
+    if(depth GREATER 0)
+      set(separator "\\;")
+    else()
+      set(depth 0)
+    endif()
+  endforeach()
+  set(${out} "${entries}" PARENT_SCOPE)
+endfunction()
+
 # Report text without its generator expressions. What a package has no use for is gone: what only a
 # build sees, as in $<BUILD_INTERFACE:...>, and what a condition rules out. A question mark is in
 # front of what depends on a condition that is not decided yet, such as that of a configuration. A

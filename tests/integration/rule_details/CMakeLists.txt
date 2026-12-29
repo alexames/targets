@@ -1,6 +1,9 @@
 # Details of the C++ rules. run.cmake builds, tests and installs this.
 cmake_minimum_required(VERSION 3.20)
 project(Details LANGUAGES C CXX)
+if(CMAKE_CONFIGURATION_TYPES)
+  set(CMAKE_CONFIGURATION_TYPES Debug Release)
+endif()
 include("${repo}/cmake/Targets.cmake")
 targets_configure(SOURCE_ROOT . HEADER_DIR . TESTING TEST_FRAMEWORK none)
 
@@ -45,20 +48,27 @@ cpp_test(TARGET Arguments SOURCES arguments.cpp WORKING_DIRECTORY data
 foreach(word one two)
   cpp_test(TARGET Reads_${word} SOURCES reads.cpp DATA ${word}/word.txt ARGS ${word} LABELS 0)
 endforeach()
-get_property(labels TEST Reads_one PROPERTY LABELS)
-if(NOT "${labels}" STREQUAL "0")
-  message(SEND_ERROR "Reads_one has the labels '${labels}'")
-endif()
+cpp_test(TARGET Labels SOURCES empty_main.cpp LABELS "fast;small")
+foreach(pair "Reads_one=0" "Labels=fast;small")
+  string(REGEX MATCH "^[^=]*" test "${pair}")
+  get_property(labels TEST ${test} PROPERTY LABELS)
+  if(NOT "${test}=${labels}" STREQUAL "${pair}")
+    message(SEND_ERROR "${test} has the labels '${labels}'")
+  endif()
+endforeach()
 
 # A project can write its own install rules for a library with the folder of its headers.
 cpp_library(TARGET Exported HEADER_DIR include SOURCES PUBLIC exported/exported.h
-  INCLUDES PUBLIC include/ $<INSTALL_INTERFACE:include>)
+  INCLUDES PUBLIC include/ $<INSTALL_INTERFACE:include;include/exported>)
 install(TARGETS Exported EXPORT OwnTargets)
 install(EXPORT OwnTargets DESTINATION lib/cmake/Own)
 
-# One expression can have several folders.
-cpp_test(TARGET Folders SOURCES folders.cpp DEPENDENCIES Exported
-  INCLUDES "$<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include/exported;${CMAKE_CURRENT_SOURCE_DIR}/data>")
+# One expression can have several folders, or be a part of one.
+cpp_library(TARGET Kinds SOURCES PUBLIC kinds/$<CONFIG>/kind.h PRIVATE part.cpp
+  INCLUDES PUBLIC data kinds/$<CONFIG> data "$<$<CONFIG:Debug>:data;include;marked>"
+    "$<$<NOT:$<CONFIG:Debug>>:${CMAKE_CURRENT_SOURCE_DIR}/data;include/more>")
+cpp_test(TARGET Folders SOURCES folders.cpp DEPENDENCIES Exported Kinds INCLUDES $<1:data>
+  "$<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include/exported;${CMAKE_CURRENT_SOURCE_DIR}/data>")
 
 # ml64 knows few of the options that cl gets.
 if(CMAKE_CXX_COMPILER_ID STREQUAL "MSVC" AND CMAKE_CXX_COMPILER_ARCHITECTURE_ID STREQUAL "x64")
@@ -114,6 +124,10 @@ expect(Plain COMPILE_OPTIONS "")
 foreach(key WERROR LTO POSITION_INDEPENDENT_CODE WARNINGS)
   unset(TARGETS_DEFAULT_${key})
 endforeach()
+set(here "${CMAKE_CURRENT_SOURCE_DIR}")
+expect(Kinds INTERFACE_INCLUDE_DIRECTORIES "$<BUILD_INTERFACE:${here}>;${here}/data;${here}/kinds/$<CONFIG>;\
+$<$<CONFIG:Debug>:${here}/data;${here}/include;${here}/marked>;\
+$<$<NOT:$<CONFIG:Debug>>:${here}/data;${here}/include/more>")
 
 # What a target uses, and does not hand on
 cpp_library(TARGET User SOURCES PRIVATE part.cpp DEPENDENCIES PUBLIC Exported PRIVATE Compiler
@@ -137,9 +151,13 @@ if(NOT TARGET Details::Outside)
   message(SEND_ERROR "Outside has another label")
 endif()
 
-# Targets can have odd names, too.
+# Targets can have odd names, too, also that of the project, and a later call can declare them.
 add_library(EXPORTS INTERFACE)
-cpp_library(TARGET N SOURCES PRIVATE part.cpp DEPENDENCIES PRIVATE EXPORTS)
+cpp_library(TARGET N SOURCES PRIVATE part.cpp DEPENDENCIES PRIVATE EXPORTS Details)
+cpp_library(TARGET Details SOURCES PRIVATE part.cpp)
+# Labels in one expression
+cpp_library(TARGET Both SOURCES PRIVATE part.cpp
+  DEPENDENCIES PRIVATE "$<$<CONFIG:Debug>:Details::Exported;Details::Compiler>")
 
 # Third-party targets in a folder of an IDE
 add_library(Foreign INTERFACE)
@@ -157,6 +175,14 @@ targets_test(NAME clean_up COMMAND "${CMAKE_COMMAND}" -E rm "in data.txt" WORKIN
   FIXTURES_CLEANUP Data)
 targets_test(NAME fails COMMAND "${CMAKE_COMMAND}" -E false EXPECTED_FAILURE RUN_SERIAL
   DEPENDENCIES Details::nested::Nested)  # The test in there does not have to fail.
+# These wait for a directory that the project adds later by itself.
+targets_test(NAME waits COMMAND "${CMAKE_COMMAND}" -E true
+  DEPENDENCIES Details::later::Later Details::later::LaterRule Details::Exported)
+set(TARGETS_LEGACY_KEYWORDS OFF)
+targets_codegen(TARGET Waits TOOL "${CMAKE_COMMAND}" OUTPUTS waits.txt
+  ARGUMENTS -E touch "${CMAKE_CURRENT_BINARY_DIR}/waits.txt" DEPENDENCIES Details::later::Later)
+unset(TARGETS_LEGACY_KEYWORDS)
+add_subdirectory(later)
 targets_test(NAME skipped COMMAND "${CMAKE_COMMAND}" -P "${CMAKE_CURRENT_SOURCE_DIR}/missing.cmake"
   SKIP_RETURN_CODE 1)
 targets_test(NAME environment COMMAND "${CMAKE_COMMAND}" -P "${CMAKE_CURRENT_SOURCE_DIR}/check.cmake"

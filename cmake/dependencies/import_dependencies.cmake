@@ -2,6 +2,7 @@
 # add_subdirectory() that directory on demand, with circular-import detection.
 
 include_guard(GLOBAL)
+include("${CMAKE_CURRENT_LIST_DIR}/../core/expressions.cmake")
 include("${CMAKE_CURRENT_LIST_DIR}/../core/output_paths.cmake")
 include("${CMAKE_CURRENT_LIST_DIR}/../core/properties.cmake")
 
@@ -134,15 +135,18 @@ endfunction()
 # FATAL_ERROR when a matching label's subdirectory is imported and the target still does not
 # exist.
 function(import_dependencies target dependencies)
-  foreach(dependency ${dependencies})
-    if("${dependency}" MATCHES "^//([^:]+):([^:/]+)$")
+  _targets_whole_expressions(dependencies ${dependencies})
+  foreach(dependency IN LISTS dependencies)
+    if("${dependency}" MATCHES "[$]<")
+      continue()
+    elseif("${dependency}" MATCHES "^//([^:]+):([^:/]+)$")
       string(REPLACE "/" "::" folders "${CMAKE_MATCH_1}")
       message(FATAL_ERROR
         "Targets: '${target}' depends on ${dependency}, which is a label of Bazel. Here it is "
         "${PROJECT_NAME}::${folders}::${CMAKE_MATCH_2}, if ${CMAKE_MATCH_1} is a folder of SOURCE_ROOT.")
     endif()
     _targets_property(label GLOBAL PROPERTY "_targets_label_${dependency}")
-    if(NOT TARGET ${dependency} AND NOT label)
+    if("${dependency}" MATCHES "::" AND NOT TARGET ${dependency} AND NOT label)
       # "MyProject::Core::Math" -> ["MyProject", "Core", "Math"], of which the middle
       # components are the path and the last is the target name.
       string(REPLACE "::" ";" namespace_list "${dependency}")
