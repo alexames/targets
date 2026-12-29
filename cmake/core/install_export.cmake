@@ -422,6 +422,13 @@ function(_targets_install_item item role folder)
     return()
   endif()
   install(TARGETS "${item}" ${ARGN} ${collect} ${places})
+  if(EMSCRIPTEN AND kind STREQUAL "EXECUTABLE")
+    # CMake knows only the script or page of such a program. What it loads lies beside it.
+    foreach(ending js wasm data)
+      install(FILES "$<TARGET_FILE_DIR:${item}>/$<TARGET_FILE_BASE_NAME:${item}>.${ending}"
+        DESTINATION "${folder}" OPTIONAL)
+    endforeach()
+  endif()
   if(MSVC AND symbols AND loaded)
     install(FILES "$<TARGET_PDB_FILE:${item}>" DESTINATION "${folder}"
       COMPONENT "${symbols}" OPTIONAL)

@@ -172,6 +172,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   longer stops if several programs use the same DLL of another package.
 - `targets_package(DEPENDENCIES)` takes ranges of versions, such as `"fmt 10...<12 CONFIG"`.
 - Scripts in the `DIRECTORIES` of a package stay executable.
+- A package holds all files of an Emscripten program. It used to lack the `.wasm` file.
 - A library without public headers can be used from a package that has no `include` folder.
 - `LICENSE LICENSE` and `README README` work. The usage text for vcpkg is valid again and comes with every
   port, and the test suite builds the complete examples of the documentation (#170).

@@ -28,6 +28,16 @@ if(NOT rpath STREQUAL "")
   message(SEND_ERROR "Reader wants no INSTALL_RPATH, but has ${rpath}")
 endif()
 
+# Emscripten builds a script and a file with the code, and CMake knows only the script.
+function(package_script)
+  set(EMSCRIPTEN TRUE)
+  cpp_binary(TARGET Script SOURCES main.cpp)
+  add_custom_command(TARGET Script POST_BUILD
+    COMMAND "${CMAKE_COMMAND}" -E touch "$<TARGET_FILE_DIR:Script>/Script.wasm" VERBATIM)
+  targets_package(NAME Scripts BINARIES INTO scripts Script)
+endfunction()
+package_script()
+
 foreach(part headers two needs parts names embedding left_out cycle)
   add_subdirectory(${part})
 endforeach()

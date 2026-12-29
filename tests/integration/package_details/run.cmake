@@ -101,7 +101,7 @@ foreach(part all Runtime Development Tools Symbols)
   run("${CMAKE_COMMAND}" --install "${build}" --config RelWithDebInfo --prefix "${work}/${part}" ${component})
 endforeach()
 set(basic bin/Reader bin/Player bin/Common bin/Lonely bin/file.txt bin/folder/inside.txt tools/gluer
-  include/Plain.h
+  scripts/Script scripts/Script.wasm include/Plain.h
   share/Details/LICENSE share/Details/README share/Details/pages/page.txt share/Details/~drafts/draft.txt)
 set(glue "")
 if(CMAKE_VERSION VERSION_GREATER_EQUAL 3.21)

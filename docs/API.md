@@ -519,7 +519,7 @@ Every setting is optional. A switch stands alone, or takes `ON` or `OFF`.
 | --- | --- | --- |
 | `TESTING` | off | Enables CTest, and tests unless `-DBUILD_TESTING=OFF` is given. `OFF` leaves out the tests of this project, and of those that it embeds, in any case. `TESTING ${PROJECT_IS_TOP_LEVEL}` does that where another project embeds this one (from CMake 3.21 on). |
 | `TEST_FRAMEWORK` | `gtest` | |
-| `TEST_DISCOVERY` | that of CMake | When the cases of Google Test are listed. |
+| `TEST_DISCOVERY` | that of CMake | When the cases of Google Test are listed: `POST_BUILD` runs each program at the end of its build, `PRE_TEST` when `ctest` starts. Use `PRE_TEST` if you build for another system and have no `CROSSCOMPILING_EMULATOR`. |
 
 All lists accept [platform keywords](#platform-conditional-entries).
 
@@ -1067,7 +1067,7 @@ targets_package(
 | --- | --- |
 | `NAME` | The name for `find_package()`. It also replaces the first part of the labels: `MyProject::Audio::Mixer` in the package `Engine` is `Engine::Audio::Mixer`. Required. |
 | `LIBRARIES` | Libraries for other projects to link, with their `PUBLIC` headers. What consumers need to link them has to be in this list or in another package. CMake stops if something is missing. The headers of an `add_library()` belong under `FILES`, and a library with a `FILE_SET`, such as C++ modules, needs an `install(TARGETS)` of its own. |
-| `BINARIES` | Programs, with their `DATA` and the shared libraries of the build that they need. A shared library under `BINARIES` is a plugin: it comes without headers. Programs can also come from a package, such as `flatbuffers::flatc`. |
+| `BINARIES` | Programs, with their `DATA` and the shared libraries of the build that they need. A shared library under `BINARIES` is a plugin: it comes without headers. Programs can also come from a package, such as `flatbuffers::flatc`. One of Emscripten brings the files that its compiler writes beside it. |
 | `FILES`, `DIRECTORIES`, `PROGRAMS` | Anything else. `PROGRAMS` are files to run, such as shell scripts. The name of a [rule](GENERATED_FILES.md) stands for what it makes, which keeps its folders. A directory keeps its name. With a slash at the end, as in `Assets/`, only its contents are installed. A file that is called like an argument needs a path, as in `./LICENSE`. |
 | `INTO` | The folder of the package for the entries after it. At first it is `bin` for `BINARIES` and `PROGRAMS`, and `share/<NAME>` for `FILES` and `DIRECTORIES`. |
 | `EXCLUDE` | Files and folders to leave out of `DIRECTORIES`, such as `"*.psd"`. |
