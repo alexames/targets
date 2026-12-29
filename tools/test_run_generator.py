@@ -1000,15 +1000,20 @@ class Paths(unittest.TestCase):
             with self.subTest(text):
                 self.assertEqual(layout.restore(text, "/tmp/run"), expected)
 
+    # The next two must not look at the drives that they name. One could be on a network.
     @unittest.skipUnless(os.name == "nt", "Windows paths")
-    def test_build_at_the_root_of_a_drive(self):
-        layout = self.layout("C:/src", "S:/", directory="S:/")
-        self.assertEqual([layout.rewrite(text) for text in ("S:/a.txt", "-IS:/sub/b", "C:/src/c")],
+    @mock.patch("os.path.exists", return_value=False)
+    @mock.patch("os.path.isdir", return_value=False)
+    def test_build_at_the_root_of_a_drive(self, *_):
+        layout = self.layout("C:/src", "D:/", directory="D:/")
+        self.assertEqual([layout.rewrite(text) for text in ("D:/a.txt", "-ID:/sub/b", "C:/src/c")],
                          ["a.txt", "-Isub/b", "../src/c"])
-        self.assertEqual(layout.real("bin/a.txt"), "S:/a.txt")
+        self.assertEqual(layout.real("bin/a.txt"), "D:/a.txt")
 
     @unittest.skipUnless(os.name == "nt", "Windows paths")
-    def test_rewrite_on_windows(self):
+    @mock.patch("os.path.exists", return_value=False)
+    @mock.patch("os.path.isdir", return_value=False)
+    def test_rewrite_on_windows(self, *_):
         layout = self.layout("C:/My Src", "D:/build", outputs=["D:/build/sub/a b.h"], arguments=["C:/"])
         for text, expected in {
                 r"c:\my src\a": r"..\..\src\a", "/IC:/My Src/a": "/I../../src/a",

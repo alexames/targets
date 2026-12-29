@@ -89,8 +89,8 @@ check(SOURCE ${w}/p BUILD ${w}/p/build BASE ${w} FILES
   ${w}/p-deps/a.h=../../p-deps/a.h)
 unset(_targets_${w}/p/build_CACHE_BASE_DIR)
 if(CMAKE_HOST_WIN32)
-  check(SOURCE Q:/ BUILD Q:/b BASE Q:/ FILES Q:/a.cpp=./a.cpp Q:/src/a.cpp=./src/a.cpp Q:/b/a.h=a.h)
-  check(SOURCE Q:/ BUILD C:/w/b BASE Q:/ FILES Q:/src/a.cpp=./src/a.cpp C:/w/b/gen/a.h=gen/a.h)
+  check(SOURCE A:/ BUILD A:/b BASE A:/ FILES A:/a.cpp=./a.cpp A:/src/a.cpp=./src/a.cpp A:/b/a.h=a.h)
+  check(SOURCE A:/ BUILD C:/w/b BASE A:/ FILES A:/src/a.cpp=./src/a.cpp C:/w/b/gen/a.h=gen/a.h)
   check(SOURCE C:/w/p BUILD B:/ BASE C:/w/p FILES C:/w/p/src/a.cpp=./src/a.cpp B:/gen/a.h=gen/a.h)
 endif()
 
