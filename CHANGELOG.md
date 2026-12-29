@@ -71,6 +71,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A project that another one embeds leaves the parent's IDE folders and compiler cache alone.
 - The debugger of Visual Studio starts a program in its own folder, where its `DATA` is. `WORKING_DIRECTORY`
   selects another one.
+- A relative `WORKING_DIRECTORY` names a folder beside the `CMakeLists.txt`, if there is one of that name. It
+  used to mean the build directory in any case.
 - `cpp_test` warns when testing is not enabled at the end of a directory, since CTest would never run
   its tests.
 - A list can be empty in every rule, such as `DEPENDENCIES ${optional}`. The C++ rules used to warn about
@@ -113,9 +115,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   installed copy is in `share/targets/skills`, and no longer in `share/targets/claude`.
 - A dependency that is declared later in the same file, or not at all, has a message that says so.
 - Mistakes that went unnoticed stop CMake: a file under `DATA` that does not exist, a word in a list that
-  is almost the name of an argument, such as `DEPENDENCY`, a `SOURCE_ROOT` without a folder, and unknown
-  arguments of `find_targets()`.
-- `targets_import_all()` leaves out build directories, and directories that the project adds by itself.
+  is almost the name of an argument, such as `DEPENDENCY`, a `SOURCE_ROOT` without a folder, unknown
+  arguments of `find_targets()`, and a folder that this or `import_all()` cannot find.
+- `targets_import_all()` leaves out build directories, directories that the project adds by itself, and what
+  a project in a folder of its own has not added.
 - `cpp_test` warns if two programs have a Google Test case of the same name, because CTest gives both the
   settings of one.
 - `embed_binary` reads the files during the build instead of when CMake runs, so it notices edits.
@@ -144,13 +147,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - With Visual Studio and Ninja Multi-Config, `ctest -C <configuration>` runs the test cases of that
   configuration. It used to take the list of the one that was built last.
 - `cpp_test(ARGS)` and `targets_test(COMMAND)` take arguments with semicolons, empty ones, and words such as
-  `COMMAND`.
+  `COMMAND`. For Google Test, the first two need CMake 3.31.
+- `INCLUDES` takes generator expressions with several folders.
 - Builds with Make and Visual Studio no longer copy the `DATA` of a target twice at the same time.
 - Cache variables with common names, such as `name`, no longer get into the results of the rules.
 - A library whose only `PRIVATE` files are not for the compiler, such as a `.natvis` file, configures.
 - Libraries with nothing to compile build in deep folders on Windows. The path of their object used to
   repeat the one where Targets is installed, which could make it too long.
-- `SOURCES` accepts `$<TARGET_OBJECTS:...>`, and conditions around relative paths and around several files.
+- `SOURCES` accepts `$<TARGET_OBJECTS:...>`. Both `SOURCES` and `DATA` take conditions around relative paths
+  and around several files.
 - `PRECOMPILE_HEADERS_REUSE_FROM` works in Debug builds with MSVC. The rules used to fail there.
 - Builds keep working after an update has replaced the Python interpreter, for example with Homebrew.
 - `PROPERTIES` takes values that are empty or lists, such as `PROPERTIES PREFIX ""`. They used to be an

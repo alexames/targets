@@ -180,7 +180,8 @@ The arguments mean the same as for [`cpp_library()`](#cpp_library), with these d
 - For a plugin that the program loads, or another program that it starts, write
   `DATA $<TARGET_FILE:Plugin>`.
 - `WORKING_DIRECTORY` and `COMMAND_ARGUMENTS` are for the debugger of Visual Studio. The default is the
-  folder of the program, as in other IDEs. The arguments are one text: `"--level 3"`.
+  folder of the program, as in other IDEs. A relative path starts at the `CMakeLists.txt`. The arguments are
+  one text: `"--level 3"`.
 
 On Windows, the DLLs that a program needs are [copied beside it](#shared-libraries-on-windows).
 
@@ -222,7 +223,7 @@ A test is a program that CTest runs: `ctest --test-dir build -C Release`, or
 | `SIZE` | How long the test may take: `small` 60 seconds, `medium` 5 minutes, `large` 15 minutes, `enormous` an hour. |
 | `TIMEOUT` | The same in seconds. |
 | `LABELS` | Labels for `ctest -L`. |
-| `ARGS` | The command line for CTest. |
+| `ARGS` | The command line for CTest. For Google Test, empty arguments and those with a semicolon need CMake 3.31. |
 | `ALLOW_NO_TESTS` | A program without a single Google Test case fails, unless you allow it. |
 | `WORKING_DIRECTORY` | Default: a folder of its own that holds the program and its `DATA`. A relative path names a folder beside the `CMakeLists.txt`, or else one in the build directory, which is also what `.` stands for. |
 

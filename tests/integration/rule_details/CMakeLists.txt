@@ -4,12 +4,15 @@ project(Details LANGUAGES C CXX)
 include("${repo}/cmake/Targets.cmake")
 targets_configure(SOURCE_ROOT . HEADER_DIR . TESTING TEST_FRAMEWORK none)
 
-# DATA can depend on the configuration, and name what other targets build.
+# DATA can depend on the configuration, and name what other targets build. Where a condition leaves
+# nothing, there is nothing to copy. A file can have a name that is almost a keyword.
+add_subdirectory(hidden)
 cpp_library(TARGET Plugin SHARED SOURCES PRIVATE plugin.cpp)
 cpp_binary(TARGET Helper SOURCES empty_main.cpp)
-cpp_binary(TARGET Host INSTALL SOURCES empty_main.cpp
-  DATA $<$<CONFIG:Debug>:data/debug.txt> $<$<NOT:$<CONFIG:Debug>>:data/release.txt>
+cpp_binary(TARGET Host INSTALL SOURCES empty_main.cpp DEPENDENCIES Found
+  DATA $<$<CONFIG:Debug>:data/$<LOWER_CASE:$<CONFIG>>.txt> $<IF:$<CONFIG:Debug>,,data/release.txt> SOURCE
     $<TARGET_FILE:Details::Plugin> $<TARGET_FILE:Helper> $<$<CONFIG:Debug>:$<TARGET_FILE:Plugin>>
+    $<$<TARGET_EXISTS:Nowhere>:$<TARGET_FILE:Nowhere>>
   PROPERTIES RUNTIME_OUTPUT_DIRECTORY "$<1:${PROJECT_BINARY_DIR}/host>")
 targets_resources(TARGET Host DESTINATION more FILES $<IF:$<CONFIG:Debug>,data/debug.txt,data/more.txt>
   DIRECTORIES $<$<NOT:$<CONFIG:Debug>>:data/folder>)
@@ -36,13 +39,17 @@ cpp_test(TARGET CompilerTest SOURCES compiler_test.cpp DEPENDENCIES Compiler
 
 # A program gets its arguments as they are, and works in a folder of the project.
 cpp_test(TARGET Arguments SOURCES arguments.cpp WORKING_DIRECTORY data
-  ARGS COMMAND "" "a;b" NAME LITERAL WINDOWS LABELS details)
+  ARGS COMMAND "" "a;b" NAME LITERAL WINDOWS LABELS details SANITIZER LITERAL)
 
 # A project can write its own install rules for a library with the folder of its headers.
 cpp_library(TARGET Exported HEADER_DIR include SOURCES PUBLIC exported/exported.h
   INCLUDES PUBLIC include/ $<INSTALL_INTERFACE:include>)
 install(TARGETS Exported EXPORT OwnTargets)
 install(EXPORT OwnTargets DESTINATION lib/cmake/Own)
+
+# One expression can have several folders.
+cpp_test(TARGET Folders SOURCES folders.cpp DEPENDENCIES Exported
+  INCLUDES "$<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include/exported;${CMAKE_CURRENT_SOURCE_DIR}/data>")
 
 # ml64 knows few of the options that cl gets.
 if(CMAKE_CXX_COMPILER_ID STREQUAL "MSVC" AND CMAKE_CXX_COMPILER_ARCHITECTURE_ID STREQUAL "x64")
@@ -61,6 +68,7 @@ cpp_binary(TARGET Settings SOURCES empty_main.cpp part.cpp COMMAND_ARGUMENTS "--
   COPTS $<0:-no-such-option> LINKOPTS $<0:-no-such-option> COMPILE_FEATURES cxx_std_20 WERROR LTO
   UNITY_BUILD UNITY_BUILD_BATCH_SIZE 4 NAMESPACE_ROOT ..)
 expect(Settings VS_DEBUGGER_COMMAND_ARGUMENTS "--first second")
+expect(Arguments VS_DEBUGGER_WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/data")
 expect(Settings COMPILE_FEATURES cxx_std_20)
 expect(Settings LINK_OPTIONS $<0:-no-such-option>)
 expect(Settings UNITY_BUILD ON)
@@ -102,6 +110,17 @@ foreach(pair "PUBLIC;Exported" "PRIVATE;Compiler" ";Exported;Compiler")
   endif()
 endforeach()
 
+# A directory outside of NAMESPACE_ROOT adds nothing to the label, so any name will do.
+add_subdirectory("unit tests")
+expect(Outside FOLDER Details)
+if(NOT TARGET Details::Outside)
+  message(SEND_ERROR "Outside has another label")
+endif()
+
+# Targets can have odd names, too.
+add_library(EXPORTS INTERFACE)
+cpp_library(TARGET N SOURCES PRIVATE part.cpp DEPENDENCIES PRIVATE EXPORTS)
+
 # Third-party targets in a folder of an IDE
 add_library(Foreign INTERFACE)
 add_library(Foreign::Foreign ALIAS Foreign)
@@ -116,7 +135,8 @@ targets_test(NAME use COMMAND "${CMAKE_COMMAND}" -E compare_files "in data.txt" 
   WORKING_DIRECTORY . FIXTURES_REQUIRED Data DEPENDENCIES Written RESOURCE_LOCK data)
 targets_test(NAME clean_up COMMAND "${CMAKE_COMMAND}" -E rm "in data.txt" WORKING_DIRECTORY .
   FIXTURES_CLEANUP Data)
-targets_test(NAME fails COMMAND "${CMAKE_COMMAND}" -E false EXPECTED_FAILURE RUN_SERIAL)
+targets_test(NAME fails COMMAND "${CMAKE_COMMAND}" -E false EXPECTED_FAILURE RUN_SERIAL
+  DEPENDENCIES Details::nested::Nested)  # The test in there does not have to fail.
 targets_test(NAME skipped COMMAND "${CMAKE_COMMAND}" -P "${CMAKE_CURRENT_SOURCE_DIR}/missing.cmake"
   SKIP_RETURN_CODE 1)
 targets_test(NAME environment COMMAND "${CMAKE_COMMAND}" -P "${CMAKE_CURRENT_SOURCE_DIR}/check.cmake"
@@ -130,8 +150,9 @@ if(NOT TARGET Marked OR TARGET Unmarked)
 endif()
 
 # Everything below is a build tree, plain CMake, or a rule. targets_import_all() has to know them.
+add_subdirectory(embedded)
 targets_import_all()
 targets_get_targets(OUTPUT items)
-if(NOT "Imported" IN_LIST items OR NOT TARGET NativeInner)
+if(NOT "Imported" IN_LIST items OR NOT TARGET NativeInner OR NOT TARGET Embedded::Part::Part)
   message(SEND_ERROR "targets_import_all() found only ${items}")
 endif()

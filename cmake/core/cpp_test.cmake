@@ -6,6 +6,11 @@ include_guard(GLOBAL)
 get_filename_component(_TARGETS_CORE_DIR "${CMAKE_CURRENT_LIST_FILE}" PATH)
 include("${_TARGETS_CORE_DIR}/cpp_target.cmake")
 
+# Tests keep their empty arguments.
+if(POLICY CMP0178)
+  cmake_policy(SET CMP0178 NEW)
+endif()
+
 # Find a provisioned Google Test package on the first use.
 function(_targets_acquire_gtest)
   _targets_property(_targets_gtest_acquired GLOBAL PROPERTY _TARGETS_GTEST_ACQUIRED)
@@ -66,32 +71,56 @@ function(_targets_acquire_gtest)
   set_property(GLOBAL PROPERTY _TARGETS_GTEST_ACQUIRED TRUE)
 endfunction()
 
-# Call gtest_discover_tests() with the script that _targets_acquire_gtest() found for it.
-function(_targets_discover_gtest target)
+# Call gtest_discover_tests() with the script that _targets_acquire_gtest() found for it. The tests run
+# in folder, with the arguments args_ARGS of the caller.
+function(_targets_discover_gtest target folder)
   _targets_property(_GOOGLETEST_DISCOVER_TESTS_SCRIPT GLOBAL PROPERTY _targets_gtest_script)
   if(CMAKE_VERSION VERSION_EQUAL 3.31.0)
     set(CMAKE_ROOT "${CMAKE_BINARY_DIR}/_targets/cmake")
   endif()
-  gtest_discover_tests("${target}" ${ARGN})
+  if(CMAKE_VERSION VERSION_LESS 3.31 AND "${args_ARGS}" MATCHES "^;|;;|;$|[\\];")
+    message(WARNING
+      "cpp_test: '${target}' has ARGS with an empty argument or a semicolon. For Google Test, that "
+      "needs CMake 3.31. This version drops empty arguments and splits the others.")
+  endif()
+  # In this way, an argument can be empty, or a keyword of gtest_discover_tests().
+  set(arguments "")
+  foreach(word IN LISTS args_ARGS)
+    if("${word}" MATCHES "^[A-Z_]+$")
+      set(word "$<1:${word}>")
+    endif()
+    string(APPEND arguments " [==[${word}]==]")
+  endforeach()
+  if(NOT "${arguments}" STREQUAL "")
+    string(PREPEND arguments " EXTRA_ARGS")
+  endif()
+  if(CMAKE_GENERATOR MATCHES "Visual Studio" AND "${args_ARGS}" MATCHES "[\\];")
+    # A semicolon would break the command that asks the program for its tests after the build.
+    set(arguments " DISCOVERY_MODE PRE_TEST${arguments}")
+  endif()
+  cmake_language(EVAL CODE "gtest_discover_tests([==[${target}]==] TEST_LIST [==[${target}_TESTS]==]
+    WORKING_DIRECTORY [==[${folder}]==]${arguments})")
 
   # Up to CMake 4.4, every build writes the same list of tests, whatever its configuration is, so
-  # that ctest -C Debug runs the program that was built last. Give each configuration its list.
+  # that ctest -C Debug runs the program that was built last. Give each configuration its list. With
+  # CMAKE_CROSS_CONFIGS, several write it at the same time, which leaves nothing to rely on.
   _targets_property(several GLOBAL PROPERTY GENERATOR_IS_MULTI_CONFIG)
   _targets_property(files DIRECTORY PROPERTY TEST_INCLUDE_FILES)
   list(POP_BACK files file)
-  if(NOT several OR NOT EXISTS "${file}")
+  if(NOT several OR NOT "${CMAKE_CROSS_CONFIGS}" STREQUAL "" OR NOT EXISTS "${file}")
     return()
   endif()
   file(READ "${file}" text)
   if(text MATCHES "^if[(]EXISTS \"([^\"$]+_tests)[.]cmake\"[)]")
     set(tests "${CMAKE_MATCH_1}")
     add_custom_command(TARGET "${target}" POST_BUILD
-      COMMAND "${CMAKE_COMMAND}" -E copy "${tests}.cmake" "${tests}-$<CONFIG>.cmake"
-      BYPRODUCTS "${tests}-$<CONFIG>.cmake" VERBATIM)
+      COMMAND "${CMAKE_COMMAND}" -E copy "${tests}.cmake" "${tests}-$<LOWER_CASE:$<CONFIG>>.cmake"
+      BYPRODUCTS "${tests}-$<LOWER_CASE:$<CONFIG>>.cmake" VERBATIM)
     string(REPLACE "\"${tests}.cmake\"" "\"\${tests}\"" text "${text}")
     file(WRITE "${file}"
-      "set(tests \"${tests}-\${CTEST_CONFIGURATION_TYPE}.cmake\")\n"
-      "if(\"\${CTEST_CONFIGURATION_TYPE}\" STREQUAL \"\")\n"
+      "string(TOLOWER \"\${CTEST_CONFIGURATION_TYPE}\" configuration)\n"
+      "set(tests \"${tests}-\${configuration}.cmake\")\n"
+      "if(\"\${configuration}\" STREQUAL \"\")\n"
       "  set(tests \"${tests}.cmake\")\n"
       "endif()\n${text}")
   endif()
@@ -223,7 +252,7 @@ function(cpp_test)
   # Explicit working directories are treated as declared inputs.
   set(workdir "$<TARGET_FILE_DIR:${args_TARGET}>")
   if(DEFINED args_WORKING_DIRECTORY)
-    _targets_test_folder(workdir "${args_WORKING_DIRECTORY}")
+    _targets_working_folder(workdir "${args_WORKING_DIRECTORY}")
   endif()
   set_property(TARGET "${args_TARGET}" PROPERTY TARGETS_TEST_WORKING_DIRECTORY "${workdir}")
   if(NOT DEFINED args_FRAMEWORK)
@@ -265,6 +294,7 @@ function(cpp_test)
         "cpp_test: '${args_TARGET}' has the FRAMEWORK ${args_FRAMEWORK}. Use one of: gtest, catch2, "
         "doctest, none.")
     endif()
+    _targets_new_test()
     set(t_NAME "${args_TARGET}")
     set(t_COMMAND "${args_TARGET}")
     if(NOT "${args_ARGS}" STREQUAL "")
@@ -281,13 +311,7 @@ function(cpp_test)
     return()
   endif()
 
-  # EXTRA_ARGS are the arguments when CTest runs the program. COMMAND_ARGUMENTS is something else:
-  # what the debugger of Visual Studio passes on F5.
-  set(_discover_args TEST_LIST "${args_TARGET}_TESTS" WORKING_DIRECTORY "${workdir}")
-  if(args_ARGS)
-    list(APPEND _discover_args EXTRA_ARGS ${args_ARGS})
-  endif()
-  _targets_discover_gtest("${args_TARGET}" ${_discover_args})
+  _targets_discover_gtest("${args_TARGET}" "${workdir}")
 
   # The rest is up to a file that CTest reads after the list of the tests, because the build makes
   # this list. gtest_discover_tests(PROPERTIES) would keep only the first of several LABELS.

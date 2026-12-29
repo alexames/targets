@@ -8,8 +8,8 @@ The first line of <name>.txt is the folder of the target. Each of the others is 
 "directory", a source and a destination, separated by tabs. "any" stands for the files and
 directories that a generator expression names, if there are any, and for the folder to put them in.
 The lists of all targets are in <build directory>/_targets/<some folder>. <name>.record beside the
-list remembers the size and time of both files for every copy, so a run without a change reads no
-contents. <depfile> names every source, directory and copy for the build system.
+list remembers the source and the size and time of both files for every copy, so a run without a change
+reads no contents. <depfile> names every source, directory and copy for the build system.
 
 The second form is for lists that the project no longer has. The third one only copies files into
 a folder. Programs in one folder can do that with the same DLL at the same time.
@@ -82,6 +82,11 @@ def identity(status):
     return status and f"{status.st_size} {status.st_mtime_ns}"
 
 
+def origin(status, path):
+    """The same for a source, with its path. Another file can have the same size and time."""
+    return f"{identity(status)} {unix(path)}"
+
+
 def number(status):
     """What tells a file from all others, whatever the path that leads to it."""
     return (status.st_dev, status.st_ino) if status and status.st_ino else None
@@ -116,12 +121,13 @@ def walk(source, dest, build):
 
 def patiently(action, *arguments, tries=40):
     """Windows refuses to replace or delete a file that somebody else reads at the moment. And
-    another target can delete a folder that it has emptied just before this one uses it."""
+    another target can delete a folder that it has emptied just before this one uses it, or still
+    have a file in its place."""
     while True:
         tries -= 1
         try:
             return action(*arguments)
-        except (PermissionError, FileNotFoundError):
+        except (PermissionError, FileNotFoundError, FileExistsError, NotADirectoryError):
             if not tries:
                 raise
             time.sleep(0.05)
@@ -197,6 +203,9 @@ class Stage:
         """Map each copy to its source, and list everything that the copies are made from."""
         wanted, places, inputs = {}, {}, []
         for kind, source, dest in self.entries:
+            if kind == "file" and not source.startswith(self.build + "/"):
+                # Its time tells that an older file has taken the place of this one.
+                inputs.append(os.path.dirname(source))
             for path, target in walk(source, dest, self.build) if kind == "directory" else [(source, dest)]:
                 inputs.append(path)
                 if target is None:
@@ -217,6 +226,8 @@ class Stage:
         for target in stale:
             status = look(target)
             if (status is None or number(status) in sources
+                    # Another target was faster, and has a folder in its place now.
+                    or stat.S_ISDIR(status.st_mode)
                     or not target.startswith(self.build + "/")
                     # What something else has changed since is not this script's to remove.
                     or identity(status) != self.record[target][1] and target not in folders
@@ -246,14 +257,14 @@ class Stage:
                 source, copied = states[path], look(target)
                 if number(copied) and number(copied) == number(source):
                     continue  # It is where it should be, and no copy.
-                both = identity(source), identity(copied)
+                both = origin(source, path), identity(copied)
                 if copied is None or self.record.get(target) != both:
                     if copied is None:
                         patiently(copy, path, target, private)
                     elif not patiently(filecmp.cmp, path, target, False):
                         self.check(path, target, copied)
                         patiently(copy, path, target, private)
-                    both = identity(look(path)), identity(look(target))
+                    both = origin(look(path), path), identity(look(target))
                 result[target] = both
         except BaseException:
             # The next run may have to remove what this one has copied.

@@ -39,19 +39,19 @@ endfunction()
 
 # Stop at an entry of a list that is almost a keyword. CMake takes a misspelled keyword for one
 # more entry of the list before it. ARGN has the keywords of the lists. In some of them, any word
-# can be right. A macro can have such a name, so that is only a warning. Stop at a LITERAL without a
-# word behind it, too.
+# can be right. A macro can have such a name, so that is only a warning. So can a target, a file or a
+# folder. Stop at a LITERAL without a word behind it, too.
 function(_targets_check_spelling rule prefix keywords)
   _targets_plain_words(plain "${keywords}")
   foreach(key IN LISTS ARGN)
     if("${${prefix}_${key}}" MATCHES "(^|;)LITERAL$" AND NOT "${${prefix}_${key}}" MATCHES "LITERAL;LITERAL$"
-       AND NOT key MATCHES "^(PROPERTIES|ARGUMENTS|ARGS|COMMAND)$")
+       AND NOT key MATCHES "^(PROPERTIES|ARGUMENTS|ARGS|COMMAND|LABELS)$")
       message(FATAL_ERROR
         "${rule}: LITERAL is the last word of the list ${key}. It marks the word after it as a plain "
         "one that is no platform. For the word LITERAL itself, write LITERAL LITERAL.")
     endif()
     if(NOT "${${prefix}_${key}}" MATCHES "(^|;)[A-Z][A-Z_]+(;|$)"
-       OR key MATCHES "^(PROPERTIES|ARGUMENTS|ARGS|COMMAND|ENVIRONMENT)$")
+       OR key MATCHES "^(PROPERTIES|ARGUMENTS|ARGS|COMMAND|LABELS|ENVIRONMENT)$")
       continue()
     endif()
     set(previous "")
@@ -59,12 +59,21 @@ function(_targets_check_spelling rule prefix keywords)
       _targets_plain_words(short "${word}")
       list(FIND plain "${short}" index)
       if(word MATCHES "^[A-Z][A-Z_]+$" AND NOT index EQUAL -1 AND NOT previous STREQUAL "LITERAL")
+        # Unlike if(EXISTS), this tells INCLUDE from include on every system.
+        _targets_glob_path(folder "${CMAKE_CURRENT_SOURCE_DIR}")
+        file(GLOB names RELATIVE "${CMAKE_CURRENT_SOURCE_DIR}" "${folder}/*")
+        if(TARGET "${word}" OR "${word}" IN_LIST names)
+          set(previous "${word}")
+          continue()
+        endif()
         list(GET keywords ${index} keyword)
         set(level FATAL_ERROR)
-        set(advice "")
         if(key STREQUAL "DEFINITIONS")
           set(level WARNING)
-          set(advice " If not, write LITERAL ${word}.")
+        endif()
+        set(advice " If not, write LITERAL ${word}.")
+        if(key MATCHES "^(RESOURCE_LOCK|FIXTURES_[A-Z]+)$")
+          set(advice "")  # These know no LITERAL.
         endif()
         message(${level}
           "${rule}: the list ${key} has the entry ${word}, which is probably meant as the keyword "

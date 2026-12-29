@@ -17,4 +17,5 @@ get_target_property(empty First TARGETS_HEADER_ONLY)
 if(empty OR NOT standard EQUAL 17)
   message(FATAL_ERROR "Unexpected defaults")
 endif()
-cpp_library(TARGET Traits INTERFACE DEFINITIONS PUBLIC TRAITS=1 ${flags})
+# The second one looks like a path, but is none.
+cpp_library(TARGET Traits INTERFACE DEFINITIONS PUBLIC TRAITS=1 ROUTE="/v1" ${flags})

@@ -78,6 +78,14 @@ class StageFiles(unittest.TestCase):
         self.stage()
         self.assertEqual(self.copies()["one.txt"], "2")
 
+    def test_another_file_of_the_same_name_size_and_time(self):
+        for theme in ("dark", "lite"):
+            path = self.write(f"source/{theme}/colors.txt", theme)
+            os.utime(path, ns=(10**18, 10**18))
+            self.entries = [("file", f"source/{theme}/colors.txt", "bin/colors.txt")]
+            self.stage()
+            self.assertEqual(self.copies(), {"colors.txt": theme})
+
     def test_removes_what_is_no_longer_listed(self):
         self.stage()
         self.write("bin/data/made_by_a_test.txt", "x")
@@ -178,6 +186,21 @@ class StageFiles(unittest.TestCase):
         self.write("bin/data/a.txt/of_a_test.txt", "")
         self.write("source/data/a.txt", "a")
         self.assertIn("data/a.txt goes to bin/data/a.txt, where a folder with other files is", self.stage(1))
+
+    def test_a_file_of_two_targets_becomes_a_folder(self):
+        names = ("lists/main", "lists/other")
+        for name in names:
+            self.stage(name=name)
+        (self.root / "source/data/a.txt").unlink()
+        self.write("source/data/a.txt/c.txt", "c")
+        for name in names * 2:
+            self.stage(name=name)
+            self.assertEqual(self.copies(), {"data/a.txt/c.txt": "c", "data/deep/b.txt": "b", "one.txt": "1"})
+        (self.root / "source/data/a.txt/c.txt").unlink()
+        (self.root / "source/data/a.txt").rmdir()
+        for name in names:
+            self.stage(name=name)
+        self.assertEqual(self.copies(), {"data/deep/b.txt": "b", "one.txt": "1"})
 
     def test_what_an_expression_names(self):
         def stage(*names):
@@ -340,6 +363,16 @@ class StageFiles(unittest.TestCase):
             "source/data", "source/data/deep", "source/data/a.txt", "source/data/deep/b.txt",
             "source/data/with\\ space\\ \\#1.txt", "source/one.txt",
             "bin/data/a.txt", "bin/data/deep/b.txt", "bin/data/with\\ space\\ \\#1.txt", "bin/one.txt"})
+
+    def test_depfile_names_the_folder_of_a_file(self):
+        # Something older can take its place, which the time of the file does not tell. The build gives
+        # each file that it makes a new time, and changes its folders whenever it runs.
+        self.write("build/made.txt", "2")
+        self.entries = [("file", "source/one.txt", "build/bin/one.txt"), ("file", "build/made.txt", "build/bin/made.txt")]
+        self.stage(name="build/_targets/lists/main", folder="build/bin")
+        lines = (self.root / "build/_targets/lists/main.d").read_text(encoding="utf-8").splitlines()
+        self.assertEqual({line.strip(" \\").replace(self.root.as_posix() + "/", "") for line in lines[1:]}, {
+            "source", "source/one.txt", "build/made.txt", "build/bin/one.txt", "build/bin/made.txt"})
 
 
 if __name__ == "__main__":

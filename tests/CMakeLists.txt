@@ -1506,7 +1506,7 @@ add_error_test(genrule_errors embed_twice "which both become CMakeLists_txt. .*a
 
 add_error_test(rule_errors before_project "'Early' comes before project[(][)]. Call that first")
 add_error_test(rule_errors folder "lists the folder folder under SOURCES. List its files")
-add_error_test(rule_errors near_keyword "COPT, which is probably meant as the keyword COPTS")
+add_error_test(rule_errors near_keyword "meant as the keyword COPTS. If not, write LITERAL COPT[.]")
 add_error_test(rule_errors near_keyword_of_executable "which is probably meant as the keyword LINKOPTS")
 add_error_test(rule_errors unknown_platform "The platforms are WINDOWS, LINUX, MACOS, ANDROID")
 add_error_test(rule_errors interface "Its SOURCES can only be PUBLIC headers")
@@ -1584,6 +1584,7 @@ add_error_test(packaging_errors own_cpack "calls include[(]CPack[)] itself")
 add_error_test(packaging_errors two_distributions "is the second distribution of this build")
 add_error_test(packaging_errors unknown_distribution "The packages so far: Engine")
 add_error_test(packaging_errors absolute_library "other.lib in INTERFACE_LINK_LIBRARIES")
+add_error_test(packaging_errors absolute_definition "/data in INTERFACE_COMPILE_DEFINITIONS")
 add_error_test(packaging_errors unknown_component
   "nothing is installed with the component Tool. The components of this build: Runtime")
 add_error_test(packaging_errors version "has the VERSION v1.2. find_package[(][)] compares numbers")

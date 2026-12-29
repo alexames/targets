@@ -23,8 +23,10 @@
 | builds with MSVC and ccache, and removes `/Zi` from the flags for Debug | add `/Z7` there if you want debug information. It is no longer added by itself, but replaces `/Zi`. |
 | embeds another project that uses Targets | call `targets_configure()` in that project if it needs settings. It does not get yours. |
 | calls `targets_configure()` after a rule | move the call in front of the first rule. A warning names the rules that miss its settings. |
-| has mistakes that went unnoticed | correct them where CMake stops now: a file under `DATA` that does not exist, a word in a list that is almost the name of an argument, such as `DEPENDENCY`, a `SOURCE_ROOT` without a folder, and unknown arguments of `find_targets()`. |
+| has mistakes that went unnoticed | correct them where CMake stops now: a file under `DATA` that does not exist, a word in a list that is almost the name of an argument, such as `DEPENDENCY`, a `SOURCE_ROOT` without a folder, unknown arguments of `find_targets()`, and a folder that this or `import_all()` cannot find. |
 | has a relative `NAMESPACE_ROOT` | check the labels. It starts at the `CMakeLists.txt` now, and used to have no effect. |
+| has a test with a relative `WORKING_DIRECTORY` | write `${CMAKE_CURRENT_BINARY_DIR}/<folder>` for one in the build directory. If the `CMakeLists.txt` has a folder of that name beside it, the relative path means that one now. |
+| has a rule and a folder of the same name, and lists it under `DATA` or `FILES` | write `./<folder>` for the folder. The name alone stands for the files of the rule. |
 | calls `targets_import_all()` with a folder | leave the folder out, or call `import_all(<folder>)`. It used to be ignored. |
 | makes an alias for an `embed_binary()` or `flatbuffer_cpp_library()` | remove it if it is the [label](API.md#labels-and-directories) of the library, such as `Engine::Assets::Images`. The rules make that one themselves now. |
 | calls `targets_split_visibility(EXECUTABLE ...)` with `PRIVATE` | leave out the word there, too. |

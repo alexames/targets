@@ -180,11 +180,9 @@ endfunction()
 function(_targets_note_directories dir)
   _targets_property(children DIRECTORY "${dir}" PROPERTY SUBDIRECTORIES)
   foreach(child IN LISTS children)
-    _targets_property(noted GLOBAL PROPERTY "_targets_added_${child}")
-    if(NOT noted)
-      set_property(GLOBAL PROPERTY "_targets_added_${child}" TRUE)
-      _targets_note_directories("${child}")
-    endif()
+    # One that was there the last time can have more of them now.
+    set_property(GLOBAL PROPERTY "_targets_added_${child}" TRUE)
+    _targets_note_directories("${child}")
   endforeach()
 endfunction()
 
@@ -192,8 +190,9 @@ endfunction()
 # the enclosing project's source root, or an absolute path below it.
 #
 # Build directories are skipped, and so are this library, if the project has a copy of it, and what
-# a directory adds with add_subdirectory(). Directories are visited in glob order, so a project
-# whose targets depend on each other relies on import_dependencies() rather than on this ordering.
+# a directory adds with add_subdirectory(). A directory that calls project() decides by itself what
+# of it belongs to the build. Directories are visited in glob order, so a project whose targets
+# depend on each other relies on import_dependencies() rather than on this ordering.
 function(import_all dir)
   _targets_source_root(source_root)
   get_filename_component(dir "${dir}" ABSOLUTE BASE_DIR "${source_root}")
@@ -222,6 +221,10 @@ function(_targets_import_below dir)
         file(RELATIVE_PATH relative_path "${source_root}" "${child}")
         import_subdirectory("${relative_path}")
         _targets_note_directories("${child}")
+      endif()
+      get_directory_property(project DIRECTORY "${child}" DEFINITION PROJECT_SOURCE_DIR)
+      if(project STREQUAL child)
+        continue()
       endif()
     endif()
     _targets_import_below("${child}")

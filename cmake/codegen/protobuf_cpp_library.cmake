@@ -78,7 +78,7 @@ function(_targets_protobuf_cpp_library RULE)
     "${args_KEYWORDS_MISSING_VALUES}"
     ${options} ${one_value_args} ${multi_value_args})
   _targets_pick_platforms(args ${multi_value_args})
-  if(NOT args_TARGET)
+  if("${args_TARGET}" STREQUAL "")
     message(FATAL_ERROR "${RULE}: TARGET must be provided")
   endif()
   if(NOT args_PROTOS)

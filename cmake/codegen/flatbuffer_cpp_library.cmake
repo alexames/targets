@@ -71,7 +71,7 @@ function(flatbuffer_cpp_library)
     "${args_KEYWORDS_MISSING_VALUES}"
     ${options} ${one_value_args} ${multi_value_args})
   _targets_pick_platforms(args ${multi_value_args})
-  if(NOT args_TARGET)
+  if("${args_TARGET}" STREQUAL "")
     message(FATAL_ERROR "flatbuffer_cpp_library: TARGET must be provided")
   endif()
   if(NOT args_SCHEMAS)
