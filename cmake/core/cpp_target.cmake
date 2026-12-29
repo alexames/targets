@@ -186,52 +186,39 @@ function(_targets_warn_legacy_source_spelling CONTEXT TYPE SPELLING)
     "is scheduled for removal.${remaining_hint}")
 endfunction()
 
-# Resolve the relative entries of a file list against ROOT, and return the list in OUT_VAR.
-#
-# With a condition, as in $<$<CONFIG:Debug>:debug.cpp>, ROOT goes in front of the file. The whole
-# is empty where the condition does not hold. What a target builds has a full path already.
+# Resolve the relative entries of a file list against ROOT, and return the list in OUT_VAR. A file in
+# a condition gets an entry of its own, as _targets_split_conditions() describes. It is empty where the
+# condition does not hold.
 function(_targets_absolute_files OUT_VAR ROOT)
-  set(full "^[$]<TARGET_|[$]<TARGET_([A-Z_]+_)?(FILE|DIRS?|OBJECTS|DLLS):|[$]<.*[:,]([A-Za-z]:)?/")
-  _targets_known_compiler(entries ${ARGN})
-  _targets_split_conditions(entries ${entries})
-  set(files "")
-  foreach(entry IN LISTS entries)
-    _targets_take_condition(entry)
-    if(NOT entry MATCHES "${full}" AND NOT IS_ABSOLUTE "${entry}")
-      set(rest "${before}${entry}")
-      while(rest MATCHES "[$]<[^<>]*>")
-        string(REPLACE "${CMAKE_MATCH_0}" "" rest "${rest}")
-      endwhile()
-      if("${rest}" STREQUAL "")
-        # The whole can be empty. Alone, ROOT would stand for everything in it.
-        set(entry "$<$<NOT:$<STREQUAL:${entry},>>:${ROOT}/${entry}>")
-      else()
-        set(entry "${ROOT}/${entry}")
+  if("${ARGN}" MATCHES "[$]<")
+    _targets_known_compiler(files ${ARGN})
+    _targets_split_conditions(files FILES "${ROOT}" ${files})
+  else()
+    set(files "")
+    foreach(file IN LISTS ARGN)
+      if(NOT IS_ABSOLUTE "${file}")
+        set(file "${ROOT}/${file}")
       endif()
-    endif()
-    list(APPEND files "${before}${entry}${behind}")
-  endforeach()
+      list(APPEND files "${file}")
+    endforeach()
+  endif()
   set(${OUT_VAR} "${files}" PARENT_SCOPE)
 endfunction()
 
-# Report the folders in ARGN with full paths, also those in a condition, as in $<BUILD_INTERFACE:a;b>.
-# Each expression is one entry. CMake itself completes one that starts with the name of a folder. The
-# folders of an installed library are relative to its place.
+# Report the folders in ARGN with full paths, also those in a condition. The folders of an installed
+# library are relative to its place.
 function(_targets_absolute_folders OUT_VAR)
-  _targets_whole_expressions(entries ${ARGN})
+  set(entries "${ARGN}")
+  if("${ARGN}" MATCHES "[$]<")
+    _targets_split_conditions(entries FILES "${CMAKE_CURRENT_SOURCE_DIR}" ${ARGN})
+  endif()
   set(folders "")
   foreach(entry IN LISTS entries)
     if(NOT entry MATCHES "[$]<")
       get_filename_component(entry "${entry}" ABSOLUTE)
-    elseif(entry MATCHES "^[$]<" AND NOT entry MATCHES "[$]<INSTALL_INTERFACE:")
-      # What follows a condition, or another folder, starts a folder. A drive has a colon behind it.
-      # The end of a folder can also be the start of the next one, which takes a second round.
-      foreach(round 1 2)
-        string(REGEX REPLACE "(([$]<(BUILD(_LOCAL)?_INTERFACE|[01])|>):|;)([^$<>/:,;]+[/;>$])"
-          "\\1${CMAKE_CURRENT_SOURCE_DIR}/\\5" entry "${entry}")
-      endforeach()
+    elseif(entry MATCHES "^[$]<INSTALL_INTERFACE:")
+      string(REPLACE "$<SEMICOLON>" "\\;" entry "${entry}")  # CMake copies the text into the package.
     endif()
-    string(REPLACE ";" "\\;" entry "${entry}")
     list(APPEND folders "${entry}")
   endforeach()
   set(${OUT_VAR} "${folders}" PARENT_SCOPE)
@@ -319,8 +306,10 @@ endfunction()
 function(_targets_stage_data CONTEXT TARGET SOURCE_DIR)
   set(files "")
   set(dirs "")
+  set(paths "${ARGN}")
+  _targets_separate(paths FILES)
   _targets_split_generators(paths generators
-    "${CONTEXT}" DATA "${TARGET}" "${SOURCE_DIR}" ${ARGN})
+    "${CONTEXT}" DATA "${TARGET}" "${SOURCE_DIR}" ${paths})
   foreach(generator IN LISTS generators)
     _targets_property(folders TARGET "${generator}" PROPERTY TARGETS_GENERATED_DIRECTORIES)
     if(folders)
@@ -440,7 +429,10 @@ function(_targets_precompile_headers OUT_VAR CONTEXT TYPE TARGET SOURCE_DIR HEAD
     if(access STREQUAL "PUBLIC")
       set(root "${HEADER_DIR}")
     endif()
-    _targets_whole_expressions(headers ${${access}_PRECOMPILE_HEADERS})
+    set(headers "${${access}_PRECOMPILE_HEADERS}")
+    if(headers MATCHES "[$]<")
+      _targets_split_conditions(headers FILES "${root};${CMAKE_CURRENT_SOURCE_DIR};${root}" ${headers})
+    endif()
     foreach(header IN LISTS headers)
       if(header MATCHES "[$]<")
         _targets_expression_paths(paths "${header}")
@@ -899,6 +891,8 @@ function(_targets_add_cpp_target rule)
 
   # A genrule() can stand for the files that it makes. Its headers are as visible as its entry.
   # The rest is compiled here whatever the visibility, and so private.
+  _targets_separate(PUBLIC_SOURCES FILES)
+  _targets_separate(PRIVATE_SOURCES FILES)
   _targets_split_generators(PUBLIC_SOURCES public_rules
     "${context}" SOURCES "${args_TARGET}" "${args_HEADER_DIR}" ${PUBLIC_SOURCES})
   _targets_split_generators(PRIVATE_SOURCES private_rules

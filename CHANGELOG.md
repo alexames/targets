@@ -178,8 +178,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A library whose only `PRIVATE` files are not for the compiler, such as a `.natvis` file, configures.
 - Libraries with nothing to compile build in deep folders on Windows. The path of their object used to
   repeat the one where Targets is installed, which could make it too long.
-- `SOURCES` accepts `$<TARGET_OBJECTS:...>`. Both `SOURCES` and `DATA` take conditions around relative paths
-  and around several files.
+- `SOURCES` accepts `$<TARGET_OBJECTS:...>`. All lists of files and folders take conditions around relative
+  paths and around several entries, such as `"$<IF:$<CONFIG:Debug>,trace.cpp;buffer.cpp,stub.cpp>"`.
 - `PRECOMPILE_HEADERS_REUSE_FROM` works in Debug builds with MSVC. The rules used to fail there.
 - Builds keep working after an update has replaced the Python interpreter, for example with Homebrew.
 - `PROPERTIES` takes values that are empty or lists, such as `PROPERTIES PREFIX ""`. They used to be an

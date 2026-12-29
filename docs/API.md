@@ -31,6 +31,7 @@ step.
 | --- | --- |
 | [PUBLIC and PRIVATE](#public-and-private) | Who sees what |
 | [Platform-conditional entries](#platform-conditional-entries) | `WINDOWS`, `LINUX`, `MACOS`, ... |
+| [Entries for some configurations](#entries-for-some-configurations) | `$<$<CONFIG:Debug>:...>` |
 | [Declared build inputs](#declared-build-inputs) | Why an `#include` can be an error |
 | [Header-only libraries](#header-only-libraries), [shared libraries](#shared-libraries-on-windows), [C++ modules](#c-modules) | Special kinds of libraries |
 | [Warnings, sanitizers and LTO](#warnings-sanitizers-and-lto), [flags for MSVC](#msvc-compiler-flags) | Compiler options |
@@ -769,6 +770,31 @@ cpp_library(
 - `PROPERTIES`, `LABELS` and the arguments of a program (`ARGS`, `ARGUMENTS`, `COMMAND`) can contain any
   words, so they are taken as they are. [`targets_filter_platforms()`](#rules-of-your-own) picks entries
   for them.
+
+### Entries for some configurations
+
+Whether a build is for `Debug` or `Release` is often known only after the configure step. So CMake has
+[generator expressions](https://cmake.org/cmake/help/latest/manual/cmake-generator-expressions.7.html) for
+that, which work in the lists of files, folders, options, definitions and targets:
+
+```cmake
+cpp_library(
+    TARGET Tracing
+    SOURCES
+        PUBLIC  tracing/tracing.h
+        PRIVATE "$<IF:$<CONFIG:Debug>,tracing.cpp;buffer.cpp,tracing_stub.cpp>"
+    DEPENDENCIES
+        PRIVATE $<$<CONFIG:Debug>:fmt::fmt>
+)
+```
+
+- Semicolons separate the entries of a condition. A relative name in one means the same file as without.
+- The name of a [rule that makes files](GENERATED_FILES.md) cannot be in a condition. Put the condition
+  around the files under its `OUTPUTS`.
+- A label in a condition does not import its directory. `import_subdirectory()` and `targets_import_all()`
+  do that.
+- `embed_binary(FILES)`, `FOR_EACH` and the lists of schemas have to know their files, so they take no
+  generator expressions.
 
 ### Declared build inputs
 

@@ -50,6 +50,7 @@ The build checks each `#include` of a project file, see `INCLUDE_CHECKS` in
 | `the tool wrote files that the rule does not declare` | Add them to `OUTPUTS` or `BYPRODUCTS`, or use `OUTPUT_DIRECTORIES`. |
 | `the tool did not make` ... | The tool has to write to the path that it gets as `<OUTPUT>`. |
 | ... `and so does` ... | Two inputs give the same name of an output. Add `<DIRECTORY>` or `<NAME>` to it. |
+| `The rule` ... `is in a condition` ... | The name of a rule stands alone in a list. Put the generator expression around the files under its `OUTPUTS`. |
 | `has the unknown placeholder` ... | A misspelled word between angle brackets. The message lists the known ones. |
 | `imports the undeclared schema` ... | Add the schema to the same rule, or its library to `DEPENDENCIES`. |
 

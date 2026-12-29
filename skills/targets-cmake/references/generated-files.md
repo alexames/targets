@@ -51,7 +51,7 @@ To name one of several inputs, write its full path:
 
 If a file differs between configurations, put `$<CONFIG>` into its path. An `#include` leaves this folder
 out: `OUTPUTS $<CONFIG>/limits.h` is `#include "limits.h"`. A file for some configurations has a condition:
-`OUTPUTS $<$<CONFIG:Debug>:checks.cpp>`.
+`OUTPUTS $<$<CONFIG:Debug>:checks.cpp>`. The name of a rule cannot be in one.
 
 The tool runs in a private folder that holds nothing but the declared inputs, so a file that is missing
 in `INPUTS` is not found. Its arguments are paths in there, and it has to write to the paths that it

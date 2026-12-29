@@ -126,8 +126,8 @@ foreach(key WERROR LTO POSITION_INDEPENDENT_CODE WARNINGS)
 endforeach()
 set(here "${CMAKE_CURRENT_SOURCE_DIR}")
 expect(Kinds INTERFACE_INCLUDE_DIRECTORIES "$<BUILD_INTERFACE:${here}>;${here}/data;${here}/kinds/$<CONFIG>;\
-$<$<CONFIG:Debug>:${here}/data;${here}/include;${here}/marked>;\
-$<$<NOT:$<CONFIG:Debug>>:${here}/data;${here}/include/more>")
+$<$<CONFIG:Debug>:${here}/data>;$<$<CONFIG:Debug>:${here}/include>;$<$<CONFIG:Debug>:${here}/marked>;\
+$<$<NOT:$<CONFIG:Debug>>:${here}/data>;$<$<NOT:$<CONFIG:Debug>>:${here}/include/more>")
 
 # What a target uses, and does not hand on
 cpp_library(TARGET User SOURCES PRIVATE part.cpp DEPENDENCIES PUBLIC Exported PRIVATE Compiler

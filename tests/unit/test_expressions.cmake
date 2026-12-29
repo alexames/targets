@@ -1,6 +1,7 @@
 # usage: cmake -P test_expressions.cmake
 # What the rules can read from a generator expression while CMake configures the project.
 cmake_minimum_required(VERSION 3.20)
+include("${CMAKE_CURRENT_LIST_DIR}/../../cmake/core/properties.cmake")
 include("${CMAKE_CURRENT_LIST_DIR}/../../cmake/core/expressions.cmake")
 set(CMAKE_SYSTEM_NAME Linux)
 set(CMAKE_CXX_COMPILER_ID GNU)
@@ -73,3 +74,89 @@ join("a;$<1:b;c>;d" "[a][$<1:b;c>][d]")
 join("$<1:a;$<$<CONFIG:Debug>:b;c>;d>;x/$<CONFIG>;e" "[$<1:a;$<$<CONFIG:Debug>:b;c>;d>][x/$<CONFIG>][e]")
 join("<string>;$<1:<vector$<ANGLE-R>;b>;c" "[<string>][$<1:<vector$<ANGLE-R>;b>][c]")
 join("a>b;$<1:x" "[a>b][$<1:x]")
+
+# Each file is an entry with its conditions around it.
+function(split kind roots text)
+  if(kind STREQUAL "ALL")
+    set(kind "FILES;VALUES")
+  endif()
+  foreach(one IN LISTS kind)
+    _targets_split_conditions(actual ${one} "${roots}" ${text})
+    compare("${one} ${text}" "${actual}" "${ARGN}")
+  endforeach()
+endfunction()
+set(debug "$<CONFIG:Debug>")
+split(ALL "" "" "")
+split(ALL "" "a;b/$<CONFIG>.txt;<STEM>.h" "a;b/$<CONFIG>.txt;<STEM>.h")
+split(ALL "" "$<${debug}:a;b>;c" "$<${debug}:a>;$<${debug}:b>;c")
+split(ALL "" "$<${debug}:<STEM>.h;<NAME>>" "$<${debug}:<STEM>.h>;$<${debug}:<NAME>>")
+# An empty entry is no file, wherever it is.
+split(ALL "" "$<${debug}:;a;;b;>;$<${debug}:>;;$<IF:${debug},,>;c" "$<${debug}:a>;$<${debug}:b>;c")
+split(ALL "" "$<1:a;$<${debug}:b;$<0:c;d>>;e>"
+  "$<1:a>;$<1:$<${debug}:b>>;$<1:$<${debug}:$<0:c>>>;$<1:$<${debug}:$<0:d>>>;$<1:e>")
+split(ALL "" "$<BUILD_INTERFACE:a;b>;$<INSTALL_INTERFACE:c>"
+  "$<BUILD_INTERFACE:a>;$<BUILD_INTERFACE:b>;$<INSTALL_INTERFACE:c>")
+# An entry stays one value, also with a list as an argument.
+split(ALL "" "$<$<IN_LIST:$<CONFIG>,Debug;Release>:a;b>"
+  "$<$<IN_LIST:$<CONFIG>,Debug$<SEMICOLON>Release>:a>;$<$<IN_LIST:$<CONFIG>,Debug$<SEMICOLON>Release>:b>")
+split(ALL "" "$<FILTER:a;b,INCLUDE,a>" "$<FILTER:a$<SEMICOLON>b,INCLUDE,a>")
+set(other "$<NOT:${debug}>")
+split(FILES "" "$<IF:${debug},a;b,c>" "$<${debug}:a>;$<${debug}:b>;$<${other}:c>")
+split(VALUES "" "$<IF:${debug},a;b,c>" "$<IF:${debug},a,c>;$<${debug}:b>")
+split(VALUES "" "$<IF:${debug},a,b;c>" "$<IF:${debug},a,b>;$<${other}:c>")
+split(VALUES "" "$<IF:${debug},,b>;$<IF:${debug},a,>" "$<${other}:b>;$<${debug}:a>")
+split(VALUES "" "$<IF:${debug},$<1:a;b>,$<IF:0,c,d>>" "$<IF:${debug},$<1:a>,$<IF:0,c,d>>;$<${debug}:$<1:b>>")
+split(ALL "" "$<${debug}:<vector$<ANGLE-R>>;<string>;\"a.h\"" "$<${debug}:<vector$<ANGLE-R>>;<string>;\"a.h\"")
+
+# The folder goes in front of what is relative.
+split(FILES /r "$<${debug}:a;/b;../c;./d/>;e;$<IF:${debug},f,/g>"
+  "$<${debug}:/r/a>;$<${debug}:/b>;$<${debug}:/c>;$<${debug}:/r/d/>;/r/e;$<${debug}:/r/f>;$<${other}:/g>")
+split(VALUES /r "$<IF:${debug},$<1:a>,b>" "$<IF:${debug},$<1:/r/a>,/r/b>")
+foreach(name IN ITEMS "$<CONFIG>/a" "a/$<CONFIG>.txt" "$<LOWER_CASE:$<CONFIG>>.txt" "$<TARGET_FILE_BASE_NAME:x>.txt"
+    "$<$<CONFIG:Debug>:d/>a" "$<IF:${debug},d,r>/a.txt")
+  split(ALL /r "${name}" "/r/${name}")
+endforeach()
+split(ALL /r "./$<CONFIG>/a" "/r/$<CONFIG>/a")
+foreach(name IN ITEMS "$<TARGET_FILE:x>" "$<TARGET_FILE_DIR:x>/a.txt" "$<TARGET_OBJECTS:x>" "$<${debug}:/d/>a"
+    "$<FILTER:$<TARGET_PROPERTY:x,FILES>,INCLUDE,a.txt>" "$<GENEX_EVAL:$<TARGET_PROPERTY:x,FILES>>"
+    "$<REMOVE_DUPLICATES:$<TARGET_PROPERTY:x,FILES>>" "$<LOWER_CASE:/A.txt>" "$<INSTALL_INTERFACE:a>")
+  split(ALL /r "${name}" "${name}")
+  split(ALL /r "$<${debug}:${name}>" "$<${debug}:${name}>")
+endforeach()
+split(ALL "/r" "$<CONFIG>" "$<$<NOT:$<STREQUAL:$<CONFIG>,>>:/r/$<CONFIG>>")
+
+# The first folder that has the file counts, or else the last one.
+set(CMAKE_BUILD_TYPE Release)
+file(REMOVE_RECURSE "${work}")
+foreach(file one/a two/a two/b two/Release/c two/release.txt two/Debug/d "two/f g/x")
+  file(WRITE "${work}/${file}" "")
+endforeach()
+set(folders "${work}/one;${work}/two;${work}/three")
+foreach(pair "one=a" "two=b" "three=c" "two=$<CONFIG>/c" "three=$<CONFIG>/d" "two=$<LOWER_CASE:$<CONFIG>>.txt"
+    "three=$<LOWER_CASE:$<CONFIG>>.md" "two=f g/" "three=$<TARGET_NAME:x>.txt")
+  string(REGEX MATCH "^([^=]*)=(.*)$" pair "${pair}")
+  set(folder "${CMAKE_MATCH_1}")
+  set(name "${CMAKE_MATCH_2}")
+  split(ALL "${folders}" "$<${debug}:${name}>" "$<${debug}:${work}/${folder}/${name}>")
+endforeach()
+
+# What stands in the conditions, and what the values of $<CONFIG> are
+function(name_all text)
+  _targets_condition_names(actual "${text}")
+  compare("${text}" "${actual}" "${ARGN}")
+endfunction()
+name_all(a.txt a.txt)
+name_all("/r/$<CONFIG>/a" "/r/$<CONFIG>/a")
+name_all("$<TARGET_FILE:x>" "$<TARGET_FILE:x>")
+name_all("$<${debug}:/r/$<LOWER_CASE:$<CONFIG>>/a>" "/r/$<LOWER_CASE:$<CONFIG>>/a")
+name_all("$<IF:${debug},/r/a,$<1:/r/b>>" "/r/b;/r/a")
+name_all("$<$<NOT:$<STREQUAL:$<CONFIG>,>>:/r/$<CONFIG>>" "/r/$<CONFIG>")
+function(configure_all text)
+  _targets_in_configurations(actual "${text}")
+  compare("${text}" "${actual}" "${ARGN}")
+endfunction()
+set(CMAKE_SYSTEM_NAME Linux)
+configure_all("a$<CONFIG>-$<PLATFORM_ID>/$<UPPER_CASE:$<CONFIG>>" "aRelease-Linux/RELEASE")
+configure_all("$<TARGET_NAME:x>/$<CONFIG>" "$<TARGET_NAME:x>/Release")
+set(CMAKE_BUILD_TYPE "")
+configure_all("$<CONFIG>/a" "none/a")

@@ -99,6 +99,9 @@ An entry of `INPUTS` or `FOR_EACH` is one of these:
 - Under `INPUTS`, the target of a program or library that the tool uses.
 - An absolute path.
 
+Under `INPUTS`, files can be in a [condition](API.md#entries-for-some-configurations), but the name of a
+rule cannot.
+
 A folder is not an input, because the build could not tell when a file is added. Collect the
 files with `file(GLOB_RECURSE <variable> CONFIGURE_DEPENDS ...)`.
 
@@ -117,9 +120,9 @@ in each of them, put the configuration into its name, as in `OUTPUTS $<CONFIG>/s
 the rule makes it again whenever you switch. An `#include` starts behind such a folder: with
 `OUTPUTS $<CONFIG>/limits.h`, write `#include "limits.h"`.
 
-A condition says that only some configurations have a file: `OUTPUTS $<$<CONFIG:Debug>:checks.cpp>`. In
-the others, a rule without outputs does nothing. `FOR_EACH` needs the names of files, so it takes no
-rule with `$<...>` in its outputs.
+A [condition](API.md#entries-for-some-configurations) says that only some configurations have a file:
+`OUTPUTS $<$<CONFIG:Debug>:checks.cpp>`. In the others, a rule without outputs does nothing. `FOR_EACH`
+needs the names of files, so it takes no rule with `$<...>` in its outputs.
 
 ### Placeholders
 

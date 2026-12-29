@@ -1519,6 +1519,10 @@ add_error_test(genrule_errors data_target "there is no target Unknown so far")
 add_error_test(genrule_errors library_source
   "Library under SOURCES, which is no rule that makes files. A library belongs under DEPENDENCIES")
 add_error_test(genrule_errors folder_source "Folder under SOURCES, which has OUTPUT_DIRECTORIES")
+foreach(kind input source header data resource file)
+  add_error_test(genrule_errors conditional_${kind}
+    "The rule Header is in a condition: .*put the condition around the files under its OUTPUTS")
+endforeach()
 add_error_test(genrule_errors language
   "Parser under SOURCES, which makes parser.c[.] .*does not use the language C[.] Add C to the LANGUAGES")
 add_error_test(genrule_errors schema_rule "Header under SCHEMAS, which makes no such file")
@@ -1683,7 +1687,7 @@ add_test(NAME c_alone COMMAND "${CMAKE_COMMAND}" "-Drepo=${PROJECT_SOURCE_DIR}"
 add_test(NAME package_names COMMAND "${CMAKE_COMMAND}"
   -S "${CMAKE_CURRENT_LIST_DIR}/integration/package_names"
   -B "${CMAKE_CURRENT_BINARY_DIR}/integration/package_names")
-add_test(NAME expressions COMMAND "${CMAKE_COMMAND}"
+add_test(NAME expressions COMMAND "${CMAKE_COMMAND}" "-Dwork=${CMAKE_CURRENT_BINARY_DIR}/expressions"
   -P "${CMAKE_CURRENT_LIST_DIR}/unit/test_expressions.cmake")
 add_test(NAME schema_imports COMMAND "${CMAKE_COMMAND}"
   "-Dwork=${CMAKE_CURRENT_BINARY_DIR}/schema_imports"
