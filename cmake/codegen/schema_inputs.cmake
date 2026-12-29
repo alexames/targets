@@ -118,6 +118,7 @@ function(_targets_schema_inputs OUT_VAR CONTEXT FILES DEPENDENCIES IMPORT_DIRS O
         _targets_glob_path(pattern "${root}")
         get_filename_component(extension "${path}" LAST_EXT)
         file(GLOB_RECURSE files CONFIGURE_DEPENDS "${pattern}/*${extension}")
+        list(FILTER files EXCLUDE REGEX "/_targets/run/")  # An interrupted build leaves copies.
         list(APPEND closure ${files})
       endforeach()
       list(REMOVE_DUPLICATES closure)

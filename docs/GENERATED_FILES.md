@@ -263,8 +263,9 @@ are removed. You can delete the folder at any time.
 Unless it is `LOCAL`, the tool runs in a private folder below the build directory:
 
 - It holds copies of the inputs, in the same layout as in the source and build directories.
-  Paths in `ARGUMENTS` and `ENVIRONMENT` are translated to relative paths in there. Messages of the
-  tool are translated back, so that your editor finds the file.
+  Paths in `ARGUMENTS` and `ENVIRONMENT` are translated to relative paths in there. A variable that names
+  a folder around the project, such as `HOME`, stays as it is. Messages of the tool are translated back, so
+  that your editor finds the file.
 - All inputs have the same time, 1980-01-02. The locale is `C` and the time zone UTC.
 - `PATH` holds the folder of the tool and those of the system. Variables of your shell are not
   passed on, `PATH` and `LD_LIBRARY_PATH` included. A Python script does not find packages from
@@ -284,6 +285,7 @@ can find things there that the rule does not declare.
 | `the tool did not make ...` | Check that the tool gets `<OUTPUT>`, and writes where it says. |
 | `makes ..., and so does ...` | Two inputs have the same stem. Add `<DIRECTORY>` or `<NAME>` to `OUTPUTS`. |
 | `no rule of that name so far` | Move the `genrule()` above the call that uses it, or write the label of a rule in another directory. |
+| `is in the way of ...` | Something other than this rule made the file or folder that is where the result belongs. Delete it, or choose another name for the output. |
 | `failed with exit status ...`, namely 127, 9009 or 0xc0000135 | The tool, or a shared library that it needs, is not in a folder that it [can see](#what-the-tool-can-see). Put them into one folder, set the variable under `ENVIRONMENT`, or use `LOCAL`. |
 | The compiler does not find a generated header | List the rule under `SOURCES` of the library that offers the header, and depend on that library. |
 

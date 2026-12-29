@@ -21,6 +21,8 @@ if(NOT result STREQUAL "Left;Right;Leaf")
   message(FATAL_ERROR "Unexpected diamond closure: ${result}")
 endif()
 
+add_subdirectory(finds)
+
 if(scenario STREQUAL "cycle")
   target_link_libraries(Leaf INTERFACE Root)
 elseif(scenario STREQUAL "unresolved")

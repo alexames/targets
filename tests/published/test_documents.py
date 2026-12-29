@@ -139,7 +139,8 @@ class Documents(unittest.TestCase):
                     for phrase in re.findall(r"`([^`]+)`", message):
                         for part in phrase.split("..."):
                             with self.subTest(document=document.name, message=phrase):
-                                self.assertIn(part.strip(), sources)
+                                # assertIn() would print all of the sources.
+                                self.assertTrue(part.strip() in sources, part)
                                 checked += 1
         self.assertGreater(checked, 30)
 

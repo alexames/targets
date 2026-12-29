@@ -10,7 +10,7 @@ if(CMAKE_HOST_WIN32)
 endif()
 file(COPY "${CMAKE_CURRENT_LIST_DIR}/project/" DESTINATION "${source}")
 foreach(name Plain Varying Alone Above Below Needy Common Lonely Core CoreExtra Mixer Effects Listed
-    Guessed solo Kept Lost)
+    Guessed solo Kept Lost Own)
   file(WRITE "${source}/include/${name}.h" "#pragma once\nint ${name}();\n")
   file(WRITE "${source}/${name}.cpp" "#include \"${name}.h\"\nint ${name}() { return 1; }\n")
 endforeach()
@@ -88,8 +88,20 @@ if(NOT count EQUAL 2)
 endif()
 run("${CMAKE_COMMAND}" --build "${build}" --config RelWithDebInfo --parallel)
 
-# Now that everything is there, the folder of the rule still has to follow its input.
+# Now that everything is there, the folder of the rule still has to follow its input. What version
+# 0.15 has left in the build directory does not count.
+file(REMOVE_RECURSE "${build}/two/_targets/packages")
+set(former "\ninclude(\"\${CMAKE_CURRENT_LIST_DIR}/FirstTargets.cmake\")\ncheck_required_components(First)\n")
+file(WRITE "${build}/two/FirstConfig.cmake.in" "@PACKAGE_INIT@${former}")
+foreach(name FirstConfig FirstConfigVersion)
+  file(WRITE "${build}/two/${name}.cmake" "message(FATAL_ERROR \"${name} is out of date\")${former}")
+endforeach()
 configure("${build}")
+if(NOT output MATCHES "The package Own has the project's own .*/OwnConfig.cmake[.] If"
+   OR NOT output MATCHES "The package Own has the project's own .*/OwnConfigVersion.cmake[.] If"
+   OR output MATCHES "The package First has")
+  message(SEND_ERROR "Which package has a config of its own? ${output}")
+endif()
 execute_process(COMMAND "${CMAKE_COMMAND}" -E sleep 1.1)
 file(WRITE "${source}/book.txt" "two")
 run("${CMAKE_COMMAND}" --build "${build}" --config RelWithDebInfo --parallel)

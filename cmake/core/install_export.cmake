@@ -45,7 +45,8 @@ function(_targets_install_file kind folder component source)
     set(path "${folder}/${name}")
     cmake_path(NORMAL_PATH path)
     _targets_claim("package/${package}" "${path}" "${source}"
-      "With INTO, targets_package() gives a program a folder of its own, along with its data.")
+      "Remove INSTALL from the rule of one program, and list it in targets_package() as BINARIES INTO "
+      "<folder> <program>. This gives it a folder of its own, along with its data.")
     if(IS_SYMLINK "${source}" AND NOT name MATCHES "[.](so|dylib)([.]|$)")
       # install() copies a link as such, and the package may not have what it points to. Shared
       # libraries have links beside them on purpose.

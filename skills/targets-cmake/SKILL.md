@@ -99,7 +99,7 @@ A target is called by its bare name in its own `CMakeLists.txt`, and by its labe
 `Source`. The target `Mixer` in `Source/Audio` of `project(Engine)` is `Engine::Audio::Mixer`.
 
 A label in a rule adds its directory by itself, so there are no `add_subdirectory()` calls to write or to
-order. Within one file, declare a target before you use it. Two directories cannot depend on each other.
+order. Within one file, declare a target before you use it. Two directories should not depend on each other.
 
 ## Platforms
 

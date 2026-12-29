@@ -724,6 +724,13 @@ function(_targets_add_cpp_target rule)
   if(args_NO_DEFAULT_FLAGS OR args_INTERFACE)
     set(project_options OFF)
   endif()
+  foreach(key CXX_STANDARD WARNINGS WERROR)
+    if(args_INTERFACE AND args_${key})
+      message(WARNING
+        "${context} is an INTERFACE library, which compiles nothing, so ${key} has no effect. To ask "
+        "those who link it for a standard, write COMPILE_FEATURES PUBLIC cxx_std_20.")
+    endif()
+  endforeach()
   if(project_options)
     foreach(key WARNINGS SANITIZERS)
       if(NOT DEFINED args_${key})

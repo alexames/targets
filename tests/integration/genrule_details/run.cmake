@@ -11,6 +11,7 @@ file(WRITE "${source}/other/in.txt" "in")
 file(WRITE "${source}/pages.txt" "")
 file(WRITE "${source}/found.txt" "include part.txt\n")
 file(WRITE "${source}/part.txt" "part")
+file(WRITE "${source}/library.cpp" "int library() { return 1; }\n")
 
 function(run)
   execute_process(COMMAND ${ARGN} RESULT_VARIABLE result OUTPUT_VARIABLE printed ERROR_VARIABLE printed)
@@ -21,7 +22,8 @@ function(run)
 endfunction()
 
 # Build, and check which files the build system wants to make. It can want more than one needs, but
-# then the next build has to be quiet.
+# then the next build has to be quiet. MSBuild does not notice what is in a folder for temporary
+# files, where this one can be, so it makes everything again there.
 function(build expected)
   # Some filesystems and Make tell times apart by the second.
   execute_process(COMMAND "${CMAKE_COMMAND}" -E sleep 1.1)
@@ -29,11 +31,13 @@ function(build expected)
   string(REGEX MATCHALL "Generating [^ \r\n]+" made "${printed}")
   list(TRANSFORM made REPLACE "^Generating " "")
   list(SORT made)
+  if("${generator} ${work}" MATCHES "Visual Studio.*/AppData/")
+    return()
+  endif()
   if(NOT expected STREQUAL "any" AND NOT "${made}" STREQUAL "${expected}")
     message(SEND_ERROR "${build} ${ARGN}: made '${made}', expected '${expected}'")
   endif()
-  # MSBuild does not notice the results in a folder for temporary files, where this one can be.
-  if(NOT "${made}" STREQUAL "" AND NOT generator MATCHES "Visual Studio")
+  if(NOT "${made}" STREQUAL "")
     run("${CMAKE_COMMAND}" --build "${build}" ${ARGN})
     if(printed MATCHES "Generating")
       message(SEND_ERROR "${build} ${ARGN}: no change, but the build made something: ${printed}")
@@ -53,6 +57,8 @@ run("${CMAKE_COMMAND}" -S "${source}" -B "${build}" "-Drepo=${repo}" -DCMAKE_BUI
 file(STRINGS "${build}/CMakeCache.txt" generator REGEX "^CMAKE_GENERATOR:")
 build("by_script.txt;made.py" --config Release --target ByScript)
 expect(by_script.txt "a script")
+build("from_build.txt;report.txt" --config Release --target FromBuild)
+expect(from_build.txt "")
 build(any --config Release --parallel)
 expect(by_program.txt "a program")
 foreach(name IN ITEMS 0 off N TOOL)
@@ -74,9 +80,16 @@ expect(values.txt [=[
 'C:/Program Files (x86)'
 '$<'
 ]=])
+expect(filtered.txt "'a.h'\n'b.h'\n'<b>'\n'a.c'\n'[]'\n")
+expect(from_library.txt off)
+expect(from_glob.txt right)
 expect(in_folder.txt "in")
 expect(listed.txt "")
 expect(found.txt "part\n")
+
+file(WRITE "${source}/0" "O")
+set(changed _embed_binary/Embedded/_0.cpp _embed_binary/EmbeddedAgain/_0_0_txt.cpp again/0 names/0)
+build("${changed}" --config Release)
 
 # The folder stays empty, gets a file and loses it.
 foreach(words IN ITEMS " " "one" " ")
@@ -88,14 +101,21 @@ endforeach()
 # The tool reads a file no longer. That one changes, and goes away.
 file(WRITE "${source}/found.txt" "nothing\n")
 build(any --config Release)
-expect(found.txt "nothing\n")
-file(WRITE "${source}/part.txt" "other")
-build(any --config Release)
-if(NOT generator MATCHES "Makefiles")  # CMake 3.28 keeps that file in the rules for Make.
-  file(REMOVE "${source}/part.txt")
-  build(any --config Release)
-endif()
-expect(found.txt "nothing\n")
+foreach(change changes goes_away)
+  execute_process(COMMAND "${CMAKE_COMMAND}" -E sleep 1.1)
+  if(change STREQUAL "changes")
+    file(WRITE "${source}/part.txt" "other")
+  else()
+    file(REMOVE "${source}/part.txt")
+  endif()
+  if(generator MATCHES "Makefiles")
+    # CMake 3.28 keeps that file in the rules for Make, which starts the command in every build then.
+    run("${CMAKE_COMMAND}" --build "${build}" --config Release)
+  else()
+    build(any --config Release)
+  endif()
+  expect(found.txt "nothing\n")
+endforeach()
 
 # What a configuration has written last can be in the way of another one.
 function(switch)
@@ -120,7 +140,7 @@ switch()
 set(build "${work}/cross")
 run("${CMAKE_COMMAND}" -S "${source}" -B "${build}" "-Drepo=${repo}" -Dcross=ON
   -G "Ninja Multi-Config" -DCMAKE_CROSS_CONFIGS=all -DCMAKE_DEFAULT_CONFIGS=all)
-build(both.txt)  # All of them
+build("both.txt;folder")  # All of them
 build(any --config Release --target Both:Debug)
 expect(both.txt always)
 expect(both/file.txt always)

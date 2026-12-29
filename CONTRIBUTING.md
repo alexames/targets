@@ -22,8 +22,8 @@ nothing to compile.
 | `tests/` | The test suite |
 | `ports/targets/` | The port for vcpkg |
 
-`cpp_library()`, `cpp_binary()` and `cpp_test()` are thin wrappers around `cpp_target()`, which creates
-every compiled target. The rules that generate code use `genrule()` and `cpp_library()`.
+`cpp_library()`, `cpp_binary()` and `cpp_test()` share `_targets_add_cpp_target()`, which creates every
+compiled target. The rules that generate code use `genrule()` and `cpp_library()`.
 
 ## Design goals
 

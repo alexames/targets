@@ -1,3 +1,5 @@
+import errno
+import io
 import os
 import pathlib
 import stat
@@ -31,13 +33,13 @@ class Base(unittest.TestCase):
         path.write_text(content, encoding="utf-8")
         return path.as_posix()
 
-    def parameters(self, code, *fields, tool=sys.executable, arguments=()):
+    def parameters(self, code, *fields, tool=sys.executable, arguments=(), name="step.txt"):
         lines = ["rule=genrule: 'Test'", f"base={self.here.as_posix()}", f"source={self.source.as_posix()}",
                  f"binary={self.binary.as_posix()}", f"directory={self.here.as_posix()}",
                  f"tool={pathlib.Path(tool).as_posix()}"]
         lines += [f"arg={argument}" for argument in (["-c", code.replace("\n", "\x1e")] if code else [])]
         lines += [f"arg={argument}" for argument in arguments]
-        path = self.here / "step.txt"
+        path = self.here / name
         text = "\n".join([*lines, *fields, ""])
         if not path.exists() or path.read_text(encoding="utf-8") != text:
             self.write(path, text)
@@ -137,16 +139,6 @@ class Apart(Base):
             self.assertEqual(run_generator.main(path), 0)
         self.assertEqual([call[0][1][-1] for call in copied.call_args_list], ["c", "b", "a"])
 
-    def test_make_does_not_start_it_again(self):
-        # In a CMake project, it would do so if an input rule has a newer stamp.
-        for fields in ([], ["touch=1"], ["touch=make"]):
-            times = []
-            for _ in range(2):
-                self.generate("open('out.txt', 'w')", "output=out.txt", *fields)
-                times.append((self.here / "out.txt").stat().st_mtime_ns)
-                time.sleep(0.02)
-            self.assertEqual(times[1] > times[0], fields == ["touch=make"])
-
     def test_a_process_that_the_tool_leaves_behind(self):
         flag = pathlib.Path(self.write(self.root / "flag", ""))
         wait = f"import os, time\nfor _ in range(600): os.path.exists({flag.as_posix()!r}) and time.sleep(0.05)"
@@ -222,6 +214,7 @@ class Apart(Base):
             with self.subTest(local=local):
                 names = self.write(self.source / "names.txt", "a x/b")
                 theirs = {"all/x/theirs": "1", "all/theirs": "2"}
+                self.here.mkdir(exist_ok=True)
                 for name, content in theirs.items():
                     self.write(self.here / name, content)
                 code = ("import os, sys\n"
@@ -243,8 +236,8 @@ class Apart(Base):
                 self.generate(code, *fields, arguments=[names], status=1)
                 self.assertEqual(self.made(), {
                     "all/theirs": "2", **({} if local else {"all/x/theirs": "x/theirs"})})
-                for folder in (self.here / "all", self.binary / "_targets"):
-                    run_generator.remove(folder)
+                for path in (self.here, self.binary / "_targets"):
+                    run_generator.remove(path)
 
     def test_folder_that_somebody_writes_to_during_the_run(self):
         theirs = self.here / "all/theirs"
@@ -280,6 +273,96 @@ class Apart(Base):
         self.assertIn("did not make", self.generate(
             "open('all/b', 'w')", "folder=all", "output=all/a", status=1))
 
+    def test_a_rule_that_changes_its_outputs(self):
+        code = ("import os, sys\n"
+                "for name in sys.argv[1:]:\n"
+                "  os.makedirs(os.path.dirname(name) or '.', exist_ok=True); open(name, 'w').write('1')")
+        for local in ([], ["local=1"]):
+            for versions in (
+                    [("a", ["output=a"]), ("a/b a/c", ["output=a/b", "output=a/c"]), ("a", ["output=a"])],
+                    [("a", ["output=a"]), ("a/b/c", ["folder=a/b"]), ("a", ["output=a"])],
+                    [("a/b a/c", ["output=a/b", "output=a/c"]), ("a/c a/d", ["folder=a"])],
+                    [("a/b/c a/b/d", ["folder=a/b"]), ("a/b/c a/b/e", ["folder=a"]), ("a/b/c", ["folder=a/b"])],
+                    [("a/b", ["folder=a"]), ("a/b a/c a/x", ["output=a/x", "folder=a"]), ("a/b", ["folder=a"])]):
+                self.here.mkdir(exist_ok=True)
+                for names, fields in versions:
+                    with self.subTest(local=local, versions=versions, fields=fields):
+                        # CMake names the parameters after the first result.
+                        name = f"step.{fields[0].split('=')[1].replace('/', '-')}.txt"
+                        self.generate(code, *fields, *local, arguments=names.split(), name=name)
+                        self.assertEqual(sorted(self.made()), names.split())
+                for path in (self.here, self.binary / "_targets"):
+                    run_generator.remove(path)
+
+    def test_something_else_is_in_the_way(self):
+        self.write(self.here / "one", "theirs")
+        self.write(self.here / "two/x/y", "theirs")
+        (self.here / "three/x").mkdir(parents=True)
+        code = "import os, sys; os.makedirs('one', exist_ok=True); open(sys.argv[1], 'w')"
+        for local in ([], ["local=1"]):
+            with self.subTest(local=local):
+                for path, name in (("one/a", "one"), ("two", "two/x/y")):
+                    self.assertIn(f"{name} is in the way of {self.here.as_posix()}/{path[:3]}", self.generate(
+                        code, f"output={path}", *local, arguments=[path], status=1))
+                self.assertEqual(self.made(), {"one": "theirs", "two/x/y": "theirs"})
+        self.generate("open('three', 'w')", "output=three")
+        self.assertEqual(self.made()["three"], "")
+
+    def test_an_empty_folder_where_a_result_goes(self):
+        for local in ([], ["local=1"]):
+            with self.subTest(local=local):
+                (self.here / "all/a/b").mkdir(parents=True)
+                self.generate("import os; os.makedirs('all', exist_ok=True); open('all/a', 'w')", "folder=all", *local)
+                self.assertEqual(self.made(), {"all/a": ""})
+                run_generator.remove(self.here / "all")
+
+    def test_a_file_that_something_else_writes_now(self):
+        for local in ([], ["local=1"]):
+            with self.subTest(local=local):
+                self.here.mkdir(exist_ok=True)
+                def make(names, status=0):
+                    self.generate("import sys; [open('all/' + name, 'w') for name in sys.argv[1]]; sys.exit('x' in sys.argv[1])",
+                                  "folder=all", *local, arguments=[names], status=status)
+                make("ab")
+                time.sleep(0.02)
+                self.write(self.here / "all/b", "theirs")
+                if local:
+                    make("x", status=1)
+                    self.assertEqual(self.made(), {"all/b": "theirs"})
+                for names in ("a", "ac"):
+                    make(names)
+                    self.assertEqual(self.made(), {"all/b": "theirs", **{f"all/{name}": "" for name in names}})
+                make("b")
+                self.assertEqual(self.made(), {"all/b": ""})
+                for path in (self.here, self.binary / "_targets"):
+                    run_generator.remove(path)
+
+    @unittest.skipUnless(os.name == "nt", "an open file is in nobody's way")
+    def test_a_result_that_is_open(self):
+        for local in ([], ["local=1"]):
+            with self.subTest(local=local):
+                fields = ["folder=all", *local]
+                self.generate("open('all/a', 'w')", *fields)
+                with open(self.here / "all/a"):
+                    printed = self.generate("open('all/a', 'w').write('new')", *fields, status=1)
+                self.assertIn(f"error: {self.here.as_posix()}/all/a: ", printed)
+                self.write(self.here / "all/theirs", "")
+                self.generate("open('all/a', 'w').write('new')", *fields)
+                self.assertEqual(self.made(), {"all/a": "new", "all/theirs": ""})
+                (self.here / "all/theirs").unlink()
+
+    def test_a_full_disk_leaves_the_former_note(self):
+        path = self.root / "note"
+        run_generator.write(path.as_posix(), "former")
+        with self.assertRaises(UnicodeEncodeError):  # Any error does.
+            run_generator.write(path.as_posix(), "new \ud800")
+        self.assertEqual(path.read_text(), "former")
+        printed = io.StringIO()
+        with mock.patch.object(run_generator, "report", printed.write), \
+                mock.patch.object(run_generator, "generate", side_effect=OSError(errno.ENOSPC, "No space")):
+            self.assertEqual(run_generator.main(self.parameters("", "output=a").as_posix()), 1)
+        self.assertEqual(printed.getvalue(), "genrule: 'Test': error: No space\n")
+
     def test_two_configurations_make_the_same_files(self):
         def make(config, text):
             self.generate("import sys; open('out.txt', 'w').write(sys.argv[1]); open('all/' + sys.argv[1], 'w')",
@@ -302,6 +385,10 @@ class Apart(Base):
         self.assertFalse((self.here / "out.txt").is_symlink() or (self.here / "all/b").is_symlink())
         self.assertIn("all/b is a link to a folder", self.generate(
             "import os, sys; open('out.txt', 'w'); os.symlink('..', 'all/b')", *fields, status=1))
+        # A copy takes the place of the link, so an equal result keeps its time.
+        os.utime(self.here / "all/b", ns=(10**18, 10**18))
+        self.generate("import os; open('out.txt', 'w').write('content'); os.symlink('../out.txt', 'all/b')", *fields)
+        self.assertEqual((self.here / "all/b").stat().st_mtime_ns, 10**18)
 
     def test_files_from_elsewhere(self):
         one = self.write(self.root / "other/one/a.txt", "a")
@@ -310,6 +397,19 @@ class Apart(Base):
                       f"input={one}", f"input={two}", "output=out.txt",
                       arguments=[one, f"-I{self.root.as_posix()}/other/two", f"{self.root.as_posix()}/other"])
         self.assertEqual(self.made(), {"out.txt": "['../../ext/one/a.txt', '-I../../ext/two', '../../ext']\n"})
+
+    def test_a_path_with_two_dots(self):
+        one = self.write(self.root / "other/one/a.txt", "a")
+        two = self.write(self.source / "two/b.txt", "b")
+        code = "import os, sys; print(sys.argv[1:], os.environ['PLACE'], file=open('out.txt', 'w'))"
+        source = self.source.as_posix()
+        self.generate(code, f"input={one}", f"input={two}", "output=out.txt",
+                      f"env=PLACE={source}/two/../../other;{source}/..",
+                      arguments=[f"{source}/../other/one/a.txt", f"-I{source}/../other/one;{source}/two/..",
+                                 f"{source}/one/../two/b.txt", f"{source}/../nothing"])
+        self.assertEqual(self.made()["out.txt"], str([
+            "../../ext/one/a.txt", "-I../../ext/one;../../src", "../../src/two/b.txt",
+            f"{source}/../nothing"]) + f" ../../ext;{source}/..\n")
 
     def test_searches_a_folder_above_the_inputs(self):
         one = self.write(self.root / "other/one/a.txt", "a")
@@ -331,6 +431,14 @@ class Apart(Base):
             "build": "bin", "src": "src", "one": "ext", "two": "ext1", "alone.txt": "ext2/alone.txt"}.items()])
         self.assertEqual(layout.rewrite(f"-I={root}/one/a;{root}/two;{root}/alone.txt;{root}/three"),
                          f"-I=../../ext/a;../../ext1;../../ext2/alone.txt;{root}/three")
+
+    def test_many_inputs_from_elsewhere(self):
+        root = "S:" if os.name == "nt" else ""
+        inputs = [f"{root}/data/{number % 50}/{number}.txt" for number in range(1000)]
+        started = time.perf_counter()
+        layout = Paths.layout(None, f"{root}/src", f"{root}/build", inputs=inputs, arguments=inputs)
+        self.assertEqual(layout.rewrite(inputs[7]), "../../ext/7/7.txt")
+        self.assertLess(time.perf_counter() - started, 5)  # Once it was a minute.
 
     def test_a_program_stays_where_it_is(self):
         program = self.write(self.binary / "bin/tool", "")
@@ -438,11 +546,20 @@ class Local(Base):
                           "local=1", "output=out.txt", f"input={path}", arguments=[path])
             self.assertEqual(os.readlink(self.here / "out.txt"), path)
 
+    @unittest.skipIf(os.name == "nt", "needs links")
+    def test_a_tool_that_no_longer_makes_a_link_to_a_folder(self):
+        self.write(self.here / "all/theirs", "")
+        self.assertIn("all/b is a link to a folder", self.generate(
+            "import os; open('all/a', 'w'); os.symlink('..', 'all/b')", "folder=all", "local=1", status=1))
+        self.assertEqual(self.made(), {"all/theirs": ""})
+        self.generate("open('all/b', 'w')", "folder=all", "local=1")
+        self.assertEqual(self.made(), {"all/b": "", "all/theirs": ""})
+
     @unittest.skipIf(os.name == "nt", "needs signals")
     def test_a_run_that_is_stopped(self):
         self.write(self.here / "all/theirs", "")
         code = ("import os, sys; open('all/' + sys.argv[1], 'w')\n"
-                "if sys.argv[1] == 'half': os.kill(os.getppid(), 9)")
+                "if sys.argv[1] == 'half': os.symlink('..', 'all/link'); os.kill(os.getppid(), 9)")
         fields = ["local=1", "folder=all"]
         self.generate(code, *fields, arguments=["half"], status=-9, interrupted=True)
         self.generate(code, *fields, arguments=["whole"])
@@ -481,6 +598,34 @@ class Local(Base):
         self.assertEqual(self.made()["out.d"], f"{here}/out.txt: \n")
         printed = self.generate("open('out.txt', 'w')", *fields, status=1)
         self.assertIn("Give it <DEPFILE> in ARGUMENTS", printed)
+
+    def test_make_remembers_what_the_tool_no_longer_reads(self):
+        # It starts this in every build until the output is newer, or for ever if such a file is gone.
+        include = pathlib.Path(self.write(self.source / "include.txt", ""))
+        names = pathlib.Path(self.write(self.source / "names.txt", include.as_posix().replace(" ", "\\ ")))
+        log = self.root / "log.txt"
+        code = (f"open({log.as_posix()!r}, 'a').write('x'); open('out.txt', 'w');"
+                f"open('out.d', 'w').write('out.txt: ' + open({names.as_posix()!r}).read())")
+        def renewed():
+            time.sleep(0.02)
+            before = (self.here / "out.txt").stat().st_mtime_ns
+            self.generate(code, "local=1", f"input={names.as_posix()}", "output=out.txt", *fields)
+            return (self.here / "out.txt").stat().st_mtime_ns > before
+        self.write(self.here / "out.txt", "")
+        fields = ["depfile=out.d", "touch=1"]
+        self.assertEqual([renewed(), renewed()], [True, False])
+        names.write_text("")
+        self.assertEqual([renewed(), renewed(), log.read_text()], [True, False, "xx"])
+        for _ in range(2):
+            include.write_text("changed")
+            self.assertEqual([renewed(), renewed()], [True, False])
+        self.assertEqual(log.read_text(), "xx")
+        fields = ["touch=1"]  # The rule has no DEPFILE any more, but Make knows its files still.
+        self.assertEqual([renewed(), renewed()], [True, False])
+        include.write_text("again")
+        self.assertEqual([renewed(), renewed(), log.read_text()], [True, False, "xxx"])
+        include.unlink()
+        self.assertFalse(renewed())
 
 
 class Shared(Base):

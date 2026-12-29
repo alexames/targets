@@ -124,7 +124,7 @@ cpp_library(TARGET N SOURCES PRIVATE part.cpp DEPENDENCIES PRIVATE EXPORTS)
 # Third-party targets in a folder of an IDE
 add_library(Foreign INTERFACE)
 add_library(Foreign::Foreign ALIAS Foreign)
-set_folder_for_targets(FOLDER "Third party/Libraries" TARGETS Foreign::Foreign)
+set_folder_for_targets(FOLDER "Third party/Libraries" TARGETS EMSCRIPTEN Nowhere DEFAULT Foreign::Foreign)
 expect(Foreign FOLDER "Third party/Libraries")
 
 # Tests that are no program of a cpp_test()

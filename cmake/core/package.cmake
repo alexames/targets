@@ -22,10 +22,10 @@ function(_targets_split_folders keyword default list)
   if("${${list}}" MATCHES "(^|;)INTO;(;|$)")
     message(FATAL_ERROR
       "${context} has INTO without a folder under ${keyword}. INTO . is the top of the package.")
-  elseif("${${list}}" MATCHES ";INTO;([^;]+)$")
+  elseif("${${list}}" MATCHES "(^|;)INTO;([^;]+)(;INTO;|$)")
     message(WARNING
-      "${context} has INTO ${CMAKE_MATCH_1} at the end of ${keyword}, where it has no effect. It "
-      "counts for the entries after it.")
+      "${context} has INTO ${CMAKE_MATCH_2} under ${keyword} with no entry after it, so it has no "
+      "effect. It counts for the entries that follow.")
   endif()
   _targets_parse_platforms(listed ${${list}})
   set(entries "")

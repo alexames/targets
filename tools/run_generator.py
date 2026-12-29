@@ -9,6 +9,7 @@ folder of its own that holds copies of the declared inputs and nothing else of t
 import contextlib
 import errno
 import filecmp
+import functools
 import itertools
 import os
 import posixpath
@@ -57,6 +58,14 @@ def text_file(path, mode="r"):
                 newline="\n" if mode == "w" else None)
 
 
+def write(path, text):
+    """Write a file of this script in one step, so that a full disk leaves the former one."""
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with text_file(path + ".tmp", "w") as file:
+        file.write(text)
+    patiently(lambda: os.replace(path + ".tmp", path))
+
+
 def walk(folder, skip=None):
     """The files below a folder, without those of the folder skip."""
     for parent, folders, files in os.walk(folder):
@@ -78,13 +87,25 @@ def identity(path):
     return f"{status.st_size} {status.st_mtime_ns}"
 
 
+def newer(state, other):
+    """Whether something has written a file after it had the other identity()."""
+    return bool(state and other) and int(state.split()[1]) > int(other.split()[1])
+
+
 def same(path, other):
     """Whether two files have the same content and permissions."""
-    if not os.path.isfile(other) or os.path.islink(path) != os.path.islink(other):
+    if not os.path.isfile(other) or not filecmp.cmp(path, other, shallow=False):
         return False
-    # Windows derives them from the name.
-    changed = 0 if WINDOWS else os.stat(path).st_mode ^ os.stat(other).st_mode
-    return not changed & ~stat.S_IWUSR and filecmp.cmp(path, other, shallow=False)
+
+    def differ():
+        return stat.S_IMODE(os.stat(path).st_mode ^ os.stat(other).st_mode) & ~stat.S_IWUSR
+    if WINDOWS or not differ():  # Windows derives the permissions from the name.
+        return True
+    # Some drives give all files the same permissions, such as those of Windows in WSL.
+    with contextlib.suppress(OSError):
+        os.chmod(other, stat.S_IMODE(os.stat(path).st_mode) | stat.S_IWUSR)
+        return bool(differ())
+    return False
 
 
 def writable(path):
@@ -136,10 +157,23 @@ def lock(file):
 def read(path):
     """The text of a file of this script, or None without one."""
     try:
-        with text_file(path) as file:
+        with patiently(lambda: text_file(path)) as file:
             return file.read()
     except FileNotFoundError:
         return None
+
+
+def noted(path):
+    """The files that a note of this script lists with their identity(), or None without a note."""
+    text = read(path)
+    if text is None:
+        return None
+    lines = (line.partition("\t") for line in text.split("\n"))
+    return {name: state for state, tab, name in lines if tab}
+
+
+def listing(files):
+    return "".join(f"{state}\t{name}\n" for name, state in files.items())
 
 
 def move(source, dest):
@@ -162,7 +196,6 @@ def move(source, dest):
 def copy(source, dest, temporary):
     """Copy a file in one step, so that an interrupted build leaves no half of it. The other name,
     in the private folder, keeps everything else out of the folder of the results."""
-    os.makedirs(os.path.dirname(dest), exist_ok=True)
     shutil.copy(source, temporary)
     writable(temporary)
     if WINDOWS and os.path.isfile(dest):
@@ -211,13 +244,11 @@ class Step:
         self.cache = "".join(paths("cache"))
         self.local = "local" in fields
         self.touch = "touch" in fields
-        self.make = fields.get("touch") == ["make"]
         self.search = "search" in fields
         self.environment = dict(value.split("=", 1) for value in fields.get("env", ()))
-        self.record = self.filename + ".done"
-        self.known = {}
         self.states = {}
         self.foreign = {}
+        self.rewritten = []
         self.discovered = []
         for path in self.outputs + self.folders:
             # An output can be a link to a file elsewhere.
@@ -243,75 +274,124 @@ class Step:
         """
         # From before the run, so that an edit during it counts for the next one.
         self.states = {path: identity(path) for path in self.reads()}
-        try:
-            with text_file(self.record) as file:
-                self.known = dict(reversed(line.rstrip("\n").split("\t")) for line in file)
-        except (OSError, ValueError):
-            return False
-        return (all(path in self.known for path in self.states)
-                and all(self.known.get(path) for path in (*self.outputs, self.stamp, self.depfile) if path)
-                and all(identity(path) == state for path, state in self.known.items()))
+        read, made = noted(self.filename + ".read"), noted(self.filename + ".made")
+        return (read is not None and made is not None
+                and all(path in read for path in self.states)
+                and all({**read, **made}.get(path) for path in (*self.outputs, self.stamp, self.depfile) if path)
+                and all(identity(path) == state for path, state in (*read.items(), *made.items()))
+                # Another version of the rule can have made more since.
+                and all((noted(self.note(folder)) or {}).keys() == {path for path in made if below(path, folder)}
+                        for folder in self.folders))
 
     def edited(self):
         """Whether an input has changed since this started."""
         return any(identity(path) != state for path, state in self.states.items())
 
+    def former(self):
+        """What the tool has ever read according to its dependency files."""
+        return noted(self.filename + ".former") or {}
+
+    def renew(self):
+        """Make the first output, the only one that Make looks at, newer than a file that the tool has
+        read once and does not read any more. CMake up to 3.28 never forgets such a file. If it has
+        changed since, Make starts this in every build."""
+        first = next(iter(self.outputs), "")
+        times = [os.stat(path).st_mtime_ns for path in self.former() if os.path.exists(path)]
+        if (times and max(times) >= os.stat(first).st_mtime_ns
+                and not any(below(first, folder) for folder in self.folders)):
+            touch(first)
+            note = self.filename + ".made"
+            write(note, listing({**noted(note), first: identity(first)}))
+
     def finish(self, made):
-        self.known = self.states
-        self.save([*self.discovered, *made, self.stamp, self.depfile])
+        if self.touch and self.discovered:
+            write(self.filename + ".former", listing({**self.former(), **dict.fromkeys(self.discovered, "")}))
+        self.states.update((path, identity(path)) for path in (*self.discovered, self.stamp, self.depfile) if path)
+        write(self.filename + ".made", listing({path: identity(path) for path in made}))
+        write(self.filename + ".read", listing(self.states))
 
-    def save(self, changed):
-        self.known.update((path, identity(path)) for path in changed if path)
-        with text_file(self.record, "w") as file:
-            file.writelines(f"{state}\t{path}\n" for path, state in self.known.items())
-
-    def refresh(self, started):
-        """Make the results newer than what Make holds against them, unless another process has
-        just written them. Otherwise Make would start this in every build."""
-        if self.make and os.stat(self.record).st_mtime_ns < started:
-            results = [path for path in (*self.outputs, self.stamp) if path]
-            for path in reversed(results):
-                touch(path)
-            self.save(results)
-
-    def note(self, folder, kind):
-        """The file that lists the files in a folder that the rule made, or the foreign ones."""
+    def note(self, folder, kind="made"):
+        """The note about the files in a folder that the rule made, or about the foreign ones. While a
+        run writes a file, it has no identity() there."""
         import hashlib
-        name = hashlib.sha256(below(folder, self.binary).encode("utf-8", "surrogateescape"))
-        return f"{self.private}/folders/{name.hexdigest()[:16]}.{kind}"
+        name = (below(folder, self.binary) or folder).encode("utf-8", "surrogateescape")
+        return f"{self.private}/folders/{hashlib.sha256(name).hexdigest()[:16]}.{kind}"
 
-    def noted(self, folder, kind):
-        text = read(self.note(folder, kind))
-        return None if text is None else set(text.split("\n"))
+    def former_notes(self, folder):
+        """The notes about folders around this one and in it. The rule had those before."""
+        places = [clean(parent) for parent, _, _ in os.walk(folder)][1:]
+        while below(folder, self.binary):
+            folder = os.path.dirname(folder)
+            places.append(folder)
+        return [note for note in map(self.note, places) if os.path.exists(note)]
 
-    def claim(self, folder, paths, kind="made"):
-        note = self.note(folder, kind)
-        os.makedirs(os.path.dirname(note), exist_ok=True)
-        with text_file(note, "w") as file:
-            file.write("\n".join(paths))
+    def made_before(self, folder):
+        """What the rule has ever made, whatever its OUTPUTS and OUTPUT_DIRECTORIES were, as far as
+        that matters in this folder."""
+        place = os.path.dirname(self.filename)
+        made = {}
+        for note in (*(f"{place}/{name}" for name in os.listdir(place) if name.endswith(".made")),
+                     *self.former_notes(folder), self.note(folder)):
+            made.update(noted(note) or {})
+        return made
+
+    def made_in(self, folder):
+        """The files that the rule has made in one of its folders."""
+        made = noted(self.note(folder))
+        if made is None:
+            made = self.made_before(folder) if any(walk(folder)) else {}
+        return made
+
+    def make_way(self, result, place):
+        """Remove a file where a result needs a folder, or a folder where it is a file, if the rule has
+        made that before."""
+        former = set(map(fold, self.made_before(place)))
+        for path in walk(place) if os.path.isdir(place) else [place]:
+            if fold(path) not in former:
+                raise Failure(f"{path} is in the way of {result}, and this rule did not make it. Delete it, "
+                              "or choose another name")
+        remove(place)
+
+    def make_folder(self, folder):
+        place = folder
+        while not os.path.lexists(place):
+            place = os.path.dirname(place)
+        if not os.path.isdir(place):
+            self.make_way(folder, place)
+        os.makedirs(folder, exist_ok=True)
 
     def find_foreign(self):
         """Remember the files in the folders of the rule that it did not make, such as a result of
         configure_file(). They stay as they are. Only a tool that works in place needs this, because
         nobody else knows what it makes."""
         for folder in self.folders:
-            made = self.noted(folder, "made") or ()
-            others = self.noted(folder, "foreign")  # Something ended the last run, which had made the rest.
-            self.foreign.update((path, identity(path)) for path in walk(folder)
-                                if path not in self.outputs
-                                and (path not in made if others is None else path in others))
-            self.claim(folder, [path for path in self.foreign if below(path, folder)], "foreign")
+            note = self.note(folder, "foreign")
+            others = noted(note)
+            if others is None:
+                made = self.made_in(folder)
+                others = [path for path in walk(folder) if path not in made]
+                self.rewritten += [path for path in made if newer(identity(path), made[path])]
+            else:  # Something ended the last run, which had made the rest.
+                remove_links(folder)
+            foreign = {path: identity(path) for path in walk(folder)
+                       if path in others and path not in self.outputs}
+            self.foreign.update(foreign)
+            write(note, listing(foreign))
 
     def forget_foreign(self):
         for folder in self.folders:
             remove(self.note(folder, "foreign"))
 
+    def results(self):
+        """The outputs of a tool that works in place, and its files in the folders."""
+        return dict.fromkeys((*self.outputs, *(path for root in self.folders for path in self.own(root))))
+
     def own(self, folder):
-        """The files in a folder of the rule that it made."""
+        """The files in a folder of the rule that it made, and that nothing else has written since."""
         if self.local:
             return [path for path in walk(folder) if self.foreign.get(path) != identity(path)]
-        made = self.noted(folder, "made") or ()
-        return [path for path in walk(folder) if path in made]
+        made = self.made_in(folder)
+        return [path for path in walk(folder) if path in made and not newer(identity(path), made[path])]
 
 
 class Layout:
@@ -331,19 +411,37 @@ class Layout:
     FLAGS = re.IGNORECASE | re.MULTILINE if WINDOWS else re.MULTILINE
 
     def __init__(self, step):
-        text = fold("\n".join(step.arguments))
+        def joined(texts):
+            text, length = fold("\n".join(texts)), 0
+            while length != len(text):  # Resolve what ".." stands for.
+                length = len(text)
+                text = re.sub(rf"/(?!\.\.?/)[^/\n]+/\.\.(?=/|[{self.ENDS}]|$)", "", text, flags=re.MULTILINE)
+            return text
 
+        def names(text, folder):
+            """Whether a text has the path of this folder itself."""
+            name = rf"{re.escape(fold(folder))}/?(?=[{self.ENDS}]|$)"
+            # The first one is fast. Most folders are only a part of other paths.
+            return (re.search(name, text, re.MULTILINE)
+                    and re.search(self.BEFORE + name, text, self.FLAGS))
+
+        @functools.lru_cache(maxsize=None)
+        def named(folder):
+            """Whether an argument has this path. A variable can have it as well, but if the project is
+            in that folder, as in HOME, it means the real one."""
+            return names(arguments, folder) or below(step.source, folder) is None and names(settings, folder)
+
+        @functools.lru_cache(maxsize=None)
         def highest(folder):
-            """The highest folder around this one that an argument names, such as one to search."""
+            """The highest folder around this one that the rule names, such as one to search."""
             result, parent = folder, os.path.dirname(folder)
             while os.path.dirname(parent) != parent:  # Not the root, which has every path
-                name = fold(parent)
-                if name in text and re.search(
-                        rf"{self.BEFORE}{re.escape(name)}/?(?=[{self.ENDS}]|$)", text, self.FLAGS):
+                if named(parent):
                     result = parent
                 parent = os.path.dirname(parent)
             return result
 
+        arguments, settings = joined(step.arguments), joined(step.environment.values())
         self.roots = [(step.binary, "bin"), (highest(step.source), "src")]
         groups = {}
         for path in dict.fromkeys((*step.inputs, *step.trees, step.directory)):
@@ -410,9 +508,11 @@ class Layout:
             begin = match.start("path")
             end = self.end(text, begin, match.end("path"))
             path = text[begin:end]
-            name = self.names.get(fold(path))
+            real = os.path.normpath(path)  # Without ".."
+            real = real.replace("\\", "/") if WINDOWS else real
+            name = self.names.get(fold(real))
             if name is None:
-                place = self.find(path.replace("\\", "/") if WINDOWS else path)
+                place = self.find(real)
                 name = posixpath.relpath(place, self.start) if place else path
                 if place and os.path.isdir(path):
                     self.used.add(place)
@@ -527,6 +627,8 @@ def run_apart(step, layout, folder):
         try:
             shutil.copy(path, dest)
         except FileNotFoundError:
+            if os.path.exists(path):
+                raise
             raise Failure(f"the input {path} does not exist") from None
         writable(dest)
         os.utime(dest, (FIXED_TIME, FIXED_TIME))
@@ -564,61 +666,70 @@ def missing(step, results):
             raise Failure(f"the tool did not make {dest}")
 
 
+def remove_links(folder):
+    """Remove the links to folders that a tool has just made in a folder of the rule."""
+    for parent, folders, _ in os.walk(folder):
+        for path in (os.path.join(parent, name) for name in folders):
+            if os.path.islink(path):
+                os.remove(path)
+
+
 def run_in_place(step, folder):
     """Run the tool where the project is, and keep the previous results that are still right."""
     os.makedirs(folder)
-    make_room(step)
+    for path in step.outputs:
+        if os.path.isdir(path):
+            step.make_way(path, path)
+    for path in (*map(os.path.dirname, step.outputs), step.directory, *step.folders):
+        step.make_folder(path)
     step.find_foreign()
     previous = {}
-    old = dict.fromkeys((*step.outputs, *(path for root in step.folders for path in step.own(root))))
-    for index, path in enumerate(old):
-        if os.path.lexists(path):
-            previous[path] = f"{folder}/{index}"
-            move(path, previous[path])
-    for root in step.folders:
-        # A tool can insist on making a folder itself.
-        for parent, _, _ in os.walk(root, topdown=False):
-            if not os.listdir(parent):
-                os.rmdir(parent)
-    for path in (*map(os.path.dirname, step.outputs), step.directory, *step.folders):
-        os.makedirs(path, exist_ok=True)
-    if step.depfile:
-        remove(step.depfile)
+
+    def give_back(results):
+        """What something else has written since the rule made it stays, unless the tool made it again."""
+        for path in step.rewritten:
+            if path in previous and path not in results:
+                os.makedirs(os.path.dirname(path), exist_ok=True)
+                move(previous[path], path)
+                step.foreign[path] = identity(path)
     try:
+        for index, path in enumerate(step.results()):
+            if os.path.lexists(path):
+                previous[path] = f"{folder}/{index}"
+                move(path, previous[path])
+        for root in step.folders:
+            # A tool can insist on making a folder itself.
+            for parent, _, _ in os.walk(root, topdown=False):
+                if not os.listdir(parent):
+                    os.rmdir(parent)
+        for path in (*map(os.path.dirname, step.outputs), step.directory, *step.folders):
+            os.makedirs(path, exist_ok=True)
+        if step.depfile:
+            remove(step.depfile)
         status, text = execute(step, step.arguments, step.directory,
                                {**os.environ, **step.environment}, folder + ".txt")
         check(step, status, text)
         missing(step, {path: path for path in step.outputs})
         if step.depfile:
             step.discovered = read_depfile(step)
+        results = step.results()
     except BaseException:
         # Half a result must not pass for one in the next build.
-        for path in (*step.outputs, *(path for root in step.folders for path in step.own(root))):
-            discard(path, step.folders)
-        remove(step.stamp)
         step.forget_foreign()
+        for root in step.folders:
+            remove_links(root)
+        for path in step.results():
+            discard(path, step.folders)
+        give_back(())
+        remove(step.stamp)
         raise
-    results = dict.fromkeys((*step.outputs, *(path for root in step.folders for path in step.own(root))))
+    give_back(results)
     for path in results:
-        if path in previous and same(path, previous[path]):
+        if (path in previous and os.path.islink(path) == os.path.islink(previous[path])
+                and same(path, previous[path])):
             remove(path)
             move(previous[path], path)
     return {path: path for path in results}
-
-
-def make_room(step):
-    """Remove a file where the rule makes a folder now, and what it made in a folder where it makes a
-    file now."""
-    for path in step.folders:
-        if os.path.lexists(path) and not os.path.isdir(path):
-            remove(path)
-    for path in step.outputs:
-        if os.path.isdir(path):
-            for name in filter(None, step.noted(path, "made") or ()):
-                discard(name, [path])
-            if os.listdir(path):
-                raise Failure(f"{path} is a folder with files that this rule did not make")
-            os.rmdir(path)
 
 
 def read_depfile(step):
@@ -687,12 +798,15 @@ def publish(step, results, temporary):
     it is made from.
     """
     made = {folder: [path for path in results if below(path, folder)] for folder in step.folders}
-    if not step.local:
-        make_room(step)
     for folder in step.folders:
-        os.makedirs(folder, exist_ok=True)
+        step.make_folder(folder)
         old = step.own(folder)
-        step.claim(folder, {*old, *made[folder]})  # All of them, in case that this is interrupted
+        note = step.note(folder)
+        former = [] if os.path.exists(note) else step.former_notes(folder)
+        # All of them, in case that this is interrupted
+        write(note, listing(dict.fromkeys((*old, *made[folder]), "")))
+        for other in former:
+            remove(other)
         # Before the new ones come, because a file can become a folder, or change only the case of
         # its name.
         for path in old:
@@ -702,26 +816,26 @@ def publish(step, results, temporary):
     order = list(results)[::-1]
     for dest in order:
         if results[dest] != dest and not same(results[dest], dest):
+            if os.path.isdir(dest):
+                step.make_way(dest, dest)
+            step.make_folder(os.path.dirname(dest))
             copy(results[dest], dest, temporary)
-    for folder in step.folders:
-        step.claim(folder, made[folder])
-    step.forget_foreign()
     if step.touch:
         limit = newest(step)
         for path in order:
             if os.stat(path).st_mtime_ns <= limit:
                 touch(path)
+    for folder in step.folders:
+        write(step.note(folder), listing({path: identity(path) for path in made[folder]}))
+    step.forget_foreign()
     if step.stamp:
         # Stands for the folders, whose files the build system does not know.
         states = {path: identity(path) for path in sorted(results)}
-        text = "".join(f"{state}\t{path}\n" for path, state in states.items())
-        if read(step.stamp) != text or (
+        if read(step.stamp) != listing(states) or (
                 step.touch and os.stat(step.stamp).st_mtime_ns <= limit):
-            with text_file(step.stamp, "w") as file:
-                file.write(text)
+            write(step.stamp, listing(states))
         for path in step.rivals:
-            others = dict(reversed(line.split("\t")) for line in (read(path) or "").splitlines())
-            if conflict(step, states, others):
+            if conflict(step, states, noted(path) or {}):
                 os.remove(path)
     return list(results)
 
@@ -961,23 +1075,25 @@ def private_folder(step):
 
 def main(filename):
     rule = "genrule"
-    started = time.time_ns()
     try:
         step = Step(filename)
         rule = step.rule
         with private_folder(step) as folder:
-            if step.finished():
-                step.refresh(started)
-            else:
+            if not step.finished():
                 made = generate(step, folder)
                 if step.depfile:
                     write_depfile(step)
                 step.finish(made)
+            elif step.touch:
+                step.renew()
     except Failure as error:
         report(f"{rule}: error: {error}\n")
         return 1
     except OSError as error:
-        report(f"{rule}: error: {error.filename}: {error.strerror}\n")
+        # Nobody knows the names in the private folder.
+        names = [str(name) for name in (error.filename, error.filename2) if name]
+        names = [name for name in names if "/_targets/run/" not in clean(name)] or names
+        report(": ".join([rule, "error", *names[:1], str(error.strerror or error)]) + "\n")
         return 1
     return 0
 

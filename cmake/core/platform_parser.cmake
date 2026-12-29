@@ -106,9 +106,13 @@ function(_targets_parse_platforms_for OUT_VAR PLATFORM)
 endfunction()
 
 # Filter the lists <PREFIX>_<KEYWORD> of the calling function for each KEYWORD in ARGN. A list
-# without any of the platform words is left alone.
+# without any of the platform words is left alone. The copies of inputs that an interrupted build
+# leaves behind are no files of the project, but file(GLOB_RECURSE) can find them.
 macro(_targets_pick_platforms PREFIX)
   foreach(_targets_key ${ARGN})
+    if("${${PREFIX}_${_targets_key}}" MATCHES "(^|[/;])_targets/run/")
+      list(FILTER ${PREFIX}_${_targets_key} EXCLUDE REGEX "(^|/)_targets/run/")
+    endif()
     if("${${PREFIX}_${_targets_key}}" MATCHES
        "(^|;)(WINDOWS|LINUX|MACOS|ANDROID|EMSCRIPTEN|DEFAULT|LITERAL)(;|$)")
       _targets_parse_platforms(${PREFIX}_${_targets_key} ${${PREFIX}_${_targets_key}})

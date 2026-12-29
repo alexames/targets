@@ -135,6 +135,12 @@ endfunction()
 # exist.
 function(import_dependencies target dependencies)
   foreach(dependency ${dependencies})
+    if("${dependency}" MATCHES "^//([^:]+):([^:/]+)$")
+      string(REPLACE "/" "::" folders "${CMAKE_MATCH_1}")
+      message(FATAL_ERROR
+        "Targets: '${target}' depends on ${dependency}, which is a label of Bazel. Here it is "
+        "${PROJECT_NAME}::${folders}::${CMAKE_MATCH_2}, if ${CMAKE_MATCH_1} is a folder of SOURCE_ROOT.")
+    endif()
     _targets_property(label GLOBAL PROPERTY "_targets_label_${dependency}")
     if(NOT TARGET ${dependency} AND NOT label)
       # "MyProject::Core::Math" -> ["MyProject", "Core", "Math"], of which the middle

@@ -38,6 +38,6 @@ function(package_script)
 endfunction()
 package_script()
 
-foreach(part headers two needs parts names embedding left_out cycle)
+foreach(part headers two needs parts names embedding left_out cycle own)
   add_subdirectory(${part})
 endforeach()

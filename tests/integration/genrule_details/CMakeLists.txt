@@ -8,6 +8,7 @@ if(cross)
   # Ninja has one command for all configurations here.
   genrule(TARGET Both ALL TOOL write.py OUTPUTS both.txt OUTPUT_DIRECTORIES both
     ARGUMENTS always both.txt both/file.txt)
+  genrule(TARGET Folder ALL TOOL write.py OUTPUT_DIRECTORIES folder ARGUMENTS always folder/file.txt)
   return()
 endif()
 add_subdirectory(other)
@@ -22,12 +23,48 @@ genrule(TARGET Names ALL TOOL cmake FOR_EACH 0 off N ./TOOL OUTPUTS "names/<NAME
   ARGUMENTS -E copy <INPUT> <OUTPUT>)
 embed_binary(TARGET Embedded FILES 0 off N TOOL INPUTS ENVIRONMENT)
 cpp_binary(TARGET Main SOURCES main.cpp DEPENDENCIES Embedded)
+# If one of them changes, so do its results, and nothing else.
+genrule(TARGET Again ALL TOOL cmake FOR_EACH Names OUTPUTS "again/<NAME>"
+  ARGUMENTS -E copy <INPUT> <OUTPUT>)
+embed_binary(TARGET EmbeddedAgain FILES Again)
 file(GENERATE OUTPUT "${CMAKE_BINARY_DIR}/main-$<CONFIG>" CONTENT "$<TARGET_FILE:Main>")
 
 # CMake would join some of these values with the next one.
 genrule(TARGET Values ALL TOOL show.py OUTPUTS values.txt
   ARGUMENTS <OUTPUT> "s/[/(/" "a]" "C:\\folder\\" "cc -c $< -o x" "a > b" last
   ENVIRONMENT "FIRST=[\\" "ProgramFiles(x86)=C:/Program Files (x86)" "LAST=\$<" )
+
+# CMake reads the regular expressions itself.
+genrule(TARGET Filtered ALL TOOL show.py OUTPUTS filtered.txt
+  ARGUMENTS <OUTPUT> "$<FILTER:a.cpp;a.h;b.h,INCLUDE,\\.h$>" "<$<FILTER:[a];b,EXCLUDE,[[]>>"
+  ENVIRONMENT "FIRST=$<JOIN:$<FILTER:a.h;a.c,EXCLUDE,[.]h$>,+>" "LAST=$<1:[]>")
+
+# find_library() makes such a target.
+add_library(Unknown UNKNOWN IMPORTED)
+set_target_properties(Unknown PROPERTIES IMPORTED_LOCATION "${CMAKE_CURRENT_SOURCE_DIR}/off")
+genrule(TARGET FromLibrary ALL TOOL cmake INPUTS Unknown OUTPUTS from_library.txt
+  ARGUMENTS -E copy <INPUT> <OUTPUT>)
+
+# Inputs that only the build can name. It has to make them first.
+cpp_library(TARGET Library SOURCES PRIVATE library.cpp)
+cpp_library(TARGET Objects OBJECT SOURCES PRIVATE library.cpp)
+add_custom_command(OUTPUT report.txt COMMAND "${CMAKE_COMMAND}" -E touch report.txt VERBATIM)
+add_custom_target(Report DEPENDS report.txt)
+set_property(TARGET Report PROPERTY REPORT "${CMAKE_CURRENT_BINARY_DIR}/report.txt")
+genrule(TARGET FromBuild TOOL cmake OUTPUTS from_build.txt ARGUMENTS -E touch <OUTPUT>
+  INPUTS $<TARGET_FILE:P::Library> $<TARGET_OBJECTS:Objects> $<TARGET_PROPERTY:Report,REPORT>)
+# This one makes a file for the program whose sources it reads.
+genrule(TARGET FromSources TOOL cmake INPUTS "$<TARGET_PROPERTY:Reading,SOURCES>"
+  OUTPUTS from_sources.h ARGUMENTS -E touch <OUTPUT>)
+cpp_binary(TARGET Reading SOURCES "${CMAKE_CURRENT_SOURCE_DIR}/main.cpp" DEPENDENCIES Embedded)
+add_dependencies(Reading FromSources)
+
+# A killed build leaves copies of its inputs behind.
+file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/_targets/run/0/bin/in/left.txt" "left")
+file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/in/right.txt" "right")
+file(GLOB_RECURSE files "${CMAKE_CURRENT_BINARY_DIR}/right.txt" "${CMAKE_CURRENT_BINARY_DIR}/left.txt")
+genrule(TARGET FromGlob ALL TOOL cmake INPUTS ${files} OUTPUTS from_glob.txt
+  ARGUMENTS -E copy <INPUT> <OUTPUT>)
 
 # The name of the input is one of this folder.
 genrule(TARGET InFolder ALL TOOL cmake WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/other"

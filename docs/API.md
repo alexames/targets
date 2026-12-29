@@ -309,7 +309,7 @@ flatbuffer_cpp_library(
 | Argument | |
 | --- | --- |
 | `SCHEMAS` | The `.fbs` files, and rules that make some. Required. |
-| `SCHEMA_ROOT_DIR` | Where the names in `include` statements start. A schema `Game/Player.fbs` in there becomes `#include "Game/Player_generated.h"`. Default: `SOURCE_ROOT` of the project. |
+| `SCHEMA_ROOT_DIR` | Where the names in `include` statements start. A schema `Game/Player.fbs` in there becomes `#include "Game/Player_generated.h"`. Default: `SOURCE_ROOT` of the project, or the directory of a `CMakeLists.txt` that is not in there. |
 | `INCLUDE_PREFIX` | A folder in front of these names. With `game`, C++ files say `#include "game/player_generated.h"`. `flatc` puts it in front of every schema that these ones include, so the libraries under `DEPENDENCIES` have to have the same one. |
 | `DEPENDENCIES` | The libraries whose schemas these ones include. Linked `PUBLIC`. |
 | `FLAGS` | Flags for `flatc`, instead of `--scoped-enums --gen-object-api --keep-prefix`. |
@@ -553,7 +553,7 @@ directories below `SOURCE_ROOT`, and the name of the target.
 | `Source/Audio/Codecs` | `TARGET Ogg` | `Engine::Audio::Codecs::Ogg` |
 
 A label under `DEPENDENCIES`, or among the files or targets of another rule, imports the directory
-that it names, so nobody has to keep `add_subdirectory()` calls in order. Two directories cannot
+that it names, so nobody has to keep `add_subdirectory()` calls in order. Two directories should not
 import each other. Within one `CMakeLists.txt`, declare a target before you use it.
 
 The name of the project is that of the enclosing `project()`, not of the top-level one. A project
@@ -988,12 +988,15 @@ install a target in the same way:
 | `MyProjectConfig.cmake`, its version file and the exported targets | `lib/cmake/MyProject` | `Development` |
 
 - The folders are those of `GNUInstallDirs`, such as `CMAKE_INSTALL_BINDIR`, with their values at the
-  rule. `CMAKE_INSTALL_DEFAULT_COMPONENT_NAME` replaces both components if the project sets it.
+  rule. If the project sets `CMAKE_INSTALL_DEFAULT_COMPONENT_NAME`, it replaces both components of what
+  `INSTALL` and `EXPORT` install.
 - A program brings the shared libraries of the build that it links, and finds them wherever the folder is
   moved. List one that only a generator expression names under `BINARIES` of
   [`targets_package()`](#targets_package).
 - The config finds the packages that provide the external libraries, so consumers do not have to. CMake
   warns if it cannot tell which package that is.
+- If the project itself makes a `MyProjectConfig.cmake` or its version file in `PROJECT_BINARY_DIR`, the
+  package has that one.
 - **`EXPORT <set>`** implies `INSTALL` and names the export set. It is `<Project>Targets` by default.
   A project has one config for all of its sets. A program is only exported with `EXPORT`.
 - A rule counts from its call on, like `install()` itself: an `install(CODE)` after it finds the file. What
@@ -1004,8 +1007,8 @@ install a target in the same way:
 - An embedded project installs its package along with yours. `add_subdirectory(engine EXCLUDE_FROM_ALL)`
   leaves it out, except for the shared libraries that your programs need. If an installed library of yours
   links one of its libraries, whoever uses yours has to get that package from somewhere else.
-- Two programs whose `DATA` has different files of the same name cannot share `bin`. `INTO` in
-  `targets_package()` gives each its own folder.
+- Two programs whose `DATA` has different files of the same name cannot share `bin`. Remove `INSTALL` from
+  the rule of one of them, and give it a folder with `INTO` in `targets_package()`.
 
 ### Describing a package
 
@@ -1181,7 +1184,7 @@ targets_get_file_owner(
 )
 ```
 
-The targets that declare a file. The path is relative to the `CMakeLists.txt`.
+The targets that have a file under `SOURCES`. The path is relative to the `CMakeLists.txt`.
 
 ```cmake
 targets_inventory(
@@ -1277,6 +1280,7 @@ These need a newer version of CMake:
 | --- | --- | --- |
 | DLLs beside programs | 3.21 | is left out |
 | `RUNTIME_DEPENDENCIES AUTO` | 3.21 | is an error |
+| `genrule(DEPFILE)` with Visual Studio and Xcode | 3.21 | has no effect, with a warning |
 | Finding the package of an imported target that is not named after it, for an installed library that links it | 3.21 | name the package under `DEPENDENCIES` |
 | Checking each compile with the Ninja Multi-Config generator, besides the scan | 3.25 | is left out |
 
@@ -1288,12 +1292,13 @@ These still work, but new code should not use them:
 
 | Name | Now |
 | --- | --- |
-| `HEADERS <file>...` | `SOURCES PUBLIC <file>...` |
+| `HEADERS <file>...` | `SOURCES PUBLIC <file>...`, or `SOURCES <file>...` for programs and tests |
 | `SOURCES <file>...` without keywords in `cpp_library()` | `SOURCES PRIVATE <file>...` |
 | `cpp_target(TYPE <LIBRARY\|EXECUTABLE> ...)` | `cpp_library()`, `cpp_binary()` |
 | `targets_codegen()` | [`genrule()`](#genrule) |
 | `targets_deploy_claude_skills()` | [`targets_deploy_skills()`](#targets_deploy_skills) |
 | `TARGETS_SOURCE_DIR`, `TARGETS_BINARY_DIR` | `targets_configure(SOURCE_ROOT ... BINARY_ROOT ...)` |
+| `TARGETS_DISABLE_CODEGEN_CACHE` | `targets_configure(CODEGEN_CACHE OFF)` |
 
 The first two are reported once. `-DTARGETS_WARN_ALL_LEGACY_SOURCES=ON` reports each call.
 [Migration](MIGRATION.md) describes what changed between versions.

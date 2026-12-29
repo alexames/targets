@@ -110,7 +110,7 @@ ${closing} // namespace ${args_NAMESPACE}
 ")
     list(APPEND headers "${header}")
     _targets_generate("${context}" "${args_TARGET}" TOOL "${tool}"
-      INPUTS "${file}" ${rules}
+      INPUTS "${file}"
       OUTPUTS "${output}/${identifier}.cpp"
       ARGUMENTS "${file}" <OUTPUT> "${args_NAMESPACE}::${identifier}")
     list(APPEND sources ${made_files})

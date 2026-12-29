@@ -28,8 +28,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `flatbuffer_cpp_library(BINARY_SCHEMA_FLAGS)`, and the property `FLATBUFFERS_BINARY_SCHEMAS` with
   the paths of the binary schemas (#155).
 - Platform keywords such as `WINDOWS` work in every list of files, options, definitions, packages and
-  targets. `PRECOMPILE_HEADERS`, `SANITIZERS`, `SCHEMAS`, `PROTOS`, `FLAGS`, `targets_resources` and
-  `embed_binary` did not know them.
+  targets. `PRECOMPILE_HEADERS`, `SANITIZERS`, `SCHEMAS`, `PROTOS`, `FLAGS`, `targets_resources`,
+  `embed_binary` and `set_folder_for_targets` did not know them.
 - `targets_package` describes a whole package: `FILES`, `DIRECTORIES` and the files of rules,
   `INTO <folder>` for where they go, `EXCLUDE` for what to leave out, and `ARCHIVES` for `cpack`.
   `BINARIES` also takes plugins and programs of other packages. A call can add to the package that the
@@ -116,7 +116,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A dependency that is declared later in the same file, or not at all, has a message that says so.
 - Mistakes that went unnoticed stop CMake: a file under `DATA` that does not exist, a word in a list that
   is almost the name of an argument, such as `DEPENDENCY`, a `SOURCE_ROOT` without a folder, unknown
-  arguments of `find_targets()`, and a folder that this or `import_all()` cannot find.
+  arguments of `find_targets()`, and a folder that this or `import_all()` cannot find. `CXX_STANDARD`,
+  `WARNINGS` and `WERROR` of an `INTERFACE` library, which have no effect, give a warning.
 - `targets_import_all()` leaves out build directories, directories that the project adds by itself, and what
   a project in a folder of its own has not added.
 - `cpp_test` warns if two programs have a Google Test case of the same name, because CTest gives both the
@@ -181,7 +182,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A library without public headers can be used from a package that has no `include` folder.
 - `LICENSE LICENSE` and `README README` work. The usage text for vcpkg is valid again and comes with every
   port, and the test suite builds the complete examples of the documentation (#170).
-- `targets_validate(NO_ABSOLUTE_INSTALL_PATHS)` reports library files, too.
+- `targets_validate(NO_ABSOLUTE_INSTALL_PATHS)` reports library files, too, and `NO_UNRESOLVED_DEPENDENCIES`
+  knows the libraries that another directory has found with `find_package()`.
 - `add_subdirectory()` and FetchContent no longer add the examples, tests and installation of Targets
   to the project, and `include(Targets)` works afterwards (#172).
 - `cmake_file_sync.py` follows `git mv` for entries without quotes, into subfolders, and for names with

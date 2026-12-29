@@ -21,9 +21,11 @@ foreach(name Names::core::Core Names::Extra Names::core::Extra Names::core::Core
     message(SEND_ERROR "The package Names has no ${name}")
   endif()
 endforeach()
+find_package(Own 7.7 EXACT CONFIG REQUIRED)
 find_package(Embedding CONFIG REQUIRED)
 find_package(Guessing CONFIG REQUIRED)
 add_executable(Use main.cpp)
 target_link_libraries(Use PRIVATE Headers::Plain Headers::Varying First::Alone Second::Above
-  Needs::Needy Parts::Common Parts::Lonely Names::core::effects Embedding::Listed Guessing::Guessed)
+  Needs::Needy Parts::Common Parts::Lonely Names::core::effects Embedding::Listed Guessing::Guessed
+  Own::Own)
 file(GENERATE OUTPUT "${CMAKE_BINARY_DIR}/program-$<CONFIG>" CONTENT "$<TARGET_FILE:Use>")

@@ -24,8 +24,12 @@
 | embeds another project that uses Targets | call `targets_configure()` in that project if it needs settings. It does not get yours. |
 | calls `targets_configure()` after a rule | move the call in front of the first rule. A warning names the rules that miss its settings. |
 | has mistakes that went unnoticed | correct them where CMake stops now: a file under `DATA` that does not exist, a word in a list that is almost the name of an argument, such as `DEPENDENCY`, a `SOURCE_ROOT` without a folder, unknown arguments of `find_targets()`, and a folder that this or `import_all()` cannot find. |
-| has a relative `NAMESPACE_ROOT` | check the labels. It starts at the `CMakeLists.txt` now, and used to have no effect. |
+| has a relative `NAMESPACE_ROOT` | check the labels. It starts at the `CMakeLists.txt` now. It used to have no effect or to be an error. |
 | has a test with a relative `WORKING_DIRECTORY` | write `${CMAKE_CURRENT_BINARY_DIR}/<folder>` for one in the build directory. If the `CMakeLists.txt` has a folder of that name beside it, the relative path means that one now. |
+| has a `PUBLIC` header outside of `HEADER_DIR` in a library with `INSTALL` or `EXPORT` | move it, or add its folder to `INCLUDES PUBLIC`. The package used to lack this header without a word. |
+| has `NO_DEFAULT_FLAGS` in a rule | check the C++ standard. It is that of the project now. The keyword used to drop it. |
+| has `SOVERSION` without `VERSION` | remove it if the library should keep its name. It used to be ignored. |
+| starts programs in the debugger of Visual Studio | set `WORKING_DIRECTORY` for those that need another folder than their own. |
 | has a rule and a folder of the same name, and lists it under `DATA` or `FILES` | write `./<folder>` for the folder. The name alone stands for the files of the rule. |
 | calls `targets_import_all()` with a folder | leave the folder out, or call `import_all(<folder>)`. It used to be ignored. |
 | makes an alias for an `embed_binary()` or `flatbuffer_cpp_library()` | remove it if it is the [label](API.md#labels-and-directories) of the library, such as `Engine::Assets::Images`. The rules make that one themselves now. |
@@ -53,8 +57,10 @@ packages. These calls and variables became simpler:
 - The tool gets a relative path for each absolute one in `ARGUMENTS` and `ENVIRONMENT`. One that changes
   its working directory has to make them absolute first, for example with `os.path.abspath()`.
 - A semicolon in an argument reaches the tool. Remove a backslash that you put in front of it.
-- An argument that contains a generator expression is still split at semicolons. It is left out if it is
-  empty.
+- An argument that contains a generator expression is now split at semicolons, so
+  `$<TARGET_PROPERTY:Core,COMPILE_DEFINITIONS>` gives the tool one argument for each definition. To pass
+  a list as a single one, join it with another character: `$<JOIN:$<TARGET_PROPERTY:...>,|>`. An empty
+  argument is left out.
 - Words such as `<INPUT>` in `ARGUMENTS`, `OUTPUTS` and `ENVIRONMENT` are placeholders.
 - An input that is a folder, or that neither exists nor is made by an earlier rule, is an error
   when CMake runs.
@@ -81,8 +87,10 @@ The schema rules and `embed_binary()` work the same way now:
   the word from the rule.
 - What `INSTALL` and `EXPORT` install has the components `Runtime` and `Development`, unless the project
   sets `CMAKE_INSTALL_DEFAULT_COMPONENT_NAME`.
-- The config finds external packages by itself. Remove `find_dependency()` calls that you added, or
-  keep them in `DEPENDENCIES` if they ask for a version.
+- The config finds external packages by itself, so most projects need none of their own any more. A
+  `<Project>Config.cmake` that your project makes in `PROJECT_BINARY_DIR` is still the one that the package
+  has. To replace it, remove the code that makes it, delete the file, and move `find_dependency()` calls
+  that ask for a version to `DEPENDENCIES`.
 - A slash at the end of a folder counts: `targets_package_files(DIRECTORIES Templates/)` installs the files
   in it. Without the slash, it installs the folder.
 - `targets_package_files()` stops if the package does not exist, or a file.
@@ -277,11 +285,13 @@ The rules differ from the commands of CMake in these points:
   keep the lines `#include "audio/mixer.h"` and the directories as they are, write
   `targets_configure(SOURCE_ROOT . HEADER_DIR "${CMAKE_CURRENT_SOURCE_DIR}")` in the top-level file, and name
   the headers from there: `SOURCES PUBLIC audio/mixer.h PRIVATE mixer.cpp` in `audio/CMakeLists.txt`.
+  Generated ones need the folder, too: `OUTPUTS audio/version.h` for a `genrule()`, and
+  `PROTO_ROOT_DIR ..` for the schemas of a folder.
 - `data` keeps its folders in Bazel. `DATA testdata/a.txt` puts `a.txt` beside the program. For another folder,
   use [`targets_resources(DESTINATION audio/testdata)`](API.md#targets_resources).
 - The name of a target is unique in the whole build, not only in its directory.
 - `visibility` has no counterpart. Every target can depend on every other.
 - A target can include the headers of its direct dependencies only, as with `layering_check`.
 - Tools run in a private folder, not in a sandbox. Tests run in a folder with their `DATA`.
-- Two directories cannot depend on each other, even if their targets form no circle. Move one of the
+- Two directories should not depend on each other, even if their targets form no circle. Move one of the
   targets.
