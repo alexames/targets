@@ -69,6 +69,11 @@ cpp_binary(TARGET Foreign SOURCES join.cpp)
 set_property(TARGET Foreign PROPERTY CROSSCOMPILING_EMULATOR cmake -E env "LOG=${log}.emulated")
 genrule(TARGET Emulated ALL TOOL Foreign INPUTS prefix.txt OUTPUTS emulated.txt BYPRODUCTS counted.txt
   ARGUMENTS <OUTPUT> counted.txt <INPUT>)
+# A program of a package is one for this system, even if the toolchain names an emulator.
+set(CMAKE_CROSSCOMPILING_EMULATOR no-such-emulator)
+add_executable(Host::cmake IMPORTED)
+set_property(TARGET Host::cmake PROPERTY IMPORTED_LOCATION "${CMAKE_COMMAND}")
+genrule(TARGET Hosted ALL TOOL Host::cmake OUTPUTS hosted.txt ARGUMENTS -E touch <OUTPUT>)
 set(CMAKE_CROSSCOMPILING FALSE)
 
 # An object file.

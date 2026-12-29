@@ -623,6 +623,13 @@ class Shared(Base):
         self.input.touch()
         self.assertEqual(self.run_cached(f"program={program}"), "miss")
 
+    def test_program_of_emscripten(self):
+        program = self.write(self.binary / "bin/gen.js", "load('gen.wasm')")
+        for content, expected in ("1", "miss"), ("2", "miss"), ("1", "hit"):
+            self.write(self.binary / "bin/gen.wasm", content)
+            self.input.touch()
+            self.assertEqual(self.run_cached(f"program={program}"), expected)
+
     def test_unused_entries_go(self):
         self.run_cached()
         old = self.entries()[0]

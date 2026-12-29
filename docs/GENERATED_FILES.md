@@ -84,7 +84,8 @@ two generated `.cpp` files, and everything that links `Names` can include `color
 The script counts as an input. List the modules that it imports under `INPUTS`.
 
 When you build for another system, a program of the project runs through its
-`CROSSCOMPILING_EMULATOR`. Without one the call is an error.
+`CROSSCOMPILING_EMULATOR`. Without one the call is an error. A program of a package has to be one for
+your computer.
 
 ### Inputs
 

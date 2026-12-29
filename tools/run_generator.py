@@ -798,7 +798,8 @@ class Cache:
             return f"{path} {identity(path)}"  # Windows cannot read what the Store installs.
 
     def companions(self):
-        """The libraries that a tool may load: those that the rule names and those beside it.
+        """The libraries that a tool may load: those that the rule names and those beside it. The
+        code of a program that Emscripten made is such a file, too.
 
         In the build directory, other targets put libraries beside a tool as well, at any time.
         There, only those count whose name is in the tool or in a library that it loads.
@@ -810,7 +811,7 @@ class Cache:
                 continue
             paths = found if below(folder, self.step.binary) is None else beside
             paths.update(f"{folder}/{name}" for name in os.listdir(folder)
-                         if re.search(r"\.(dll|dylib|so)(\.[0-9.]+)?$", name.lower()))
+                         if re.search(r"\.(dll|dylib|so|wasm)(\.[0-9.]+)?$", name.lower()))
         beside -= found
         unread = [self.step.tool, *found]
         while beside and unread:
