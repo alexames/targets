@@ -1674,6 +1674,12 @@ foreach(config RelWithDebInfo Release)
     -P "${CMAKE_CURRENT_LIST_DIR}/integration/reproducible/run.cmake")
 endforeach()
 
+# These need the DLLs beside programs, which CMake knows since 3.21.
+if(WIN32 AND CMAKE_VERSION VERSION_LESS 3.21)
+  set_tests_properties(configure_on packaging package_parts shared_libraries reproducible_RelWithDebInfo
+    reproducible_Release PROPERTIES DISABLED ON)
+endif()
+
 foreach(scenario valid cycle unresolved leak path bad_rule)
   add_test(NAME project_rules_${scenario} COMMAND "${CMAKE_COMMAND}"
     -S "${CMAKE_CURRENT_LIST_DIR}/integration/project_rules"

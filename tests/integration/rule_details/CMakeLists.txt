@@ -63,7 +63,11 @@ cpp_test(TARGET Folders SOURCES folders.cpp DEPENDENCIES Exported
 # ml64 knows few of the options that cl gets.
 if(CMAKE_CXX_COMPILER_ID STREQUAL "MSVC" AND CMAKE_CXX_COMPILER_ARCHITECTURE_ID STREQUAL "x64")
   enable_language(ASM_MASM)
-  cpp_library(TARGET Assembler WARNINGS strict WERROR SOURCES PRIVATE assembler.asm)
+  set(more "")
+  if(NOT CMAKE_ASM_MASM_CREATE_STATIC_LIBRARY MATCHES "/out:")
+    set(more part.cpp)  # CMake 3.20 cannot make a library of assembler files alone.
+  endif()
+  cpp_library(TARGET Assembler WARNINGS strict WERROR SOURCES PRIVATE assembler.asm ${more})
 endif()
 
 # The settings of one target win over those of the project. A program takes them without keywords.

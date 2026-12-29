@@ -1,6 +1,9 @@
 cmake_minimum_required(VERSION 3.20)
 file(REMOVE_RECURSE "${work}")
 set(source "${work}/source é")
+if(CMAKE_HOST_WIN32 AND CMAKE_VERSION VERSION_LESS 3.21)
+  set(source "${work}/source e")  # CMake does not find it again by the other name.
+endif()
 set(build "${work}/build")
 set(log "${work}/log.txt")
 file(COPY "${CMAKE_CURRENT_LIST_DIR}/" DESTINATION "${source}")
