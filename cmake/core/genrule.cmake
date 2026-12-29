@@ -893,6 +893,11 @@ function(_targets_add_steps)
     set(${name} "")
   endforeach()
 
+  # A variable of the project with such a name would give the placeholder a meaning.
+  foreach(name INPUT INPUTS OUTPUT OUTPUTS OUTPUT_DIRECTORY NAME STEM DIRECTORY DEPFILE)
+    unset(fill_${name})
+  endforeach()
+
   _targets_find_inputs(INPUTS)
   list(REMOVE_DUPLICATES inputs)
   set(listed "${inputs}")

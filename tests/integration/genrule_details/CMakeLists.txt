@@ -34,6 +34,15 @@ genrule(TARGET Values ALL TOOL show.py OUTPUTS values.txt
   ARGUMENTS <OUTPUT> "s/[/(/" "a]" "C:\\folder\\" "cc -c $< -o x" "a > b" last
   ENVIRONMENT "FIRST=[\\" "ProgramFiles(x86)=C:/Program Files (x86)" "LAST=\$<" )
 
+# Other arguments, another environment or another tool make other files.
+genrule(TARGET Worded ALL TOOL show.py OUTPUTS worded.txt ARGUMENTS <OUTPUT> "${word}"
+  ENVIRONMENT "FIRST=${word}")
+set(tool ./tool.sh)
+if(CMAKE_HOST_WIN32)
+  set(tool ./tool.cmd)
+endif()
+genrule(TARGET ByPath ALL TOOL ${tool} OUTPUTS by_path.txt ARGUMENTS <OUTPUT>)
+
 # CMake reads the regular expressions itself.
 genrule(TARGET Filtered ALL TOOL show.py OUTPUTS filtered.txt
   ARGUMENTS <OUTPUT> "$<FILTER:a.cpp;a.h;b.h,INCLUDE,\\.h$>" "<$<FILTER:[a];b,EXCLUDE,[[]>>"

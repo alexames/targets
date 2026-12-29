@@ -582,8 +582,11 @@ def check(step, status, text):
             import shlex
             command = " ".join(map(shlex.quote, command))
         hint = "" if step.local else " It saw only the files that the rule declares."
-        if status in NOT_FOUND and not step.local and not step.search:
-            hint += (f" It did not see the {'PATH' if WINDOWS else 'PATH and LD_LIBRARY_PATH'} of this "
+        # The loader of macOS aborts a program, as many other errors do.
+        missing = status in NOT_FOUND or "Library not loaded" in text
+        if missing and not step.local and not step.search:
+            library_path = "DYLD_LIBRARY_PATH" if sys.platform == "darwin" else "LD_LIBRARY_PATH"
+            hint += (f" It did not see the {'PATH' if WINDOWS else f'PATH and {library_path}'} of this "
                      "shell either. If it needs that to find a program or a library, set it under "
                      "ENVIRONMENT.")
         if status > 0xFFFF:

@@ -13,6 +13,16 @@ file(WRITE "${source}/found.txt" "include part.txt\n")
 file(WRITE "${source}/part.txt" "part")
 file(WRITE "${source}/library.cpp" "int library() { return 1; }\n")
 
+function(write_tool word)
+  if(CMAKE_HOST_WIN32)
+    file(WRITE "${source}/tool.cmd" "@echo ${word}> %1\n")
+  else()
+    file(WRITE "${source}/tool.sh" "#!/bin/sh\necho ${word} > \"$1\"\n")
+    file(CHMOD "${source}/tool.sh" PERMISSIONS OWNER_READ OWNER_WRITE OWNER_EXECUTE)
+  endif()
+endfunction()
+write_tool(first)
+
 function(run)
   execute_process(COMMAND ${ARGN} RESULT_VARIABLE result OUTPUT_VARIABLE printed ERROR_VARIABLE printed)
   if(NOT result EQUAL 0)
@@ -53,7 +63,8 @@ function(expect path content)
 endfunction()
 
 set(build "${work}/build")
-run("${CMAKE_COMMAND}" -S "${source}" -B "${build}" "-Drepo=${repo}" -DCMAKE_BUILD_TYPE=Release)
+run("${CMAKE_COMMAND}" -S "${source}" -B "${build}" "-Drepo=${repo}" -DCMAKE_BUILD_TYPE=Release
+  -Dword=first)
 file(STRINGS "${build}/CMakeCache.txt" generator REGEX "^CMAKE_GENERATOR:")
 build("by_script.txt;made.py" --config Release --target ByScript)
 expect(by_script.txt "a script")
@@ -90,6 +101,15 @@ expect(found.txt "part\n")
 file(WRITE "${source}/0" "O")
 set(changed _embed_binary/Embedded/_0.cpp _embed_binary/EmbeddedAgain/_0_0_txt.cpp again/0 names/0)
 build("${changed}" --config Release)
+
+expect(worded.txt "'first'\n'first'\n")
+run("${CMAKE_COMMAND}" -Dword=second "${build}")
+build("from_glob.txt;worded.txt" --config Release)  # CMake wrote the input of the first one again.
+expect(worded.txt "'second'\n'second'\n")
+expect(by_path.txt "first\n")
+write_tool(second)
+build(by_path.txt --config Release)
+expect(by_path.txt "second\n")
 
 # The folder stays empty, gets a file and loses it.
 foreach(words IN ITEMS " " "one" " ")

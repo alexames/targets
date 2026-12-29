@@ -227,7 +227,6 @@ function(_targets_copy_resources destination given_FILES given_DIRECTORIES)
   set_property(TARGET "${item}" PROPERTY TARGETS_RESOURCE_CALLS "${call}")
   set(stage "_targets_resources_${item}_${call}")
   set_property(GLOBAL APPEND PROPERTY _targets_stages "${stage}")
-  # CMP0112 NEW lets the stage target refer to the output directory without a cycle.
   # In one folder, so that a target can see what others list for the same place.
   set(base "${CMAKE_BINARY_DIR}/_targets/resources-$<CONFIG>/${stage}")
   file(GENERATE OUTPUT "${base}.txt" CONTENT "$<TARGET_FILE_DIR:${item}>\n${list}")
@@ -239,7 +238,8 @@ function(_targets_copy_resources destination given_FILES given_DIRECTORIES)
   _targets_setting(stage_runtime_dlls STAGE_RUNTIME_DLLS ON)
   if(programs AND WIN32 AND stage_runtime_dlls AND CMAKE_VERSION VERSION_GREATER_EQUAL 3.21)
     # A copy looks for its DLLs in its own folder. They stay when the data changes, because the
-    # program of that folder can need them, too.
+    # program of that folder can need them, too. If this command named that folder, it would wait for
+    # the target in projects with a minimum version before 3.19, and the target waits for it.
     set(kind "$<TARGET_PROPERTY:\\1,TYPE>")
     set(loaded "$<OR:$<STREQUAL:${kind},EXECUTABLE>,$<STREQUAL:${kind},SHARED_LIBRARY>")
     string(APPEND loaded ",$<STREQUAL:${kind},MODULE_LIBRARY>>")
@@ -247,7 +247,7 @@ function(_targets_copy_resources destination given_FILES given_DIRECTORIES)
     list(TRANSFORM programs REPLACE "[$]<TARGET_FILE:([^<>]+)>"
       "$<$<AND:${ours},${loaded}>:$<TARGET_RUNTIME_DLLS:\\1>>")
     list(APPEND command COMMAND "${python}" -I -S -B "${script}"
-      --into "$<TARGET_FILE_DIR:${item}>/${destination}" ${programs} COMMAND_EXPAND_LISTS)
+      --beside "${base}.txt" "./${destination}" ${programs} COMMAND_EXPAND_LISTS)
   endif()
   set(stamped "Ninja|Makefiles")
   _targets_takes_depfile(takes_depfile)

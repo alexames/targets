@@ -24,6 +24,15 @@ endforeach()
 find_package(Own 7.7 EXACT CONFIG REQUIRED)
 find_package(Embedding CONFIG REQUIRED)
 find_package(Guessing CONFIG REQUIRED)
+# Another processor
+set(bytes "${CMAKE_SIZEOF_VOID_P}")
+set(CMAKE_SIZEOF_VOID_P 2)
+find_package(Portable CONFIG REQUIRED)
+find_package(Headers CONFIG QUIET)
+if(Headers_FOUND)
+  message(SEND_ERROR "The package Headers has libraries for another processor")
+endif()
+set(CMAKE_SIZEOF_VOID_P "${bytes}")
 add_executable(Use main.cpp)
 target_link_libraries(Use PRIVATE Headers::Plain Headers::Varying First::Alone Second::Above
   Needs::Needy Parts::Common Parts::Lonely Names::core::effects Embedding::Listed Guessing::Guessed

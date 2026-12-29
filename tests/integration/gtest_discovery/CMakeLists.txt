@@ -15,6 +15,8 @@ else()
   cpp_test(TARGET Arguments SOURCES arguments.cpp NO_MAIN LABELS arguments DEFINITIONS MORE
     ARGS EXTRA_ARGS "" "a;b" DISCOVERY_MODE)
 endif()
+# This program lists no case.
+cpp_test(TARGET Empty SOURCES empty.cpp NO_MAIN LABELS empty)
 # CTest knows a test by its name, so one of these gets what the other one asks for.
 foreach(name First Second)
   cpp_test(TARGET ${name} SOURCES one.cpp NO_MAIN DEFINITIONS NAME="Same" LABELS ${name})

@@ -6,6 +6,10 @@ add_library(Plain STATIC "${CMAKE_SOURCE_DIR}/Plain.cpp")
 target_include_directories(Plain PUBLIC "${CMAKE_SOURCE_DIR}/include")
 targets_package(NAME Headers LIBRARIES Plain FILES INTO include "${CMAKE_SOURCE_DIR}/include/Plain.h")
 
+# Nothing in this package is made for a processor.
+cpp_library(TARGET Portable INTERFACE HEADER_DIR "${CMAKE_SOURCE_DIR}/include" SOURCES PUBLIC Portable.h)
+targets_package(NAME Portable LIBRARIES Portable)
+
 # Paths with a condition, and with the name of the configuration
 genrule(TARGET Value TOOL make_value.cmake OUTPUTS made/$<CONFIG>/value.h
   ARGUMENTS "-Dto=<OUTPUT>" -Dvalue=$<IF:$<CONFIG:Debug>,1,2>)

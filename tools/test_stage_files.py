@@ -333,6 +333,14 @@ class StageFiles(unittest.TestCase):
             self.assertEqual([errors, [process.returncode for process in running]], [[""] * 8, [0] * 8])
             self.assertEqual(self.copies(), {"a.dll": text})
 
+    def test_beside_the_target(self):
+        self.stage()
+        self.write("lib/a.dll", "a")
+        command = [sys.executable, "-I", "-S", "-B", SCRIPT, "--beside", self.root / "lists/main.txt",
+                   "./plugins", self.root / "lib/a.dll"]
+        subprocess.run(command, check=True)
+        self.assertEqual(self.copies()["plugins/a.dll"], "a")
+
     def test_leaves_an_equal_file_of_another_target(self):
         other = self.write("bin/one.txt", "1")
         before = other.stat().st_mtime_ns

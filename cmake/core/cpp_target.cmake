@@ -1210,7 +1210,7 @@ function(_targets_add_cpp_target rule)
   # applied to consumers via INTERFACE_COMPILE_OPTIONS/LINK_OPTIONS); PRIVATE entries apply only
   # to this target's own build. Each visibility is applied only when non-empty so an empty
   # section never reaches the underlying command.
-  if(PRIVATE_DEFINITIONS AND NOT args_INTERFACE)
+  if(NOT "${PRIVATE_DEFINITIONS}" STREQUAL "" AND NOT args_INTERFACE)
     target_compile_definitions(${args_TARGET} PRIVATE ${PRIVATE_DEFINITIONS})
   endif()
   _targets_parse_access_specifier("${context}" "${args_TYPE}" COPTS ${args_COPTS})
@@ -1296,13 +1296,13 @@ function(_targets_add_cpp_target rule)
   if(args_TYPE STREQUAL "EXECUTABLE")
     # Start where the DATA is, as other IDEs do.
     set(folder "$<TARGET_FILE_DIR:${args_TARGET}>")
-    if(args_WORKING_DIRECTORY)
+    if(NOT "${args_WORKING_DIRECTORY}" STREQUAL "")
       _targets_working_folder(folder "${args_WORKING_DIRECTORY}")
     endif()
     set_property(TARGET ${args_TARGET} PROPERTY VS_DEBUGGER_WORKING_DIRECTORY "${folder}")
   endif()
 
-  if(args_TYPE STREQUAL "EXECUTABLE" AND args_COMMAND_ARGUMENTS)
+  if(args_TYPE STREQUAL "EXECUTABLE" AND NOT "${args_COMMAND_ARGUMENTS}" STREQUAL "")
     set_target_properties(
       ${args_TARGET}
       PROPERTIES
@@ -1332,7 +1332,7 @@ function(_targets_add_cpp_target rule)
   endif()
 
   # Refresh platform-filtered DATA even when the executable does not relink.
-  if(args_DATA)
+  if(NOT "${args_DATA}" STREQUAL "")
     _targets_stage_data("${context}" ${args_TARGET} "${args_SOURCE_DIR}" ${args_DATA})
   endif()
 
@@ -1386,8 +1386,6 @@ function(_targets_add_cpp_target rule)
   set_target_properties("${args_TARGET}" PROPERTIES
     TARGETS_PRIVATE_FILES "${private_files}"
     TARGETS_SOURCE_ROOT "${args_SOURCE_DIR}"
-    TARGETS_PUBLIC_DEPS "${PUBLIC_DEPENDENCIES}"
-    TARGETS_PRIVATE_DEPS "${PRIVATE_DEPENDENCIES}"
     TARGETS_OTHER_PUBLIC "${other_public}"
     TARGETS_OTHER_PRIVATE "${other_private}"
     TARGETS_OTHER_DEPS "${PUBLIC_DEPENDENCIES_OTHER};${PRIVATE_DEPENDENCIES_OTHER}")

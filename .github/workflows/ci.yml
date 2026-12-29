@@ -97,9 +97,16 @@ jobs:
             build-debug/CMakeFiles/**/*.log
 
   minimum-versions:
-    name: Run test suite with CMake 3.20 and Python 3.8
+    name: Run test suite with CMake 3.20 and Python 3.8 (${{ matrix.generator }})
     # setup-python has no Python 3.8 for later versions.
     runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        # Generators with several configurations depend on more workarounds in old versions.
+        generator: ['Unix Makefiles', 'Ninja Multi-Config']
+    env:
+      CMAKE_GENERATOR: ${{ matrix.generator }}
 
     steps:
       - name: Checkout repository
@@ -122,8 +129,8 @@ jobs:
         with:
           python-version: '3.8'
 
-      - name: Install ccache
-        run: sudo apt-get update && sudo apt-get install -y ccache && ccache --version
+      - name: Install ccache and Ninja
+        run: sudo apt-get update && sudo apt-get install -y ccache ninja-build && ccache --version
 
       - name: Confirm that these versions are the ones on PATH
         shell: bash
@@ -161,7 +168,7 @@ jobs:
         shell: bash
         run: |
           cmake -B build -S . -DTARGETS_BUILD_TESTS=ON -DTARGETS_BUILD_EXAMPLES=OFF
-          ctest --test-dir build --output-on-failure --parallel 4 2>&1 | tee suite.log
+          ctest --test-dir build -C Release --output-on-failure --parallel 4 2>&1 | tee suite.log
           if grep -F '***Skipped' suite.log; then
             echo "This runner skipped the tests above."
             exit 1

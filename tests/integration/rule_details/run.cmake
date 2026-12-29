@@ -4,6 +4,13 @@ file(REMOVE_RECURSE "${work}")
 file(COPY "${CMAKE_CURRENT_LIST_DIR}/" DESTINATION "${work}/src")
 file(WRITE "${work}/src/unit tests/CMakeLists.txt"
   "cpp_binary(TARGET Outside SOURCES ../empty_main.cpp NAMESPACE_ROOT ../include)\n")
+foreach(word one two)
+  file(WRITE "${work}/src/${word}/word.txt" "${word}")
+endforeach()
+file(WRITE "${work}/src/off" "")
+# What another build tree has downloaded does not belong to the project.
+file(WRITE "${work}/src/other build/CMakeCache.txt" "")
+file(WRITE "${work}/src/other build/_deps/part/CMakeLists.txt" "message(SEND_ERROR \"imported\")\n")
 
 function(run)
   execute_process(COMMAND ${ARGN} RESULT_VARIABLE result OUTPUT_VARIABLE output ERROR_VARIABLE output)

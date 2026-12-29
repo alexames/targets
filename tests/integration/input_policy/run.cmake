@@ -17,6 +17,9 @@ function(build item)
   set(result "${result}" PARENT_SCOPE)
   # Ninja and MSBuild wrap or repeat long lines, so compare without line breaks.
   string(REGEX REPLACE "[\r\n]+" " " log "${out} ${err}")
+  # These paths can have spaces.
+  string(REPLACE "${work}" "work" log "${log}")
+  string(REPLACE "${CMAKE_CURRENT_LIST_DIR}" "here" log "${log}")
   set(log "${log}" PARENT_SCOPE)
 endfunction()
 function(expect)
@@ -77,7 +80,9 @@ expect("Transitive includes leaf[.]h: [^ ]+ requires a direct PRIVATE dependency
   "UncheckedMissing includes unchecked/undeclared[.]h: [^ ]+ requires a direct PRIVATE dependency on Unchecked::Unchecked")
 
 # Visual Studio and Xcode run no compiler launcher, so only these generators follow a compile.
-if(generator MATCHES "Ninja|Makefiles")
+# Before CMake 3.25, launchers are the same for all configurations.
+if(generator MATCHES "Makefiles|Ninja" AND
+   NOT (generator MATCHES "Multi-Config" AND CMAKE_VERSION VERSION_LESS 3.25))
   build(FailingCompile ${keep_going})
   if(NOT result)
     message(FATAL_ERROR "The violations that only a compile shows built: ${log}")

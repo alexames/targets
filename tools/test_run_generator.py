@@ -111,6 +111,8 @@ class Apart(Base):
             for fields in ([], ["search=1"], ["local=1"]):
                 printed = self.generate(f"import os; os._exit({status})", "output=a", *fields, status=1)
                 self.assertEqual("of this shell either" in printed, hinted and not fields, printed)
+        self.assertIn("of this shell either", self.generate(
+            "print('dyld[7]: Library not loaded: @rpath/a.dylib'); raise SystemExit(1)", "output=a", status=1))
 
     def test_libraries_of_the_shell(self):
         name = run_generator.LIBRARY_PATHS[0]
@@ -662,6 +664,22 @@ class Shared(Base):
         self.assertEqual(self.run_cached(), "hit")
         self.assertEqual(sorted(self.made()), ["all/1", "out.txt", "stamp"])
         self.assertEqual(self.run_cached("env=A=1"), "miss")
+
+    def test_another_environment(self):
+        self.assertEqual([self.run_cached(f"env=A={value}") for value in (1, 2, 1)], ["miss", "miss", "hit"])
+
+    def test_another_tool(self):
+        """A tool with the same name does something else."""
+        windows = sys.platform == "win32"
+        tool = self.source / ("tool.cmd" if windows else "tool.sh")
+        states = []
+        for word in ("one", "two", "one"):
+            self.write(tool, f"@echo {word}> out.txt\n" if windows else f"#!/bin/sh\necho {word} > out.txt\n")
+            tool.chmod(0o755)
+            printed = self.generate("", f"cache={self.cache.as_posix()}", "output=out.txt", tool=tool)
+            states.append(printed.split("cache ")[1].split()[0])
+            self.assertEqual(self.made(), {"out.txt": f"{word}\n"})
+        self.assertEqual(states, ["miss", "miss", "hit"])
 
     def test_program_of_the_project(self):
         for name in ("one", "two"):

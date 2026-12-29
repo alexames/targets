@@ -13,9 +13,6 @@ if(POLICY CMP0207)
   cmake_policy(SET CMP0207 NEW)
 endif()
 
-# Evaluate generator expressions in install(CODE).
-cmake_policy(SET CMP0087 NEW)
-
 # Sort the entries of a list in which INTO <folder> says where the entries after it go. This
 # sets entries and folders to lists of the same length. list is the name of the variable.
 function(_targets_split_folders keyword default list)
@@ -324,7 +321,7 @@ function(_targets_install_foreign_libraries)
     install(RUNTIME_DEPENDENCY_SET "${scan}"
       DIRECTORIES ${search}
       PRE_EXCLUDE_REGEXES ${exclude}
-      POST_EXCLUDE_REGEXES "^/usr/lib/" "^/lib(64)?/" "^/System/Library/" ${exclude}
+      POST_EXCLUDE_REGEXES "^(/usr)?/lib(64)?/" "^/System/Library/" ${exclude}
       POST_EXCLUDE_FILES ${own}
       RUNTIME DESTINATION "${CMAKE_INSTALL_BINDIR}"
       LIBRARY DESTINATION "${CMAKE_INSTALL_LIBDIR}")
@@ -360,13 +357,29 @@ function(_targets_install_foreign_libraries)
     include(InstallRequiredSystemLibraries)
     set(compiler "${CMAKE_INSTALL_SYSTEM_RUNTIME_LIBS}")
   endif()
+  # In a project with a minimum version before 3.14, install(CODE) does not evaluate generator
+  # expressions, so they go into a file for each configuration.
+  _targets_property(several GLOBAL PROPERTY GENERATOR_IS_MULTI_CONFIG)
   foreach(folder IN LISTS folders)
     list(FIND folders "${folder}" number)
-    install(CODE "include([==[${CMAKE_CURRENT_FUNCTION_LIST_DIR}/install_dlls.cmake]==])
-  _targets_install_dlls([==[${context}]==] [==[${folder}]==] [==[${files_${number}}]==]
-    [==[${dlls_${number}}]==] [==[${search}]==]
-    [==[${exclude}]==] [==[${own}]==] [==[${compiler}]==])"
-      COMPONENT "${run}")
+    set_property(GLOBAL APPEND PROPERTY _targets_install_scripts "${scan}")
+    _targets_property(scripts GLOBAL PROPERTY _targets_install_scripts)
+    list(LENGTH scripts count)
+    set(script "${CMAKE_BINARY_DIR}/_targets/install/${scan}-${count}")
+    if(several)
+      set(install CODE
+        "include(\"${script}/\${CMAKE_INSTALL_CONFIG_NAME}.cmake\" OPTIONAL)")
+      string(APPEND script "/$<CONFIG>")
+    else()
+      set(install SCRIPT "${script}.cmake")
+    endif()
+    file(GENERATE OUTPUT "${script}.cmake" CONTENT
+      "include([==[${CMAKE_CURRENT_FUNCTION_LIST_DIR}/install_dlls.cmake]==])
+_targets_install_dlls([==[${context}]==] [==[${folder}]==] [==[${files_${number}}]==]
+  [==[${dlls_${number}}]==] [==[${search}]==]
+  [==[${exclude}]==] [==[${own}]==] [==[${compiler}]==])
+")
+    install(${install} COMPONENT "${run}")
   endforeach()
 endfunction()
 

@@ -1,6 +1,7 @@
 # Build the complete examples in the documentation, with Targets from an installation.
 cmake_minimum_required(VERSION 3.20)
 file(REMOVE_RECURSE "${work}")
+set(ENV{CCACHE_DIR} "${work}/ccache")
 set(repo "${CMAKE_CURRENT_LIST_DIR}/../..")
 # Stand-ins for Google Test and {fmt}. With -Dpackages=/usr, for example, the real ones there count.
 if(NOT packages)

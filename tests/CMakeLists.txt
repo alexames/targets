@@ -1664,7 +1664,6 @@ add_test(NAME schema_imports COMMAND "${CMAKE_COMMAND}"
   "-Dwork=${CMAKE_CURRENT_BINARY_DIR}/schema_imports"
   -P "${CMAKE_CURRENT_LIST_DIR}/unit/test_schema_imports.cmake")
 add_test(NAME path_names COMMAND "${CMAKE_COMMAND}"
-  "-Dwork=${CMAKE_CURRENT_BINARY_DIR}/path_names"
   -P "${CMAKE_CURRENT_LIST_DIR}/unit/test_path_names.cmake")
 foreach(config RelWithDebInfo Release)
   add_test(NAME reproducible_${config} COMMAND "${CMAKE_COMMAND}" "-Drepo=${PROJECT_SOURCE_DIR}"
@@ -1693,13 +1692,17 @@ add_test(NAME binary_tree_outputs COMMAND "${CMAKE_COMMAND}"
 
 # CTest does not look at the exit code of a test with PASS_REGULAR_EXPRESSION. Those that expect a
 # word such as VALID_OK print it as a status message, or as their only error, which ends them before
-# CMake generates anything.
+# CMake generates anything. The others expect the message of an error. If nothing else says what they
+# must not print, the error has to end CMake, and a warning with the same text is not enough.
 get_property(names DIRECTORY PROPERTY TESTS)
 foreach(name IN LISTS names)
   get_property(expected TEST ${name} PROPERTY PASS_REGULAR_EXPRESSION)
+  get_property(refused TEST ${name} PROPERTY FAIL_REGULAR_EXPRESSION)
   if(expected MATCHES "^[A-Z_]+_OK$")
     set_property(TEST ${name} APPEND PROPERTY FAIL_REGULAR_EXPRESSION
       "CMake Error.*CMake Error" "CMake Error.*-- ${expected}"
       "-- ${expected}.*(CMake Error|Generate step failed)")
+  elseif(expected AND NOT refused)
+    set_property(TEST ${name} PROPERTY FAIL_REGULAR_EXPRESSION "CMake Warning at" "Configuring done")
   endif()
 endforeach()

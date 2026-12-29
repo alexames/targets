@@ -3,6 +3,7 @@
 usage: stage_files.py <name>.txt <stamp> <depfile>
        stage_files.py --forget <name>.txt...
        stage_files.py --into <folder> <file>...
+       stage_files.py --beside <name>.txt <folder> <file>...
 
 The first line of <name>.txt is the folder of the target. Each of the others is "file" or
 "directory", a source and a destination, separated by tabs. "any" stands for the files and
@@ -11,8 +12,9 @@ The lists of all targets are in <build directory>/_targets/<some folder>. <name>
 list remembers the source and the size and time of both files for every copy, so a run without a change
 reads no contents. <depfile> names every source, directory and copy for the build system.
 
-The second form is for lists that the project no longer has. The third one only copies files into
-a folder. Programs in one folder can do that with the same DLL at the same time.
+The second form is for lists that the project no longer has. The others only copy files into a
+folder, which the last one looks for below that of the target. Programs in one folder can do that with
+the same DLL at the same time.
 
 Nothing outside of the build directory is ever removed, and neither is a source.
 """
@@ -311,6 +313,9 @@ def write_depfile(path, output, inputs):
 
 def main(*arguments):
     try:
+        if arguments[0] == "--beside":
+            folder = os.path.normpath(os.path.join(read_list(arguments[1])[0], arguments[2]))
+            arguments = ("--into", unix(folder), *arguments[3:])
         if arguments[0] == "--into":
             for path in arguments[2:]:
                 patiently(copy, path, f"{arguments[1]}/{os.path.basename(path)}")

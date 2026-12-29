@@ -41,6 +41,15 @@ cpp_test(TARGET CompilerTest SOURCES compiler_test.cpp DEPENDENCIES Compiler
 cpp_test(TARGET Arguments SOURCES arguments.cpp WORKING_DIRECTORY data
   ARGS COMMAND "" "a;b" NAME LITERAL WINDOWS LABELS details SANITIZER LITERAL)
 
+# Each test has its own folder for files of the same name.
+foreach(word one two)
+  cpp_test(TARGET Reads_${word} SOURCES reads.cpp DATA ${word}/word.txt ARGS ${word} LABELS 0)
+endforeach()
+get_property(labels TEST Reads_one PROPERTY LABELS)
+if(NOT "${labels}" STREQUAL "0")
+  message(SEND_ERROR "Reads_one has the labels '${labels}'")
+endif()
+
 # A project can write its own install rules for a library with the folder of its headers.
 cpp_library(TARGET Exported HEADER_DIR include SOURCES PUBLIC exported/exported.h
   INCLUDES PUBLIC include/ $<INSTALL_INTERFACE:include>)
@@ -82,7 +91,14 @@ set(TARGETS_DEFAULT_WERROR ON)
 set(TARGETS_DEFAULT_LTO ON)
 set(TARGETS_DEFAULT_POSITION_INDEPENDENT_CODE ON)
 set(TARGETS_DEFAULT_WARNINGS strict)
-cpp_binary(TARGET Opposite SOURCES empty_main.cpp NO_WERROR NO_LTO NO_PIC)
+# These values are false in a condition of CMake.
+cpp_binary(TARGET Opposite SOURCES empty_main.cpp NO_WERROR NO_LTO NO_PIC DEFINITIONS N DATA off
+  COMMAND_ARGUMENTS 0)
+expect(Opposite COMPILE_DEFINITIONS N)
+expect(Opposite VS_DEBUGGER_COMMAND_ARGUMENTS 0)
+if(NOT TARGET _targets_resources_Opposite_1)
+  message(SEND_ERROR "Opposite has no DATA")
+endif()
 expect(Opposite POSITION_INDEPENDENT_CODE OFF)
 expect(Opposite INTERPROCEDURAL_OPTIMIZATION OFF)
 get_property(options TARGET Opposite PROPERTY COMPILE_OPTIONS)

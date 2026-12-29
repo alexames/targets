@@ -1,7 +1,7 @@
 # Unit tests for the names that REPRODUCIBLE gives to the paths in objects and programs. A file must
 # have one name, wherever the source and the build tree are, and however a compiler cache spells its
 # path.
-# Run via: cmake -Dwork=<empty folder> -P test_path_names.cmake
+# Run via: cmake -P test_path_names.cmake
 cmake_minimum_required(VERSION 3.20)
 include("${CMAKE_CURRENT_LIST_DIR}/../../cmake/core/project.cmake")
 include("${CMAKE_CURRENT_LIST_DIR}/../../cmake/core/toolchain_hygiene.cmake")

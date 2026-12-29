@@ -191,7 +191,7 @@ endfunction()
 # Write what the checks know of one target, for the map and for change detection.
 function(_targets_input_fields out item)
   set(record "")
-  foreach(key TYPE SOURCE_DIR BINARY_DIR PROJECT_SOURCE_DIR PROJECT_BINARY_DIR)
+  foreach(key TYPE PROJECT_SOURCE_DIR PROJECT_BINARY_DIR)
     _targets_property(value TARGET "${item}" PROPERTY "${key}")
     string(APPEND record "${key}=${value}\n")
   endforeach()
