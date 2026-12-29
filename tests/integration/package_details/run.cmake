@@ -10,7 +10,7 @@ if(CMAKE_HOST_WIN32)
 endif()
 file(COPY "${CMAKE_CURRENT_LIST_DIR}/project/" DESTINATION "${source}")
 foreach(name Plain Varying Alone Above Below Needy Common Lonely Core CoreExtra Mixer Effects Listed
-    Guessed solo Kept Lost Own Inner Native Moved Middle Wide Renamed Spread)
+    Guessed solo Kept Lost Own Inner Native Moved Middle Wide Hiding Inside Renamed Spread)
   file(WRITE "${source}/include/${name}.h" "#pragma once\nint ${name}();\n")
   file(WRITE "${source}/${name}.cpp" "#include \"${name}.h\"\nint ${name}() { return 1; }\n")
 endforeach()
@@ -120,7 +120,8 @@ foreach(part all Runtime Development Tools Symbols)
   endif()
   run("${CMAKE_COMMAND}" --install "${build}" --config RelWithDebInfo --prefix "${work}/${part}" ${component})
 endforeach()
-set(basic bin/Reader bin/Player bin/Common bin/Lonely bin/Moved bin/file.txt bin/folder/inside.txt
+set(basic bin/Reader bin/Player bin/Common bin/Hiding bin/Lonely bin/Moved bin/file.txt
+  bin/folder/inside.txt
   tools/gluer
   scripts/Script scripts/Script.wasm include/Plain.h
   share/Details/LICENSE share/Details/README share/Details/pages/page.txt share/Details/~drafts/draft.txt)
@@ -177,12 +178,21 @@ endfunction()
 expect_dependencies(Needs "extra-sdk 3 CONFIG" "format 2 CONFIG COMPONENTS core wide"
   "Squeeze NAMES squeeze-ng CONFIG" "Pressed NAMES PRESSED CONFIG")
 # Neither a project around it nor a later one changes what a package needs.
-expect_dependencies(Middle "Squeeze NAMES squeeze-ng CONFIG" "format CONFIG COMPONENTS wide")
+expect_dependencies(Middle "Squeeze NAMES squeeze-ng CONFIG" "format CONFIG COMPONENTS wide"
+  "format 2 CONFIG COMPONENTS core")
+expect_dependencies(Inside "format 2.1 CONFIG COMPONENTS core")
 expect_dependencies(Finding "format 2 CONFIG COMPONENTS core wide" "Pressed NAMES PRESSED CONFIG")
 expect_dependencies(Later "format 2.1 CONFIG COMPONENTS core extra")
-file(READ "${work}/Development/lib/cmake/Parts/PartsConfig.cmake" config)
-if(NOT CMAKE_HOST_WIN32 AND NOT config MATCHES "find_package[(]glue CONFIG QUIET[)]")
-  message(SEND_ERROR "The linker needs glue for Lonely: ${config}")
+foreach(needed "Parts:glue CONFIG" "Finding:extra-sdk CONFIG")
+  string(REGEX REPLACE ":.*$" "" package "${needed}")
+  string(REGEX REPLACE "^.*:" "" needed "${needed}")
+  file(READ "${work}/Development/lib/cmake/${package}/${package}Config.cmake" config)
+  if(NOT CMAKE_HOST_WIN32 AND NOT config MATCHES "find_package[(]${needed} QUIET[)]")
+    message(SEND_ERROR "The linker needs ${needed} for the package ${package}: ${config}")
+  endif()
+endforeach()
+if(config MATCHES "Squeeze")
+  message(SEND_ERROR "Nothing needs Squeeze for the package Finding: ${config}")
 endif()
 
 file(RENAME "${source}" "${work}/gone")

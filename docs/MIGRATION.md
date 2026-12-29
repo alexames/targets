@@ -87,6 +87,8 @@ The schema rules and `embed_binary()` work the same way now:
   the word from the rule.
 - What `INSTALL` and `EXPORT` install has the components `Runtime` and `Development`, unless the project
   sets `CMAKE_INSTALL_DEFAULT_COMPONENT_NAME`.
+- `targets_package()` stops if it cannot tell from which package a target comes that an exported library
+  needs. Name the package under `DEPENDENCIES`, as in `"fmt CONFIG"`. With `INSTALL`, this is a warning.
 - The config finds external packages by itself, so most projects need none of their own any more. A
   `<Project>Config.cmake` that your project makes in `PROJECT_BINARY_DIR` is still the one that the package
   has. To replace it, remove the code that makes it, delete the file, and move `find_dependency()` calls

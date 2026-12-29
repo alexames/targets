@@ -59,7 +59,7 @@ The build checks each `#include` of a project file, see `INCLUDE_CHECKS` in
 | Message | What to do |
 | --- | --- |
 | `which requires unexported target` ... | An installed library links a library of the project that is not installed. Add it to `LIBRARIES`, or `INSTALL` to its rule. If the libraries have `INSTALL`, CMake itself reports a target "that is not in any export set". |
-| `but this build has no target of that name` | A dependency of an installed library is misspelled, or a `find_package()` is missing. |
+| `but the project sees no target of that name` | A dependency of an installed library is misspelled, or a `find_package()` is missing. If only another directory finds the package, name it under `DEPENDENCIES` of `targets_package()`. |
 | `it is not known which package that comes from` | Find the package with `targets_configure(DEPENDENCIES "fmt CONFIG")`, or name it under `DEPENDENCIES` of `targets_package()`. |
 | `but no PUBLIC include directory of the library holds it` | A public header is outside of `HEADER_DIR`. Move it, or add its directory to `INCLUDES PUBLIC`. |
 | `which has INSTALL or EXPORT and so belongs to the package` ... | Remove `INSTALL` or `EXPORT` from the rule, or give `targets_package()` the `NAME` of the project. |

@@ -1591,7 +1591,7 @@ add_test(NAME package_parts COMMAND "${CMAKE_COMMAND}" "-Drepo=${PROJECT_SOURCE_
 add_error_test(packaging_errors nothing "requires NAME, and LIBRARIES, BINARIES, FILES")
 add_error_test(packaging_errors unknown_provider "Name the package under DEPENDENCIES, as in \"<package>")
 add_error_test(packaging_errors misspelled_dependency
-  "need Strange::think, but this build has no target of that name. Check its spelling")
+  "need Strange::think, but the project sees no target of that name. Check its spelling")
 add_error_test(packaging_errors bad_dependency "invalid entry 'a[)]message[(]b' under DEPENDENCIES")
 add_error_test(packaging_errors unknown_package "The packages of this build: Engine")
 add_error_test(packaging_errors name "so it cannot contain /")

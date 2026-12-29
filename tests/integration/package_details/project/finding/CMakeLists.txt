@@ -4,6 +4,7 @@ targets_configure(DEPENDENCIES "format 2 CONFIG COMPONENTS core")
 add_subdirectory(third_party)
 add_subdirectory(wide)
 add_subdirectory(middle)
+add_subdirectory(inside)
 cpp_library(TARGET Renamed ${places} SOURCES PUBLIC Renamed.h PRIVATE Renamed.cpp
   DEPENDENCIES PUBLIC format::core Pressed::pressed)
-targets_package(NAME Finding LIBRARIES Renamed Wide)
+targets_package(NAME Finding LIBRARIES Renamed Wide Hiding)

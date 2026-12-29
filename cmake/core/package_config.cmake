@@ -47,16 +47,18 @@ function(_targets_remove_former_config file)
   if(PROJECT_BINARY_DIR STREQUAL PROJECT_SOURCE_DIR)
     return()
   endif()
-  # INSTALL and EXPORT made it from the first of these, and targets_package() from the second.
+  # INSTALL and EXPORT made it from the first of these, and targets_package() from the second. Each has
+  # only these commands. A project can have a template of its own with the first name.
+  set(former_commands "if|add_library|add_executable|endif|check_required_components|include[(]\"[$]")
   foreach(template "${file}.cmake.in" "${file}.in")
+    set(commands "${former_commands}")
+    string(APPEND former_commands "|include|find_dependency")
     if(EXISTS "${template}" AND EXISTS "${file}.cmake")
       file(READ "${template}" former)
       string(REPLACE "@PACKAGE_INIT@" "" former "${former}")
       file(READ "${file}.cmake" text)
       string(FIND "${text}" "${former}" start)
-      # It has only these commands.
-      set(commands "include|find_dependency|if|add_library|add_executable|endif|check_required_components")
-      string(REGEX REPLACE "\n *(${commands})[(][^\n]*" "" rest "${former}")
+      string(REGEX REPLACE "\n *(${commands})[^\n]*" "" rest "${former}")
       if("${rest}" MATCHES "^\n*$" AND NOT start EQUAL -1)
         file(REMOVE "${template}" "${file}.cmake" "${file}Version.cmake")
       endif()
@@ -349,13 +351,10 @@ function(_targets_guess_package out label folder)
   set(${out} "${spec}" PARENT_SCOPE)
 endfunction()
 
-# Remember whether an imported target can be a shared library. Only the directory that imported it may
-# see it.
+# Remember what kind of library an imported target is. Only the directory that imported it may see it.
 function(_targets_note_kind label)
   get_target_property(kind "${label}" TYPE)
-  if(kind MATCHES "^(SHARED|UNKNOWN)_LIBRARY$")
-    set_property(GLOBAL PROPERTY "_targets_shared_${label}" TRUE)
-  endif()
+  set_property(GLOBAL PROPERTY "_targets_kind_${label}" "${kind}")
 endfunction()
 
 # Report the directory that imported a target which item links, or nothing if no directory did that
@@ -407,23 +406,30 @@ function(_targets_settle_package item label)
     _targets_note_kind("${name}")
   endif()
 
-  # targets_configure() names the version and the components, too. A package can find others by
-  # itself, so the name of a target tells more than the call that brought it.
-  get_directory_property(project DIRECTORY "${folder}" DEFINITION PROJECT_BINARY_DIR)
-  _targets_property(call GLOBAL PROPERTY "_targets_call_${project}_${name}")
-  _targets_index_calls(index ${call})
-  _targets_match_package(spec "${name}" "${index}")
-  if(NOT spec)
-    _targets_property(calls GLOBAL PROPERTY "_targets_calls_${project}")
-    _targets_match_package(spec "${name}" "${calls}")
-    string(REGEX MATCH "^[^ ]+" found "${spec}")
-    _targets_find_component(component "${found}" "${name}" "${folder}")
-    string(FIND "${spec} " " ${component} " position)
-    if(spec AND component AND position EQUAL -1)
-      string(REGEX REPLACE " (OPTIONAL_)?COMPONENTS .*$" "" spec "${spec}")
-      string(APPEND spec " COMPONENTS ${component}")
+  # targets_configure() names the version and the components, too. The call of the library's own
+  # project comes first, because one around it can have found the package before, in another way.
+  _targets_property(home TARGET "${item}" PROPERTY SOURCE_DIR)
+  foreach(place IN ITEMS "${home}" "${folder}")
+    if(NOT spec)
+      # A package can find others by itself, so the name of a target tells more than the call that
+      # brought it.
+      get_directory_property(project DIRECTORY "${place}" DEFINITION PROJECT_BINARY_DIR)
+      _targets_property(call GLOBAL PROPERTY "_targets_call_${project}_${name}")
+      _targets_index_calls(index ${call})
+      _targets_match_package(spec "${name}" "${index}")
     endif()
-  endif()
+    if(NOT spec)
+      _targets_property(calls GLOBAL PROPERTY "_targets_calls_${project}")
+      _targets_match_package(spec "${name}" "${calls}")
+      string(REGEX MATCH "^[^ ]+" found "${spec}")
+      _targets_find_component(component "${found}" "${name}" "${folder}")
+      string(FIND "${spec} " " ${component} " position)
+      if(spec AND component AND position EQUAL -1)
+        string(REGEX REPLACE " (OPTIONAL_)?COMPONENTS .*$" "" spec "${spec}")
+        string(APPEND spec " COMPONENTS ${component}")
+      endif()
+    endif()
+  endforeach()
   if(NOT spec)
     _targets_guess_package(spec "${name}" "${folder}")
   endif()
@@ -614,8 +620,10 @@ function(_targets_find_packages required optional listed)
       _targets_property(name GLOBAL PROPERTY "_targets_config_${package}_name_${label}")
     endif()
     if(spec OR NOT TARGET "${label}")
-      _targets_property(shared GLOBAL PROPERTY "_targets_shared_${name}")
-      if((NOT spec AND NOT label MATCHES "::") OR (list STREQUAL "quiet" AND NOT shared))
+      # Nobody knows the kind if only a directory without rules sees the library.
+      _targets_property(kind GLOBAL PROPERTY "_targets_kind_${name}")
+      if((NOT spec AND NOT label MATCHES "::")
+         OR (list STREQUAL "quiet" AND kind AND NOT kind MATCHES "^(SHARED|UNKNOWN)_LIBRARY$"))
         continue()  # A library of the system, or nothing that links
       endif()
     else()
@@ -685,10 +693,10 @@ function(_targets_find_packages required optional listed)
           set(severity WARNING)
         endif()
         message(${severity}
-          "${context} exports ${item}, whose users need ${label}, but this build has no target of "
+          "${context} exports ${item}, whose users need ${label}, but the project sees no target of "
           "that name. Check its spelling, and whether a find_package() call is missing. If only the "
-          "users of ${package} have it, name its package under DEPENDENCIES of targets_package(), "
-          "as in \"<package> CONFIG\".")
+          "users of ${package} have it, or only another directory, name its package under "
+          "DEPENDENCIES of targets_package(), as in \"<package> CONFIG\".")
       else()
         list(APPEND needed "${label}")
       endif()

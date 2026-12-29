@@ -121,6 +121,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `WARNINGS` and `WERROR` of an `INTERFACE` library, which have no effect, give a warning.
 - `targets_import_all()` leaves out build directories, directories that the project adds by itself, and what
   a project in a folder of its own has not added.
+- `targets_package()` stops if it cannot tell from which package a target comes that an exported library
+  needs. `DEPENDENCIES` names it. For `INSTALL`, this is a warning.
 - `cmake_regenerate.py` lists the dependencies that no include needs instead of taking them out. `--prune`
   takes them out. `--namespace` is optional.
 - `cpp_test` warns if two programs have a Google Test case of the same name, because CTest gives both the
