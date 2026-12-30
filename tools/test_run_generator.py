@@ -424,6 +424,32 @@ class Apart(Base):
                                  {"all/a": "made", "all/b": "made"})
                 run_generator.remove(self.here / "all")
 
+    def test_a_failure_after_an_edit_of_a_result_with_another_case(self):
+        code = "import sys; open(sys.argv[1], 'w').write('made'); sys.exit(len(sys.argv) - 2)"
+        for local in ([], ["local=1"]):
+            for edited, output in (("all/a", ["output=all/A"]), ("all/A", [])):
+                with self.subTest(local=local, edited=edited):
+                    self.generate(code, "folder=all", *local, arguments=["all/a"])
+                    os.replace(self.here / "all/a", self.here / edited)
+                    self.write(self.here / edited, "edited")
+                    self.generate(code, "folder=all", *output, *local, arguments=["all/a", "fail"], status=1)
+                    self.assertIn("edited", self.made().values())
+                    run_generator.remove(self.here / "all")
+
+    def test_an_edited_result_where_a_folder_with_another_case_belongs(self):
+        code = ("import os, sys; os.makedirs(os.path.dirname(sys.argv[1]), exist_ok=True)\n"
+                "open(sys.argv[1], 'w').write('made')")
+        for local in ([], ["local=1"]):
+            for before, after in (("all/d", "all/D/a"), ("all/D/a", "all/d")):
+                with self.subTest(local=local, before=before):
+                    self.generate(code, "folder=all", *local, arguments=[before])
+                    path = pathlib.Path(self.write(self.here / before, "edited"))
+                    same = (self.here / before.swapcase()).exists()
+                    self.assertEqual("is in the way of" in self.generate(
+                        code, "folder=all", *local, arguments=[after], status=int(same)), same)
+                    self.assertEqual(path.read_text(), "edited")
+                    run_generator.remove(self.here / "all")
+
     def test_an_edited_result_beside_one_in_a_folder_with_another_case(self):
         code = ("import os, sys; os.makedirs('all/' + sys.argv[1], exist_ok=True)\n"
                 "[open(f'all/{sys.argv[1]}/{name}', 'w').write('made') for name in sys.argv[2]]")
@@ -658,9 +684,14 @@ class Apart(Base):
     def test_outputs_stay_in_the_build_directory(self):
         printed = self.generate("pass", f"output={self.source.as_posix()}/out.txt", status=1)
         self.assertIn("is outside of the build directory", printed)
-        path = self.write(self.here / "a.txt", "")
+        path = self.write(self.here / "a.txt", "theirs")
         self.assertIn("is an input and an output",
                       self.generate("pass", f"input={path}", "output=a.txt", status=1))
+        # The same file, if the drive ignores the case of names.
+        for local in ([], ["local=1"]) if (self.here / "A.txt").exists() else ():
+            self.assertIn("is an input and an output",
+                          self.generate("pass", f"input={path}", "output=A.txt", *local, status=1))
+        self.assertEqual(self.made(), {"a.txt": "theirs"})
 
     def test_a_tool_that_something_holds(self):
         # Windows does not start a program that a virus scanner looks at or that it updates.

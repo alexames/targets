@@ -265,12 +265,13 @@ class Step:
         self.foreign = {}
         self.rewritten = []
         self.discovered = []
+        inputs = set(map(self.key, self.inputs))
         for path in self.outputs + self.folders:
             # An output can be a link to a file elsewhere.
             place = path if path in self.folders else os.path.dirname(path)
             if not below(path, self.binary) or below(os.path.realpath(place), os.path.realpath(self.binary)) is None:
                 raise Failure(f"{path} is outside of the build directory {self.binary}")
-            if path in self.inputs:
+            if self.key(path) in inputs:
                 raise Failure(f"{path} is an input and an output")
 
     def key(self, path):
@@ -408,7 +409,8 @@ class Step:
             others = noted(note)
             if others is None:
                 made = self.made_in(folder)
-                others = [path for path in walk(folder) if path not in made]
+                keys = set(map(self.key, made))
+                others = [path for path in walk(folder) if self.key(path) not in keys]
                 self.rewritten += [path for path in made if rewritten(identity(path), made[path])]
             else:  # Something ended the last run, which had made the rest.
                 remove_links(folder)
@@ -732,12 +734,18 @@ def run_in_place(step, folder):
     notes = [note for note in notes if not os.path.exists(note)]
     previous = {}
 
+    def former(path):
+        """Where the previous version of a file is, whose name can have had another case."""
+        return previous.get(path) or next(
+            (place for name, place in previous.items() if step.key(name) == step.key(path)), "")
+
     def give_back(path):
-        if os.path.lexists(previous.get(path, "")):
+        place = former(path)
+        if os.path.lexists(place):
             if os.path.isdir(path):  # The tool can have made an empty folder of that name.
                 step.make_way(path, path)
             os.makedirs(os.path.dirname(path), exist_ok=True)
-            move(previous[path], path)
+            move(place, path)
             step.foreign[step.key(path)] = identity(path)
 
     def give_back_all(paths):
@@ -774,14 +782,14 @@ def run_in_place(step, folder):
         if step.depfile:
             step.discovered = read_depfile(step)
         results = step.results()
+        keys = {step.key(path): path for path in results}
         for path in step.rewritten:
-            for result in results if path in previous else ():
-                if below(result, path) or below(path, result):
+            for key, result in keys.items() if former(path) else ():
+                if below(key, step.key(path)) or below(step.key(path), key):
                     raise Failure(in_the_way(path, result))
         # What something else has written since the rule made it stays, unless the tool made it again.
-        again = set(map(step.key, results))
         for path in step.rewritten:
-            if step.key(path) not in again:
+            if step.key(path) not in keys:
                 give_back(path)
         for path in results:
             if (path in previous and os.path.islink(path) == os.path.islink(previous[path])
