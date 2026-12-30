@@ -26,8 +26,6 @@ file(REMOVE_RECURSE "${source}/Debug" "${source}/Release")
 run("${CMAKE_COMMAND}" -E tar xf levels.tar)
 
 function(build tree config)
-  # Some filesystems and Make tell times apart by the second.
-  execute_process(COMMAND "${CMAKE_COMMAND}" -E sleep 1.1)
   run("${CMAKE_COMMAND}" --build "${work}/${tree}" --config ${config})
   foreach(pair "level.txt=${level_${config}}" "maps/name.txt=${config}" "tree.txt=${tree}")
     string(REGEX MATCH "^[^=]*" name "${pair}")
@@ -38,6 +36,8 @@ function(build tree config)
   endforeach()
   set(printed "${printed}" PARENT_SCOPE)
   check_own(${tree} ${config})
+  # What follows can change an input. Some filesystems and Make tell times apart by the second.
+  execute_process(COMMAND "${CMAKE_COMMAND}" -E sleep 1.1)
 endfunction()
 
 # Look at the program whose files are different in each configuration.

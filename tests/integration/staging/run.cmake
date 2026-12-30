@@ -14,8 +14,6 @@ endfunction()
 
 # Build, and check that the copies match the sources and whether anything was copied.
 function(build expected)
-  # Some filesystems and Make tell times apart by the second.
-  execute_process(COMMAND "${CMAKE_COMMAND}" -E sleep 1.1)
   run(printed "${CMAKE_COMMAND}" --build "${build}" --config Release)
   string(REGEX MATCHALL "Copying the data of [A-Za-z]+" copied "${printed}")
   if(expected STREQUAL "nothing" AND copied)
@@ -34,6 +32,8 @@ function(build expected)
     message(SEND_ERROR "${ARGN}: sources ${data_files}, copies ${bin_files}\n${printed}")
   endif()
   set(bin "${bin}" PARENT_SCOPE)
+  # What follows can change an input. Some filesystems and Make tell times apart by the second.
+  execute_process(COMMAND "${CMAKE_COMMAND}" -E sleep 1.1)
 endfunction()
 
 file(WRITE "${data}/one file.txt" "1")

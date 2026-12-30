@@ -12,8 +12,6 @@ endfunction()
 
 # Build, and check what the program prints. ARGN names the files that Ninja compiles.
 function(build expected)
-  # Some filesystems and Make tell times apart by the second.
-  execute_process(COMMAND "${CMAKE_COMMAND}" -E sleep 1.1)
   run("${CMAKE_COMMAND}" --build "${build}" --config Release)
   if(result)
     message(FATAL_ERROR "The build failed: ${printed}")
@@ -31,6 +29,8 @@ function(build expected)
   if(NOT printed STREQUAL expected)
     message(SEND_ERROR "The program printed '${printed}', expected '${expected}'")
   endif()
+  # What follows can change an input. Some filesystems and Make tell times apart by the second.
+  execute_process(COMMAND "${CMAKE_COMMAND}" -E sleep 1.1)
 endfunction()
 
 run("${CMAKE_COMMAND}" -S "${source}" -B "${build}" "-Drepo=${repo}" "-Dflatc=${flatc}"

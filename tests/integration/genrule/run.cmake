@@ -18,8 +18,6 @@ endfunction()
 
 # Build, and check which tools ran. Each one has its own log, because they can run at the same time.
 function(build expected)
-  # Some filesystems and Make tell times apart by the second.
-  execute_process(COMMAND "${CMAKE_COMMAND}" -E sleep 1.1)
   file(REMOVE_RECURSE "${log}")
   file(MAKE_DIRECTORY "${log}")
   run("${CMAKE_COMMAND}" --build "${build}" --config Release)
@@ -32,6 +30,8 @@ function(build expected)
   if(NOT ran STREQUAL expected)
     message(SEND_ERROR "${ARGN}: ran '${ran}', expected '${expected}'\n${printed}")
   endif()
+  # What follows can change an input. Some filesystems and Make tell times apart by the second.
+  execute_process(COMMAND "${CMAKE_COMMAND}" -E sleep 1.1)
 endfunction()
 
 function(expect path content)

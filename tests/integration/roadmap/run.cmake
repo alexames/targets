@@ -11,6 +11,8 @@ run("${CMAKE_COMMAND}" -S "${CMAKE_CURRENT_LIST_DIR}" -B "${build}"
   "-Drepo=${repo}" "-Dlegacy=${legacy}" -DCMAKE_BUILD_TYPE=Release)
 run("${CMAKE_COMMAND}" --build "${build}" --config Release)
 file(READ "${build}/runner-Release" bin)
+# Some filesystems and Make tell times apart by the second.
+execute_process(COMMAND "${CMAKE_COMMAND}" -E sleep 1.1)
 file(WRITE "${build}/message.txt" "after")
 run("${CMAKE_COMMAND}" --build "${build}" --config Release --target Runner)
 run("${CMAKE_CTEST_COMMAND}" --test-dir "${build}" -C Release --no-tests=error --output-on-failure)
