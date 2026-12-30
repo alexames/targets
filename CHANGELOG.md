@@ -13,6 +13,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   0.16.0, the one from an earlier build was used (#184).
 - The switches of `targets_configure`, and `-DTARGETS_<setting>`, also take the other words that CMake has
   for on and off, such as `Y` or `IGNORE`, and any positive whole number (#186).
+- On Linux and macOS, `targets_package` keeps the permission to execute a tool that a program has as `DATA`
+  and that comes from a package in the build directory, such as one of vcpkg (#187).
 
 ## [0.16.0] - 2026-12-29
 

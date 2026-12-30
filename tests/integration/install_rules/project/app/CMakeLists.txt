@@ -1,7 +1,7 @@
 # Plugins can link the program.
 cpp_binary(TARGET App EXPORT SuiteTargets
   SOURCES main.cpp
-  DATA helper.sh
+  DATA helper.sh "${CMAKE_BINARY_DIR}/vcpkg_installed/tools/ready.sh"
   DEPENDENCIES Suite::gear::Gear Lever::Lever
   PROPERTIES ENABLE_EXPORTS ON)
 targets_resources(TARGET App FILES later.txt)
