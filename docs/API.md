@@ -827,6 +827,9 @@ reason. So Targets checks every `#include` of a file in the project:
   folder `_deps` or `vcpkg_installed`. But a file of the project that names one by its path, as in
   `#include "../shared/log.h"`, has to declare it.
 - A header that is declared for another platform or configuration is accepted in the code for that one.
+- The build directory can still have a header that a rule such as `flatbuffer_cpp_library()` has made from
+  a schema that is gone since. To include that is an error, unless the rule has an `OUTPUT_DIR`, which it
+  can share with others.
 - A name stands for the file that the compiler finds first. So it is an error if an undeclared file
   hides a declared one, or if two dependencies declare the same name.
 

@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- Including a header that a schema rule no longer makes, because its schema is gone, is an error again. With
+  0.16.0, the one from an earlier build was used (#184).
+
 ## [0.16.0] - 2026-12-29
 
 ### Added

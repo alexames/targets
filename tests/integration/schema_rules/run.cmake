@@ -73,6 +73,19 @@ string(REPLACE "import " "import \"google/protobuf/any.proto\";\nimport " schema
 file(WRITE "${source}/Source/Game/vendored/api/label.proto" "${schema}")
 build("game.Greeter 2 2 1 1; 256 32640; 0; bye")
 
+# The build directory still has what the rule has made from a schema that it no longer lists.
+file(READ "${source}/Source/Game/CMakeLists.txt" rules)
+string(REPLACE "Player.fbs v2/Player.fbs" "Player.fbs" fewer "${rules}")
+file(WRITE "${source}/Source/Game/CMakeLists.txt" "${fewer}")
+run("${CMAKE_COMMAND}" --build "${build}" --config Release --target Game)
+string(REGEX REPLACE "[ \r\n]+" " " printed "${printed}")
+if(NOT result OR NOT printed MATCHES
+    "undeclared file [^ ]*/v2/Player_generated.h[.] [A-Za-z:]*GameSchemas does not make it any more")
+  message(SEND_ERROR "The build accepted a header that is left over: ${printed}")
+endif()
+file(WRITE "${source}/Source/Game/CMakeLists.txt" "${rules}")
+build("game.Greeter 2 2 1 1; 256 32640; 0; bye")
+
 # The project compares the settings of its libraries. These would only slow down the builds above.
 run("${CMAKE_COMMAND}" "${build}" -DTARGETS_LTO=ON -DTARGETS_SANITIZERS=address
   -DTARGETS_LINKOPTS=-Wl,-s)

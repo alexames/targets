@@ -325,7 +325,7 @@ def violations(policy, target, edges, command):
             continue  # A library can ask those who link it to precompile its headers.
         if not includer or target in owners or generated:
             owners = {target: owners.get(target)}
-        elif any(policy.records[owner].get("CHECKED") == "FALSE" for owner in owners):
+        elif any(policy.records[owner].get("CHECKED") for owner in owners):
             continue
         # The scan judges every target that declares the includer. Here, one that may include
         # the file is enough, because the compile does not show which of them it went through.

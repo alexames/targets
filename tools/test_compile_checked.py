@@ -231,6 +231,27 @@ class LauncherTest(Project):
         header, inner = self.root / "lib/b.h", self.file("lib/inner.h")
         self.assertEqual(self.compile("A", f". {header}\n.. {inner}\n".encode()).returncode, 0)
 
+    def test_refuses_what_a_rule_no_longer_makes(self):
+        self.target("A", PRIVATE_FILES="a.cpp", PRIVATE_DEPS="B")
+        self.target("B", PUBLIC_HEADERS="made/b.h", HEADER_ROOT="made", PUBLIC_ROOTS=["made", "made/sub", "more"],
+                    CHECKED="GENERATED")
+        header, old = self.root / "made/b.h", self.file("made/old.h")
+        self.assertEqual(self.compile("A", f". {header}\n.. {old}\n".encode()).returncode, 0)
+        message = "made/old.h. B does not make it any more."
+        self.assertIn(message, self.compile("A", f". {old}\n".encode()).message)
+        self.file("a.cpp", "#include <old.h>\n")
+        self.assertIn(message, "".join(self.audit("A")).replace(os.sep, "/"))
+        inner = self.file("made/sub/old.h")
+        self.assertIn("B does not make it any more.", self.compile("A", f". {inner}\n".encode()).message)
+        # Another folder that B adds holds what others have put there.
+        more = self.file("more/more.h")
+        self.assertEqual(self.compile("A", f". {more}\n".encode()).returncode, 0)
+        self.file("a.cpp", "#include <more.h>\n")
+        self.assertEqual(self.audit("A"), [])
+        self.target("C", PRIVATE_FILES="c.cpp")
+        self.assertIn("requires a direct PRIVATE dependency on B",
+                      self.compile("C", f". {more}\n".encode()).message)
+
     def test_reads_paths_without_symbolic_links(self):
         real = Path(self.file("real/a.h")).parent
         self.link("link", real)

@@ -74,9 +74,18 @@ class Inputs(Policy):
             for scope in ("PRIVATE", "PUBLIC"):
                 for path in values(record, "OTHER_" + scope):
                     self.other.setdefault(norm(path), {})[target] = scope
-        # Where a project turned the checks off, others take its folders as they are.
-        self.unchecked = {name: {"PUBLIC_ROOTS": f"{record['HEADER_ROOT']};{record['PUBLIC_ROOTS']}"}
-                          for name, record in self.records.items() if record.get("CHECKED") == "FALSE"}
+        # Where a project turned the checks off, others take its folders as they are. The library of a
+        # schema rule is open, too, except for the folder that only the rule fills.
+        self.unchecked = {name for name, record in self.records.items() if record.get("CHECKED") == "FALSE"}
+        self.open = {}
+        for name, record in self.records.items():
+            if record.get("CHECKED"):
+                home = record["HEADER_ROOT"]
+                roots = values(record, "PUBLIC_ROOTS") + [home]
+                if name not in self.unchecked:
+                    inside = norm(home) + os.sep
+                    roots = [root for root in roots if not (norm(root) + os.sep).startswith(inside)]
+                self.open[name] = {"PUBLIC_ROOTS": ";".join(roots)}
 
     show = staticmethod(shown)
     project = functools.lru_cache(maxsize=None)(Policy.project)
@@ -129,7 +138,7 @@ class Inputs(Policy):
                     "Declare it in SOURCES for this one.")
         if self.provided(target, path):
             return None
-        plain = self.plain if target in self.unchecked else {**self.plain, **self.unchecked}
+        plain = self.plain if target in self.unchecked else {**self.plain, **self.open}
         lengths = {name: self.closest(path, (record,)) for name, record in plain.items() if name != target}
         longest = max(lengths.values(), default=0)
         libraries = []
@@ -145,6 +154,8 @@ class Inputs(Policy):
         if libraries and (longest > home or any(name in self.reach(target, False) for name in libraries)):
             return self.missing(target, public, path, library)
         holders = [name for name, length in homes.items() if length and length == home]
+        if len(holders) == 1 and self.records[holders[0]].get("CHECKED") == "GENERATED":
+            return f"undeclared file {self.show(path)}. {self.label(holders[0])} does not make it any more."
         whose = f" of {self.label(holders[0])}" if len(holders) == 1 and target not in holders else ""
         advice = f"Declare it in SOURCES{whose}"
         if libraries:
@@ -324,7 +335,7 @@ class Scan(Inputs):
                 lines.append("REAL_DIRS=" + ";".join(pair for pair in resolved if len(set(pair.split("|"))) > 1))
         # The folders of plain libraries stand for the files in them. Such a folder may also hold
         # those of unrelated rules.
-        plain = [record for name, record in {**self.plain, **self.unchecked}.items()
+        plain = [record for name, record in {**self.plain, **self.open}.items()
                  if name in self.reach(target, False)]
         lines += ["plain=", "PUBLIC_ROOTS=" + ";".join(dict.fromkeys(
             norm(root) for record in plain for root in values(record, "PUBLIC_ROOTS")))]
