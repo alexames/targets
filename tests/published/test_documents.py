@@ -58,6 +58,20 @@ def links(document):
 
 
 class Documents(unittest.TestCase):
+    def test_versions_agree(self):
+        text = (REPOSITORY / "cmake/TargetsVersion.cmake").read_text(encoding="utf-8")
+        version = re.search(r'^set\(TARGETS_VERSION "(\d+[.]\d+[.]\d+)"\)', text, re.MULTILINE).group(1)
+        minor = version.rpartition(".")[0]
+        for manifest in ("vcpkg.json", "ports/targets/vcpkg.json"):
+            with self.subTest(manifest=manifest):
+                fields = json.loads((REPOSITORY / manifest).read_text(encoding="utf-8"))
+                self.assertEqual(fields["version"], version)
+        for name, text in (("CHANGELOG.md", f"## [{version}] - "),
+                           ("docs/API.md", f"find_package(Targets {minor} CONFIG REQUIRED)"),
+                           ("skills/targets-cmake/SKILL.md", f"This describes version {minor}.")):
+            with self.subTest(document=name):
+                self.assertIn(text, (REPOSITORY / name).read_text(encoding="utf-8"))
+
     def test_links_lead_somewhere(self):
         for document in DOCUMENTS:
             for link in links(document):
