@@ -45,6 +45,8 @@ endif()
 # A virtual environment starts an interpreter from any folder.
 execute_process(COMMAND "${python}" -m venv --without-pip "${work}/venv" COMMAND_ERROR_IS_FATAL ANY)
 set(scripts "${work}/venv/Scripts")
+# If a python3.exe has made it, there is a copy of that one, which only starts with its DLL on PATH.
+file(REMOVE "${scripts}/python3.exe")
 _targets_probe_python(real "${scripts}/python.exe")
 set(store "${work}/user/Microsoft/WindowsApps")
 file(COPY "${scripts}/python.exe" "${work}/venv/pyvenv.cfg" DESTINATION "${store}")
