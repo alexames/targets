@@ -489,7 +489,8 @@ targets_configure(
 targets_import_all()
 ```
 
-Every setting is optional. A switch stands alone, or takes `ON` or `OFF`.
+Every setting is optional. A switch stands alone, or takes `ON` or `OFF`, such as the value of an
+`option()`.
 
 | Layout | Default | |
 | --- | --- | --- |

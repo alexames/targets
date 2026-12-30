@@ -11,6 +11,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Including a header that a schema rule no longer makes, because its schema is gone, is an error again. With
   0.16.0, the one from an earlier build was used (#184).
+- The switches of `targets_configure`, and `-DTARGETS_<setting>`, also take the other words that CMake has
+  for on and off, such as `Y` or `IGNORE`, and any positive whole number (#186).
 
 ## [0.16.0] - 2026-12-29
 
