@@ -1,0 +1,1 @@
+cpp_library(TARGET Known DEFINITIONS PUBLIC KNOWN=1)

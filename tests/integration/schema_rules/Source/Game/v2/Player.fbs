@@ -1,0 +1,2 @@
+namespace v2;
+enum Class : byte { Knight, Mage }

@@ -1,0 +1,4 @@
+syntax = "proto3";
+package game;
+import "Game/player.proto";
+service Greeter { rpc Greet(Player) returns (Player); }

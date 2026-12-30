@@ -32,14 +32,6 @@ set_tests_properties(parse_platforms_escape_error PROPERTIES
 # rule and asserts the result. A non-zero configure exit (e.g. a FATAL_ERROR) fails
 # the test.
 
-# embed_binary() must configure without error.
-add_test(
-  NAME embed_binary_configure
-  COMMAND "${CMAKE_COMMAND}"
-    -S "${CMAKE_CURRENT_LIST_DIR}/integration/embed_binary"
-    -B "${CMAKE_CURRENT_BINARY_DIR}/integration/embed_binary"
-)
-
 # include(Targets) with zero cpp_test() calls must not acquire Google Test
 # Configures offline-clean: no network access.
 add_test(
@@ -63,9 +55,8 @@ add_test(
     -B "${CMAKE_CURRENT_BINARY_DIR}/integration/cpp_target_arg_validation_pre_keyword"
 )
 set_tests_properties(cpp_target_pre_keyword_rejected PROPERTIES
-  PASS_REGULAR_EXPRESSION "must be grouped under PUBLIC or PRIVATE"
-  FAIL_REGULAR_EXPRESSION "was[ 	
-]+accepted")
+  PASS_REGULAR_EXPRESSION "lists[ \t\r\n]+DEPENDENCIES[ \t\r\n]+ahead[ \t\r\n]+of[ \t\r\n]+the[ \t\r\n]+first[ \t\r\n]+PUBLIC"
+  FAIL_REGULAR_EXPRESSION "was[ \t\r\n]+accepted")
 
 add_test(
   NAME cpp_target_unknown_arg_rejected
@@ -76,8 +67,7 @@ add_test(
 )
 set_tests_properties(cpp_target_unknown_arg_rejected PROPERTIES
   PASS_REGULAR_EXPRESSION "unrecognized argument"
-  FAIL_REGULAR_EXPRESSION "was[ 	
-]+accepted")
+  FAIL_REGULAR_EXPRESSION "was[ \t\r\n]+accepted")
 
 # The fully-qualified form configures cleanly and splits visibility as declared. Every
 # assertion in that scenario names it ("valid: ..."), which its own halt does not, so the FAIL
@@ -117,7 +107,7 @@ add_test(
     -B "${CMAKE_CURRENT_BINARY_DIR}/integration/cpp_target_arg_validation_sources_mixed"
 )
 set_tests_properties(cpp_target_sources_mixed_spelling_rejected PROPERTIES
-  PASS_REGULAR_EXPRESSION "mixes[ \t\r\n]+the[ \t\r\n]+two[ \t\r\n]+spellings"
+  PASS_REGULAR_EXPRESSION "lists[ \t\r\n]+SOURCES[ \t\r\n]+ahead[ \t\r\n]+of[ \t\r\n]+the[ \t\r\n]+first[ \t\r\n]+PUBLIC"
   FAIL_REGULAR_EXPRESSION "was[ \t\r\n]+accepted")
 
 add_test(
@@ -619,6 +609,13 @@ set_tests_properties(cpp_target_hygiene_header_only PROPERTIES
   PASS_REGULAR_EXPRESSION "HYGIENE_HEADER_ONLY_OK"
   FAIL_REGULAR_EXPRESSION "header_only:")
 
+add_test(NAME cpp_target_hygiene_clang_cl COMMAND "${CMAKE_COMMAND}" -DSCENARIO=clang_cl
+  -S "${CMAKE_CURRENT_LIST_DIR}/integration/cpp_target_hygiene"
+  -B "${CMAKE_CURRENT_BINARY_DIR}/integration/cpp_target_hygiene_clang_cl")
+set_tests_properties(cpp_target_hygiene_clang_cl PROPERTIES
+  PASS_REGULAR_EXPRESSION "With clang-cl, CMake.*That was one warning"
+  FAIL_REGULAR_EXPRESSION "ACCEPTED;With clang-cl.*With clang-cl")
+
 # protobuf_cpp_library / grpc_cpp_library codegen rules. These configure-mode
 # scenarios run with NO protoc or gRPC plugin installed (CI has neither), so they never
 # invoke code generation. Argument validation (missing TARGET/PROTOS, unknown keyword) and
@@ -716,7 +713,7 @@ add_test(
 # Per-target COPTS / LINKOPTS and the DATA attribute. COPTS/LINKOPTS carry
 # PUBLIC/PRIVATE visibility and the same platform buckets as DEFINITIONS and must land in
 # COMPILE_OPTIONS/LINK_OPTIONS (PUBLIC also in the INTERFACE_* variants) with platform
-# filtering; DATA must configure its POST_BUILD staging cleanly for a file and a directory.
+# filtering; DATA must configure its staging cleanly for a file and a directory.
 # All three reach a header-only library too. Each positive scenario asserts the result and
 # halts before generation with a sentinel matched by PASS_REGULAR_EXPRESSION; the runtime DATA
 # staging is proven end-to-end by the examples/data_files example in CI.
@@ -739,6 +736,36 @@ add_test(
 )
 set_tests_properties(cpp_target_linkopts PROPERTIES
   PASS_REGULAR_EXPRESSION "LINKOPTS_OK")
+
+add_test(
+  NAME cpp_target_properties
+  COMMAND "${CMAKE_COMMAND}"
+    -DSCENARIO=properties
+    -S "${CMAKE_CURRENT_LIST_DIR}/integration/cpp_target_options"
+    -B "${CMAKE_CURRENT_BINARY_DIR}/integration/cpp_target_options_properties"
+)
+set_tests_properties(cpp_target_properties PROPERTIES
+  PASS_REGULAR_EXPRESSION "PROPERTIES_OK")
+
+add_test(
+  NAME cpp_target_empty_values
+  COMMAND "${CMAKE_COMMAND}"
+    -DSCENARIO=empty_values
+    -S "${CMAKE_CURRENT_LIST_DIR}/integration/cpp_target_options"
+    -B "${CMAKE_CURRENT_BINARY_DIR}/integration/cpp_target_options_empty_values"
+)
+set_tests_properties(cpp_target_empty_values PROPERTIES
+  PASS_REGULAR_EXPRESSION "EMPTY_VALUES_OK")
+
+add_test(
+  NAME cpp_target_property_without_value
+  COMMAND "${CMAKE_COMMAND}"
+    -DSCENARIO=property_without_value
+    -S "${CMAKE_CURRENT_LIST_DIR}/integration/cpp_target_options"
+    -B "${CMAKE_CURRENT_BINARY_DIR}/integration/cpp_target_options_property_without_value"
+)
+set_tests_properties(cpp_target_property_without_value PROPERTIES
+  PASS_REGULAR_EXPRESSION "has PREFIX under PROPERTIES[ \n]+without a value")
 
 add_test(
   NAME cpp_target_data_stage
@@ -1080,8 +1107,8 @@ if(TARGETS_TEST_NINJA)
   endif()
 
   # The two ways a cache can be wired in and still never hit, which the rule warns about
-  # rather than leaving silent: a BASE_DIR the sources are not under, and sccache, which
-  # ignores CCACHE_BASEDIR altogether. Both keep the launcher -- the cost is hits, not
+  # rather than leaving silent: a BASE_DIR the sources are not under, and sccache, whose checkouts
+  # share no entries. Both keep the launcher -- the cost is hits, not
   # correctness -- so the PASS expression proves the warning fired and the FAIL expression
   # keeps a tripped assertion from hiding behind it.
   add_test(
@@ -1111,17 +1138,25 @@ if(TARGETS_TEST_NINJA)
     FAIL_REGULAR_EXPRESSION "CMake[ \t\r\n]+Error")
 
   add_test(
-    NAME compiler_cache_sccache_warning
+    NAME compiler_cache_sccache_message
     COMMAND "${CMAKE_COMMAND}"
       -G Ninja
       "-DCMAKE_MAKE_PROGRAM=${TARGETS_TEST_NINJA}"
-      -DSCENARIO=sccache_warning
+      -DSCENARIO=sccache_message
       -S "${CMAKE_CURRENT_LIST_DIR}/integration/compiler_cache"
-      -B "${CMAKE_CURRENT_BINARY_DIR}/integration/compiler_cache_sccache_warning"
+      -B "${CMAKE_CURRENT_BINARY_DIR}/integration/compiler_cache_sccache_message"
   )
-  set_tests_properties(compiler_cache_sccache_warning PROPERTIES
-    PASS_REGULAR_EXPRESSION "does[ \t\r\n]+not[ \t\r\n]+implement[ \t\r\n]+CCACHE_BASEDIR"
+  set_tests_properties(compiler_cache_sccache_message PROPERTIES
+    PASS_REGULAR_EXPRESSION "share[ \t\r\n]+no[ \t\r\n]+entries[ \t\r\n]+of[ \t\r\n]+sccache"
     FAIL_REGULAR_EXPRESSION "CMake[ \t\r\n]+Error")
+
+  foreach(scenario versions sccache search precompiled namespace layouts modes embedded former
+      default_base_dir no_compiler)
+    add_test(NAME compiler_cache_${scenario} COMMAND "${CMAKE_COMMAND}"
+      -G Ninja "-DCMAKE_MAKE_PROGRAM=${TARGETS_TEST_NINJA}" -DSCENARIO=${scenario}
+      -S "${CMAKE_CURRENT_LIST_DIR}/integration/compiler_cache"
+      -B "${CMAKE_CURRENT_BINARY_DIR}/integration/compiler_cache_${scenario}")
+  endforeach()
 endif()
 
 # The compiler-cache tests above assert that a launcher was wired; this one compiles, which
@@ -1131,19 +1166,39 @@ endif()
 # gets a skip, which is visible in the CTest report, where a test omitted at configure time
 # is not. The script's assertions are all FATAL_ERROR, so the exit code decides -- a
 # PASS_REGULAR_EXPRESSION here would make CTest ignore that exit code.
-add_test(
-  NAME compiler_cache_cross_checkout
-  COMMAND "${CMAKE_COMMAND}"
-    "-DTARGETS_CMAKE_DIR=${CMAKE_CURRENT_LIST_DIR}/../cmake"
-    "-DFIXTURE_DIR=${CMAKE_CURRENT_LIST_DIR}/integration/cache_cross_checkout/fixture"
-    "-DSHARED_INCLUDE_SRC=${CMAKE_CURRENT_LIST_DIR}/integration/cache_cross_checkout/shared_include"
-    "-DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/integration/cache_cross_checkout"
-    -DTEST_GENERATOR=Ninja
-    "-DTEST_MAKE_PROGRAM=${TARGETS_TEST_NINJA}"
-    -P "${CMAKE_CURRENT_LIST_DIR}/integration/cache_cross_checkout/cross_checkout.cmake"
-)
-set_tests_properties(compiler_cache_cross_checkout PROPERTIES
-  SKIP_REGULAR_EXPRESSION "TARGETS_TEST_SKIP")
+foreach(variant "inside inside Debug OFF" "beside beside RelWithDebInfo OFF"
+    "reproducible inside RelWithDebInfo ON")
+  separate_arguments(variant)
+  list(GET variant 0 name)
+  list(GET variant 1 layout)
+  list(GET variant 2 config)
+  list(GET variant 3 reproducible)
+  add_test(
+    NAME compiler_cache_cross_checkout_${name}
+    COMMAND "${CMAKE_COMMAND}"
+      "-DTARGETS_CMAKE_DIR=${CMAKE_CURRENT_LIST_DIR}/../cmake"
+      "-DFIXTURE_DIR=${CMAKE_CURRENT_LIST_DIR}/integration/cache_cross_checkout/fixture"
+      "-DSHARED_INCLUDE_SRC=${CMAKE_CURRENT_LIST_DIR}/integration/cache_cross_checkout/shared_include"
+      "-DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/integration/cache_cross_checkout_${name}"
+      -DTEST_GENERATOR=Ninja
+      "-DTEST_MAKE_PROGRAM=${TARGETS_TEST_NINJA}"
+      -DLAYOUT=${layout}
+      -DCONFIG=${config}
+      -DREPRODUCIBLE=${reproducible}
+      -P "${CMAKE_CURRENT_LIST_DIR}/integration/cache_cross_checkout/cross_checkout.cmake"
+  )
+  set_tests_properties(compiler_cache_cross_checkout_${name} PROPERTIES
+    SKIP_REGULAR_EXPRESSION "TARGETS_TEST_SKIP")
+endforeach()
+
+foreach(cache ccache sccache)
+  add_test(NAME compiler_cache_edits_${cache} COMMAND "${CMAKE_COMMAND}" "-Drepo=${PROJECT_SOURCE_DIR}"
+    "-DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/edits_${cache}" -DCACHE=${cache}
+    -DTEST_GENERATOR=Ninja "-DTEST_MAKE_PROGRAM=${TARGETS_TEST_NINJA}"
+    -P "${CMAKE_CURRENT_LIST_DIR}/integration/cache_edits/run.cmake")
+  set_tests_properties(compiler_cache_edits_${cache} PROPERTIES
+    SKIP_REGULAR_EXPRESSION "TARGETS_TEST_SKIP")
+endforeach()
 
 # The guard itself, against a real Visual Studio generator rather than a simulated one. The
 # outer generator is reused because it is the Visual Studio known to be installed.
@@ -1175,10 +1230,8 @@ add_test(
     -B "${CMAKE_CURRENT_BINARY_DIR}/integration/cpp_target_debug_format_no_launcher"
 )
 
-# CMP0141 left OLD, so CMake spells the debug format in CMAKE_CXX_FLAGS_DEBUG and only a
-# later flag can override it. The stripped variant takes that /Zi back out: the policy, not
-# the flags it happens to produce, is what decides whether the property is honored, and a
-# project that edits its own Debug flags must not strand Debug on a property CMake ignores.
+# CMP0141 left OLD, so CMake puts the debug format in the flags of the directory, where it has
+# to be replaced. The stripped variant removes it first, and must not get it back.
 add_test(
   NAME cpp_target_debug_format_launcher_flags
   COMMAND "${CMAKE_COMMAND}"
@@ -1201,6 +1254,13 @@ add_test(
 # format the project named for itself is kept, while TARGETS_MSVC_EDIT_AND_CONTINUE=OFF is
 # not an opt-out, having only ever governed /ZI.
 if(CMAKE_VERSION VERSION_GREATER_EQUAL 3.25)
+  foreach(scenario property user_format)
+    add_test(NAME cpp_target_debug_format_${scenario} COMMAND "${CMAKE_COMMAND}"
+      -DSCENARIO=${scenario} -DDEBUG_FORMAT_POLICY=NEW
+      -S "${CMAKE_CURRENT_LIST_DIR}/integration/cpp_target_debug_format"
+      -B "${CMAKE_CURRENT_BINARY_DIR}/integration/cpp_target_debug_format_${scenario}")
+  endforeach()
+
   add_test(
     NAME cpp_target_debug_format_launcher_property
     COMMAND "${CMAKE_COMMAND}"
@@ -1262,65 +1322,6 @@ add_test(
     -B "${CMAKE_CURRENT_BINARY_DIR}/integration/cpp_target_debug_format_launcher_lto"
 )
 
-# Target-wide settings must reach every compiled target, not only the ones cpp_target creates.
-# flatbuffer_cpp_library, protobuf_cpp_library and embed_binary each build their target with
-# their own add_library(), so they carry only what they apply themselves.
-#
-# The coverage scan reads the shipped CMake sources, so it covers a rule no test exercises;
-# self_check reruns it against a copy in the build tree with one call deleted. Both decide by
-# exit code, so neither needs a PASS expression.
-add_test(
-  NAME common_target_defaults_coverage
-  COMMAND "${CMAKE_COMMAND}"
-    -P "${CMAKE_CURRENT_LIST_DIR}/unit/test_common_target_defaults_coverage.cmake"
-)
-
-add_test(
-  NAME common_target_defaults_coverage_self_check
-  COMMAND "${CMAKE_COMMAND}"
-    -DSCENARIO=self_check
-    "-DMUTATED_DIR=${CMAKE_CURRENT_BINARY_DIR}/unit/common_target_defaults_mutated"
-    -P "${CMAKE_CURRENT_LIST_DIR}/unit/test_common_target_defaults_coverage.cmake"
-)
-
-# The behavior itself, on targets the three rules really create. Both scenarios put those
-# targets in module-scanning range and then assert the settings arrived -- CXX_SCAN_FOR_MODULES
-# OFF, and /utf-8 on MSVC. Registered only on a CMake that knows CMP0155, which the fixture
-# requires: below it CMake never scans and the assertions would hold for the wrong reason.
-if(CMAKE_VERSION VERSION_GREATER_EQUAL 3.28)
-  add_test(
-    NAME codegen_target_defaults_global_standard
-    COMMAND "${CMAKE_COMMAND}"
-      -DSCENARIO=global_standard
-      -S "${CMAKE_CURRENT_LIST_DIR}/integration/codegen_target_defaults"
-      -B "${CMAKE_CURRENT_BINARY_DIR}/integration/codegen_target_defaults_global_standard"
-  )
-
-  add_test(
-    NAME codegen_target_defaults_interface_propagation
-    COMMAND "${CMAKE_COMMAND}"
-      -DSCENARIO=interface_propagation
-      -S "${CMAKE_CURRENT_LIST_DIR}/integration/codegen_target_defaults"
-      -B "${CMAKE_CURRENT_BINARY_DIR}/integration/codegen_target_defaults_interface_propagation"
-  )
-
-  # What the interface_propagation scenario cannot check for itself: that a dependency
-  # carrying an INTERFACE compile feature really does raise a codegen target to C++20 or
-  # later. The raise happens at generate time and leaves CXX_STANDARD reading whatever the
-  # rule set, so this one compiles a probe and lets the compiler report the standard it was
-  # given. Without it, interface_propagation asserts scanning is off on a target nothing
-  # proved was in scanning range.
-  add_test(
-    NAME codegen_target_defaults_effective_standard
-    COMMAND "${CMAKE_COMMAND}"
-      "-DFIXTURE_DIR=${CMAKE_CURRENT_LIST_DIR}/integration/codegen_target_defaults/effective_standard"
-      "-DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/integration/codegen_target_defaults_effective_standard"
-      "-DTEST_GENERATOR=${CMAKE_GENERATOR}"
-      "-DTEST_CONFIG=$<CONFIG>"
-      -P "${CMAKE_CURRENT_LIST_DIR}/integration/codegen_target_defaults/effective_standard.cmake"
-  )
-endif()
-
 # A library must offer consumers something: public files, public dependencies, or public usage
 # requirements. One with none of those and no translation unit of its own archives only the
 # placeholder and cannot affect a consumer, so it is rejected. Object code with no exposed
@@ -1372,122 +1373,357 @@ foreach(_case
     FAIL_REGULAR_EXPRESSION "offers consumers nothing")
 endforeach()
 
-# Leaf targets imply PRIVATE. Nothing links a cpp_binary or a cpp_test, so every entry of a
-# visibility-taking argument is private there: a bare list is the ordinary spelling, an
-# explicit PRIVATE stays legal, and PUBLIC is rejected. Each of the six arguments is
-# registered on its own, because each reaches the target through a different command and one
-# of them taking the public path would put a leaf target's usage requirements where nothing
-# reads them.
-#
-# The library scenarios are the other half of the claim: a bare list is still a configure
-# error there, so the implied-private rule reached leaf targets and nothing else.
-set(_targets_leaf_rejections
-  "groups[ \t\r\n]+entries[ \t\r\n]+under[ \t\r\n]+PUBLIC"
-  "must[ \t\r\n]+be[ \t\r\n]+grouped[ \t\r\n]+under[ \t\r\n]+PUBLIC"
-  "opens[ \t\r\n]+with[ \t\r\n]+the[ \t\r\n]+bare[ \t\r\n]+entry")
+# Nothing links an executable, so its rules take plain lists and reject PUBLIC and PRIVATE. A
+# library needs one of them for every value.
+function(add_visibility_test name scenario pass)
+  set(dir "${CMAKE_CURRENT_BINARY_DIR}/integration/visibility_${name}")
+  add_test(NAME visibility_${name} COMMAND "${CMAKE_COMMAND}" "-DSCENARIO=${scenario}" ${ARGN}
+    -S "${CMAKE_CURRENT_LIST_DIR}/integration/cpp_target_visibility" -B "${dir}")
+  set_tests_properties(visibility_${name} PROPERTIES PASS_REGULAR_EXPRESSION "${pass}")
+endfunction()
 
-# An accepting scenario fails on a tripped assertion, on any of the visibility rejections, and
-# on the deprecation banner -- a bare list is this grammar's ordinary spelling on a leaf
-# target, not the deprecated one a library's bare SOURCES list is.
-set(_targets_leaf_accept_failures
-  "LEAF_ASSERT;${_targets_leaf_rejections};${_targets_deprecation_banner}")
+add_visibility_test(accepted accepted VISIBILITY_OK)
+set_tests_properties(visibility_accepted PROPERTIES
+  FAIL_REGULAR_EXPRESSION "VISIBILITY_ASSERT;${_targets_deprecation_banner}")
+add_visibility_test(headers headers VISIBILITY_OK)
+set_tests_properties(visibility_headers PROPERTIES FAIL_REGULAR_EXPRESSION "VISIBILITY_ASSERT")
+add_visibility_test(headers_deprecated headers
+  "cpp_binary:[ \t\r\n]+'Headers'[ \t\r\n]+declares[ \t\r\n]+its[ \t\r\n]+files[ \t\r\n]+with[ \t\r\n]+HEADERS")
+set_tests_properties(visibility_headers_deprecated PROPERTIES
+  FAIL_REGULAR_EXPRESSION "VISIBILITY_ASSERT")
 
-foreach(_case
-    "sources_bare_binary;SOURCES_BARE_BINARY_OK"
-    "includes_bare_binary;INCLUDES_BARE_BINARY_OK"
-    "definitions_bare_binary;DEFINITIONS_BARE_BINARY_OK"
-    "copts_bare_binary;COPTS_BARE_BINARY_OK"
-    "linkopts_bare_binary;LINKOPTS_BARE_BINARY_OK"
-    "dependencies_bare_binary;DEPENDENCIES_BARE_BINARY_OK"
-    "sources_bare_test;SOURCES_BARE_TEST_OK"
-    "includes_bare_test;INCLUDES_BARE_TEST_OK"
-    "definitions_bare_test;DEFINITIONS_BARE_TEST_OK"
-    "copts_bare_test;COPTS_BARE_TEST_OK"
-    "linkopts_bare_test;LINKOPTS_BARE_TEST_OK"
-    "dependencies_bare_test;DEPENDENCIES_BARE_TEST_OK"
-    "private_spelled_binary;PRIVATE_SPELLED_BINARY_OK"
-    "private_spelled_test;PRIVATE_SPELLED_TEST_OK")
-  list(GET _case 0 _scenario)
-  list(GET _case 1 _marker)
-  add_test(
-    NAME cpp_target_leaf_${_scenario}
-    COMMAND "${CMAKE_COMMAND}"
-      -DSCENARIO=${_scenario}
-      -S "${CMAKE_CURRENT_LIST_DIR}/integration/cpp_target_implied_private"
-      -B "${CMAKE_CURRENT_BINARY_DIR}/integration/cpp_target_implied_private_${_scenario}"
-  )
-  set_tests_properties(cpp_target_leaf_${_scenario} PROPERTIES
-    PASS_REGULAR_EXPRESSION "${_marker}"
-    FAIL_REGULAR_EXPRESSION "${_targets_leaf_accept_failures}")
+foreach(list SOURCES INCLUDES DEFINITIONS COMPILE_FEATURES COPTS LINKOPTS DEPENDENCIES
+    PRECOMPILE_HEADERS)
+  foreach(rule cpp_binary cpp_test)
+    foreach(keyword PUBLIC PRIVATE)
+      set(name ${rule}_${list}_${keyword})
+      add_visibility_test(${name} keyword
+        "${rule}:[ \t\r\n]+'Declared'[ \t\r\n]+lists[ \t\r\n]+${list}[ \t\r\n]+under[ \t\r\n]+${keyword}[.]"
+        -DRULE=${rule} -DLIST=${list} -DKEYWORD=${keyword})
+      set_tests_properties(visibility_${name} PROPERTIES FAIL_REGULAR_EXPRESSION "ACCEPTED")
+    endforeach()
+  endforeach()
+  # A library still takes SOURCES without a keyword, as a deprecated spelling, and what it
+  # precompiles is private by default.
+  if(NOT list MATCHES "^(SOURCES|PRECOMPILE_HEADERS)$")
+    add_visibility_test(cpp_library_${list} library
+      "cpp_library:[ \t\r\n]+'Declared'[ \t\r\n]+lists[ \t\r\n]+${list}[ \t\r\n]+ahead[ \t\r\n]+of"
+      -DLIST=${list})
+    set_tests_properties(visibility_cpp_library_${list} PROPERTIES FAIL_REGULAR_EXPRESSION "ACCEPTED")
+  endif()
 endforeach()
-
-# A rejecting scenario halts on ACCEPTED when the call it makes goes through, and the FAIL
-# expression matches that. A PASS expression alone makes CTest ignore the exit code, so a
-# FATAL_ERROR demoted to a warning would print the wording the PASS expression looks for and
-# pass -- and whether these diagnostics are errors is the whole of what is being tested.
-foreach(_case
-    "sources_public_binary;groups[ \t\r\n]+entries[ \t\r\n]+under[ \t\r\n]+PUBLIC"
-    "includes_public_binary;groups[ \t\r\n]+entries[ \t\r\n]+under[ \t\r\n]+PUBLIC"
-    "definitions_public_binary;groups[ \t\r\n]+entries[ \t\r\n]+under[ \t\r\n]+PUBLIC"
-    "copts_public_binary;groups[ \t\r\n]+entries[ \t\r\n]+under[ \t\r\n]+PUBLIC"
-    "linkopts_public_binary;groups[ \t\r\n]+entries[ \t\r\n]+under[ \t\r\n]+PUBLIC"
-    "dependencies_public_binary;groups[ \t\r\n]+entries[ \t\r\n]+under[ \t\r\n]+PUBLIC"
-    "dependencies_public_test;groups[ \t\r\n]+entries[ \t\r\n]+under[ \t\r\n]+PUBLIC"
-    "bare_then_private_binary;entry[ \t\r\n]+on[ \t\r\n]+an[ \t\r\n]+executable[ \t\r\n]+is[ \t\r\n]+private"
-    "bare_then_private_dependencies_binary;entry[ \t\r\n]+on[ \t\r\n]+an[ \t\r\n]+executable[ \t\r\n]+is[ \t\r\n]+private"
-    "includes_bare_library;must[ \t\r\n]+be[ \t\r\n]+grouped[ \t\r\n]+under[ \t\r\n]+PUBLIC"
-    "definitions_bare_library;must[ \t\r\n]+be[ \t\r\n]+grouped[ \t\r\n]+under[ \t\r\n]+PUBLIC"
-    "copts_bare_library;must[ \t\r\n]+be[ \t\r\n]+grouped[ \t\r\n]+under[ \t\r\n]+PUBLIC"
-    "linkopts_bare_library;must[ \t\r\n]+be[ \t\r\n]+grouped[ \t\r\n]+under[ \t\r\n]+PUBLIC"
-    "dependencies_bare_library;must[ \t\r\n]+be[ \t\r\n]+grouped[ \t\r\n]+under[ \t\r\n]+PUBLIC")
-  list(GET _case 0 _scenario)
-  list(GET _case 1 _diagnostic)
-  add_test(
-    NAME cpp_target_leaf_${_scenario}
-    COMMAND "${CMAKE_COMMAND}"
-      -DSCENARIO=${_scenario}
-      -S "${CMAKE_CURRENT_LIST_DIR}/integration/cpp_target_implied_private"
-      -B "${CMAKE_CURRENT_BINARY_DIR}/integration/cpp_target_implied_private_${_scenario}"
-  )
-  set_tests_properties(cpp_target_leaf_${_scenario} PROPERTIES
-    PASS_REGULAR_EXPRESSION "${_diagnostic}"
-    FAIL_REGULAR_EXPRESSION "ACCEPTED")
-endforeach()
-
-# HEADERS is the deprecated spelling of SOURCES PUBLIC and stays accepted on every rule. A
-# leaf target has no public SOURCES group for it to collide with, so grouped SOURCES beside
-# HEADERS -- two spellings of one list on a library, and rejected there -- is a plain
-# declaration here, and that library rejection joins the FAIL expression to say so. Two tests
-# read the one scenario, because the deprecation report and the resolved file list are
-# separate claims.
-add_test(
-  NAME cpp_target_leaf_headers_with_grouped_sources
-  COMMAND "${CMAKE_COMMAND}"
-    -DSCENARIO=headers_with_grouped_sources_binary
-    -S "${CMAKE_CURRENT_LIST_DIR}/integration/cpp_target_implied_private"
-    -B "${CMAKE_CURRENT_BINARY_DIR}/integration/cpp_target_implied_private_headers_grouped"
-)
-set_tests_properties(cpp_target_leaf_headers_with_grouped_sources PROPERTIES
-  PASS_REGULAR_EXPRESSION "HEADERS_WITH_GROUPED_SOURCES_OK"
-  FAIL_REGULAR_EXPRESSION
-    "LEAF_ASSERT;${_targets_leaf_rejections};two[ \t\r\n]+spellings[ \t\r\n]+of[ \t\r\n]+the[ \t\r\n]+same")
-
-add_test(
-  NAME cpp_target_leaf_headers_deprecated
-  COMMAND "${CMAKE_COMMAND}"
-    -DSCENARIO=headers_with_grouped_sources_binary
-    -S "${CMAKE_CURRENT_LIST_DIR}/integration/cpp_target_implied_private"
-    -B "${CMAKE_CURRENT_BINARY_DIR}/integration/cpp_target_implied_private_headers_deprecated"
-)
-set_tests_properties(cpp_target_leaf_headers_deprecated PROPERTIES
-  PASS_REGULAR_EXPRESSION "${_targets_deprecation_banner}[^\n]*cpp_target[.]cmake"
-  FAIL_REGULAR_EXPRESSION "LEAF_ASSERT;${_targets_leaf_rejections}")
+add_visibility_test(late_keyword late_keyword
+  "lists[ \t\r\n]+DEPENDENCIES[ \t\r\n]+under[ \t\r\n]+PRIVATE")
+set_tests_properties(visibility_late_keyword PROPERTIES FAIL_REGULAR_EXPRESSION "ACCEPTED")
+add_visibility_test(interface interface "has[ \t\r\n]+'Dependency'[ \t\r\n]+after[ \t\r\n]+INTERFACE")
+set_tests_properties(visibility_interface PROPERTIES FAIL_REGULAR_EXPRESSION "ACCEPTED")
 
 foreach(mode ON OFF)
   add_test(NAME package_roundtrip_legacy_${mode} COMMAND "${CMAKE_COMMAND}"
     "-Dwork=${CMAKE_CURRENT_BINARY_DIR}/packages" "-Dlegacy=${mode}"
     -P "${CMAKE_CURRENT_LIST_DIR}/integration/roadmap/run.cmake")
 endforeach()
+
+set(scenarios on off)
+if(NOT WIN32)
+  list(APPEND scenarios sanitizers)
+endif()
+foreach(scenario IN LISTS scenarios)
+  add_test(NAME configure_${scenario} COMMAND "${CMAKE_CTEST_COMMAND}"
+    --build-and-test "${CMAKE_CURRENT_LIST_DIR}/integration/configure"
+    "${CMAKE_CURRENT_BINARY_DIR}/configure_${scenario}"
+    --build-generator "${CMAKE_GENERATOR}" --build-config Release
+    --build-options -Dscenario=${scenario} -DCMAKE_BUILD_TYPE=Release
+    --test-command "${CMAKE_CTEST_COMMAND}" -C Release --output-on-failure)
+endforeach()
+# Some settings have an effect on one system only. That is no reason for a warning elsewhere.
+add_test(NAME configure_order COMMAND "${CMAKE_COMMAND}" -Dscenario=order
+  -DTARGETS_MSVC_EDIT_AND_CONTINUE=OFF -DTARGETS_EDIT_AND_CONTINUE=OFF -DTARGETS_STAGE_RUNTIME_DLLS=OFF
+  -S "${CMAKE_CURRENT_LIST_DIR}/integration/configure"
+  -B "${CMAKE_CURRENT_BINARY_DIR}/configure_order")
+set_tests_properties(configure_order PROPERTIES
+  PASS_REGULAR_EXPRESSION "'Fallback'[ \t\r\n]+is[ \t\r\n]+declared[ \t\r\n]+already"
+  FAIL_REGULAR_EXPRESSION "CMake[ \t\r\n]+Error;not[ \t\r\n]+used")
+add_test(NAME configure_cache COMMAND "${CMAKE_COMMAND}" -Dscenario=cache
+  -S "${CMAKE_CURRENT_LIST_DIR}/integration/configure"
+  -B "${CMAKE_CURRENT_BINARY_DIR}/configure_cache")
+# A scenario of a project in integration/ that has to stop with these words.
+function(add_error_test project scenario message)
+  add_test(NAME ${project}_${scenario} COMMAND "${CMAKE_COMMAND}" -Dscenario=${scenario}
+    "-Drepo=${PROJECT_SOURCE_DIR}" -S "${CMAKE_CURRENT_LIST_DIR}/integration/${project}"
+    -B "${CMAKE_CURRENT_BINARY_DIR}/${project}_${scenario}")
+  string(REPLACE " " "[ \t\r\n]+" message "${message}")
+  set_tests_properties(${project}_${scenario} PROPERTIES
+    PASS_REGULAR_EXPRESSION "${message}" FAIL_REGULAR_EXPRESSION "ACCEPTED")
+endfunction()
+add_error_test(configure before_project "call project[(][)] first")
+add_error_test(configure bad_switch "WERROR is 'sometimes'")
+add_error_test(configure bad_choice "Use one of: PRE_TEST, POST_BUILD")
+add_error_test(configure bad_cached_switch "TARGETS_WERROR is 'maybe' in the cache. Use ON or OFF.")
+add_error_test(configure bad_cached_program "/bin/ccache' in the cache. Use one of: AUTO, REQUIRED, OFF")
+add_error_test(configure bad_cache_mode
+  "TARGETS_COMPILER_CACHE is 'ccache' in the cache. Use one of: AUTO, REQUIRED, OFF")
+add_error_test(configure unknown "unexpected arguments: CXX_STANDRD, 20")
+add_error_test(configure missing_value "missing values for CXX_STANDARD")
+add_error_test(configure late_dependency "declares no target Late. Declare it above Early")
+add_error_test(configure late_target_of_parent "declares no target Late. Declare it before the directories")
+add_error_test(configure unknown_dependency "known/CMakeLists.txt declares no target Missing. Check the name")
+# Only a warning, at the end of the directory.
+add_error_test(configure in_function "does not have the settings of the call, because that is inside of a function")
+
+add_test(NAME genrule COMMAND "${CMAKE_COMMAND}" "-Drepo=${PROJECT_SOURCE_DIR}"
+  "-Dwork=${CMAKE_CURRENT_BINARY_DIR}/genrule"
+  -P "${CMAKE_CURRENT_LIST_DIR}/integration/genrule/run.cmake")
+add_test(NAME genrule_details COMMAND "${CMAKE_COMMAND}" "-Drepo=${PROJECT_SOURCE_DIR}"
+  "-Dwork=${CMAKE_CURRENT_BINARY_DIR}/genrule_details"
+  -P "${CMAKE_CURRENT_LIST_DIR}/integration/genrule_details/run.cmake")
+add_error_test(genrule_errors placeholder "unknown placeholder <OUTPU> under ARGUMENTS")
+add_error_test(genrule_errors one_input "needs FOR_EACH, or exactly one file under INPUTS")
+add_error_test(genrule_errors one_output "needs exactly one file under OUTPUTS")
+add_error_test(genrule_errors stem "<STEM> under OUTPUTS, which needs FOR_EACH")
+add_error_test(genrule_errors directory "files below the directory of the rule")
+add_error_test(genrule_errors missing_input "nowhere.txt does not exist")
+add_error_test(genrule_errors missing_script "nowhere.py does not exist")
+add_error_test(genrule_errors folder_input "lists the folder")
+add_error_test(genrule_errors made_folder "Name the rule that makes it instead: Folder")
+add_error_test(genrule_errors semicolon "lists 'a;b.txt'. CMake cannot keep a name with a semicolon")
+add_error_test(genrule_errors semicolon_output "lists 'a;b.txt' under OUTPUTS. CMake cannot keep")
+add_error_test(genrule_errors library_input "Library under INPUTS, which is no file to read[.] Call Stack")
+add_error_test(genrule_errors program_each
+  "Program under FOR_EACH, which is no file to read. A program that the tool uses belongs under INPUTS")
+add_error_test(genrule_errors custom_input
+  "Custom under INPUTS, which is no file to read. List the full path of the file")
+add_error_test(genrule_errors custom_data
+  "Custom under DATA, which is no rule that makes files. List the full path of the file")
+add_error_test(genrule_errors file_as_tool "write ./CMakeLists.txt")
+add_error_test(genrule_errors other_directory "makes all of the folder [^,]+/around, but the build directory")
+add_error_test(genrule_errors same_output "CMakeLists.h, and so does genrule: 'X' for")
+add_error_test(genrule_errors same_output_each "CMakeLists.h, and so does genrule: 'X' for [^,]+CMakeLists.txt[.] Call Stack")
+add_error_test(genrule_errors made_twice "header.h, and so does genrule: 'Header'")
+add_error_test(genrule_errors made_twice_in_release "header.h, and so does genrule: 'Header'")
+get_property(several GLOBAL PROPERTY GENERATOR_IS_MULTI_CONFIG)
+if(several)
+  add_error_test(genrule_errors opposite_conditions
+    "notes.txt, and so does genrule: 'ForDebug'. In a build directory with several configurations, a file needs one rule")
+else()
+  add_error_test(genrule_errors opposite_conditions "No other rule makes that in this configuration")
+endif()
+add_error_test(genrule_errors in_folder "another rule makes all of the folder")
+add_error_test(genrule_errors around_file "makes all of the folder [^,]+, but another rule makes")
+add_error_test(genrule_errors folder_each "OUTPUT_DIRECTORIES under FOR_EACH")
+add_error_test(genrule_errors depfile_apart "uses DEPFILE without LOCAL")
+add_error_test(genrule_errors depfile_untold "does not tell the tool where <DEPFILE> is")
+add_error_test(genrule_errors local_cached "both LOCAL and CACHEABLE")
+add_error_test(genrule_errors no_tool
+  "cannot find its TOOL no-such-program. .*the project builds has to be declared before this rule")
+add_error_test(genrule_errors library_tool "Library as its TOOL, which is no program")
+add_error_test(genrule_errors long_tool "3 values under TOOL")
+add_error_test(genrule_errors foreign_tool "needs a host tool or an emulator")
+add_error_test(genrule_errors no_output "genrule requires TARGET, TOOL, and OUTPUTS")
+add_error_test(genrule_errors environment "'NAME' under ENVIRONMENT")
+add_error_test(genrule_errors ambiguous "write ./folder for the file")
+add_error_test(genrule_errors dependency "Header under DEPENDENCIES, which makes files")
+add_error_test(genrule_errors unknown_source "Headers under SOURCES, but there is no file")
+add_error_test(genrule_errors unknown_data "Headers under DATA, but there is no file")
+add_error_test(genrule_errors data_folder "lists the folder .*/folder under FILES. It belongs under")
+add_error_test(genrule_errors data_target "there is no target Unknown so far")
+add_error_test(genrule_errors library_source
+  "Library under SOURCES, which is no rule that makes files. A library belongs under DEPENDENCIES")
+add_error_test(genrule_errors folder_source "Folder under SOURCES, which has OUTPUT_DIRECTORIES")
+foreach(kind input source header data resource file)
+  add_error_test(genrule_errors conditional_${kind}
+    "The rule Header is in a condition: .*put the condition around the files under its OUTPUTS")
+endforeach()
+add_error_test(genrule_errors language_of_library "embed_binary: 'X' is a library of C[+][+]. Add CXX to the")
+add_error_test(genrule_errors language
+  "Parser under SOURCES, which makes parser.c[.] .*does not use the language C[.] Add C to the LANGUAGES")
+add_error_test(genrule_errors schema_rule "Header under SCHEMAS, which makes no such file")
+add_error_test(genrule_errors schema_import "imports the undeclared schema .*/inner/common.proto. Declare it")
+add_error_test(genrule_errors schema_misspelled "misspelled.proto imports comon.proto, which is in none of")
+add_error_test(genrule_errors schema_prefix "Include b.fbs, the path below SCHEMA_ROOT_DIR")
+add_error_test(genrule_errors schema_beside "Include inner/d.fbs, the path below SCHEMA_ROOT_DIR")
+add_error_test(genrule_errors schema_outside "/b.fbs, which is outside of SCHEMA_ROOT_DIR")
+add_error_test(genrule_errors embed_rule "Folder under FILES, which has OUTPUT_DIRECTORIES")
+add_error_test(genrule_errors embed_missing "nowhere.bin does not exist")
+add_error_test(genrule_errors embed_twice "which both become CMakeLists_txt. .*a NAMESPACE of its own")
+
+add_error_test(rule_errors before_project "'Early' comes before project[(][)]. Call that first")
+add_error_test(rule_errors folder "lists the folder folder under SOURCES. List its files")
+add_error_test(rule_errors near_keyword "meant as the keyword COPTS. If not, write LITERAL COPT[.]")
+add_error_test(rule_errors near_keyword_of_executable "which is probably meant as the keyword LINKOPTS")
+add_error_test(rule_errors unknown_platform "The platforms are WINDOWS, LINUX, MACOS, ANDROID")
+add_error_test(rule_errors platform_in_small_letters "The platforms are WINDOWS, LINUX, MACOS, ANDROID")
+add_error_test(rule_errors bazel_label "a label of Bazel. Here it is Refused::audio::codecs::ogg")
+add_error_test(rule_errors standard_of_interface "CXX_STANDARD has no effect. .* That was a warning")
+add_error_test(rule_errors interface "Its SOURCES can only be PUBLIC headers")
+add_error_test(rule_errors missing_data "which does not exist, and no rule before this one makes it")
+add_error_test(rule_errors target_as_data "write [$]<TARGET_FILE:Tool>")
+add_error_test(rule_errors data_of_objects "cannot have data. Its type is OBJECT_LIBRARY")
+add_error_test(rule_errors resources_of_interface "cannot have data. Its type is INTERFACE_LIBRARY")
+add_error_test(rule_errors literal "LITERAL is the last word of the list DEFINITIONS")
+add_error_test(rule_errors gtest_arguments
+  "argument '--gtest_shuffle;--gtest_repeat=2' under ARGS[.] A list in quotes is a single argument")
+add_error_test(rule_errors gtest_condition "argument '[$]<[$]<CONFIG:Debug>:--gtest_shuffle;--gtest_repeat=2>'")
+add_error_test(rule_errors gtest_and_other "argument '[$]<[$]<CONFIG:Debug>:--gtest_shuffle;mine>'")
+add_error_test(rule_errors static_program "which cannot be marked STATIC or SHARED")
+add_error_test(rule_errors import_elsewhere "Choose the folder with targets_configure[(]SOURCE_ROOT")
+add_error_test(rule_errors no_source_root "targets_import_all: there is no directory")
+add_error_test(rule_errors find_nowhere "find_targets: there is no folder")
+add_error_test(rule_errors find_what "find_targets: unexpected arguments: folder")
+add_error_test(rule_errors stray_switch "unexpected arguments: OFF")
+add_error_test(rule_errors same_name "'Part': there is a target of that name already, in")
+add_error_test(rule_errors same_name_of_rule "genrule: 'Part': there is a target of that name already")
+add_test(NAME rule_details COMMAND "${CMAKE_COMMAND}" "-Drepo=${PROJECT_SOURCE_DIR}"
+  "-DCMAKE_CTEST_COMMAND=${CMAKE_CTEST_COMMAND}" "-Dwork=${CMAKE_CURRENT_BINARY_DIR}/rule_details"
+  -P "${CMAKE_CURRENT_LIST_DIR}/integration/rule_details/run.cmake")
+
+add_test(NAME gtest_discovery COMMAND "${CMAKE_COMMAND}" "-Drepo=${PROJECT_SOURCE_DIR}"
+  "-DCMAKE_CTEST_COMMAND=${CMAKE_CTEST_COMMAND}" "-Dwork=${CMAKE_CURRENT_BINARY_DIR}/gtest_discovery"
+  -P "${CMAKE_CURRENT_LIST_DIR}/integration/gtest_discovery/run.cmake")
+
+include("${PROJECT_SOURCE_DIR}/cmake/core/python.cmake")
+_targets_python(python)
+add_test(NAME unit_python COMMAND "${CMAKE_COMMAND}" "-Dpython=${python}"
+  "-Dwork=${CMAKE_CURRENT_BINARY_DIR}/unit_python" -P "${CMAKE_CURRENT_LIST_DIR}/unit/test_python.cmake")
+
+# The documentation: links, signatures and calls, and the complete examples.
+add_test(NAME documentation COMMAND "${python}" -B -m unittest discover -s "${CMAKE_CURRENT_LIST_DIR}/published")
+set_tests_properties(documentation PROPERTIES ENVIRONMENT "CMAKE_COMMAND=${CMAKE_COMMAND}")
+add_test(NAME published_examples COMMAND "${CMAKE_COMMAND}" "-Dpython=${python}"
+  "-DCMAKE_CTEST_COMMAND=${CMAKE_CTEST_COMMAND}" "-Dwork=${CMAKE_CURRENT_BINARY_DIR}/published"
+  -P "${CMAKE_CURRENT_LIST_DIR}/published/run.cmake")
+add_test(NAME agent_skills COMMAND "${CMAKE_COMMAND}" "-Dwork=${CMAKE_CURRENT_BINARY_DIR}/agent_skills"
+  -P "${CMAKE_CURRENT_LIST_DIR}/integration/agent_skills/run.cmake")
+
+add_test(NAME embedding COMMAND "${CMAKE_COMMAND}" "-Drepo=${PROJECT_SOURCE_DIR}"
+  "-Dwork=${CMAKE_CURRENT_BINARY_DIR}/embedding"
+  -P "${CMAKE_CURRENT_LIST_DIR}/integration/embedding/run.cmake")
+add_test(NAME packaging COMMAND "${CMAKE_COMMAND}" "-Drepo=${PROJECT_SOURCE_DIR}"
+  "-Dwork=${CMAKE_CURRENT_BINARY_DIR}/packaging"
+  -P "${CMAKE_CURRENT_LIST_DIR}/integration/packaging/run.cmake")
+add_test(NAME package_details COMMAND "${CMAKE_COMMAND}" "-Drepo=${PROJECT_SOURCE_DIR}"
+  "-Dwork=${CMAKE_CURRENT_BINARY_DIR}/package_details"
+  -P "${CMAKE_CURRENT_LIST_DIR}/integration/package_details/run.cmake")
+add_test(NAME package_parts COMMAND "${CMAKE_COMMAND}" "-Drepo=${PROJECT_SOURCE_DIR}"
+  "-Dwork=${CMAKE_CURRENT_BINARY_DIR}/package_parts"
+  -P "${CMAKE_CURRENT_LIST_DIR}/integration/package_parts/run.cmake")
+add_error_test(packaging_errors nothing "requires NAME, and LIBRARIES, BINARIES, FILES")
+add_error_test(packaging_errors unknown_provider "Name the package under DEPENDENCIES, as in \"<package>")
+add_error_test(packaging_errors misspelled_dependency
+  "need Strange::think, but the project sees no target of that name. Check its spelling")
+add_error_test(packaging_errors bad_dependency "invalid entry 'a[)]message[(]b' under DEPENDENCIES")
+add_error_test(packaging_errors unknown_package "The packages of this build: Engine")
+add_error_test(packaging_errors name "so it cannot contain /")
+add_error_test(packaging_errors two_versions "has VERSION 2.1, but 2.0 in an earlier call")
+add_error_test(packaging_errors two_projects "another project of this build, in .*, exports a")
+add_error_test(packaging_errors split_dependency "has the entry '10' under DEPENDENCIES")
+add_error_test(packaging_errors split_requirement "targets_configure has the entry '10' under")
+add_error_test(packaging_errors both_ways "Core, which has INSTALL or EXPORT")
+add_error_test(packaging_errors same_place "Engine has two files for share/Engine/core.cpp")
+add_error_test(packaging_errors missing_file "nowhere.txt does not exist")
+add_error_test(packaging_errors folder_as_file "It belongs under DIRECTORIES")
+add_error_test(packaging_errors file_as_folder "It belongs under FILES")
+add_error_test(packaging_errors target_as_file "Programs belong under BINARIES")
+add_error_test(packaging_errors into_nothing "INTO without a folder under FILES")
+add_error_test(packaging_errors into_empty "INTO without a folder under FILES. INTO [.] is the top")
+add_error_test(packaging_errors into_outside "Name a folder inside the package")
+add_error_test(packaging_errors into_last
+  "INTO docs under FILES with no entry after it, .* That was a warning")
+add_error_test(packaging_errors into_twice
+  "INTO docs under FILES with no entry after it, .* That was a warning")
+add_error_test(packaging_errors into_libraries "INTO under LIBRARIES")
+add_error_test(packaging_errors unknown_target "there is no target of that name so far")
+add_error_test(packaging_errors program_as_library "lists the program App under LIBRARIES")
+add_error_test(packaging_errors foreign_library "Strange::thing under LIBRARIES, which comes from")
+add_error_test(packaging_errors library_as_program "Core under BINARIES, which nothing can run")
+add_error_test(packaging_errors rule_as_library "What a rule makes belongs under FILES")
+add_error_test(packaging_errors hidden_header "so nobody could include the installed copy")
+add_error_test(packaging_errors left_out "requires unexported target Base")
+add_error_test(packaging_errors component "which is a keyword of install[(]TARGETS[)]")
+add_error_test(packaging_errors scan "The only value is AUTO")
+add_error_test(packaging_errors two_archives "targets_distribution[(]PACKAGES Engine Tools[)]")
+add_error_test(packaging_errors own_cpack "calls include[(]CPack[)] itself")
+add_error_test(packaging_errors two_distributions "is the second distribution of this build")
+add_error_test(packaging_errors unknown_distribution "The packages so far: Engine")
+add_error_test(packaging_errors absolute_library "other.lib in INTERFACE_LINK_LIBRARIES")
+add_error_test(packaging_errors absolute_definition "/data in INTERFACE_COMPILE_DEFINITIONS")
+add_error_test(packaging_errors unknown_component
+  "nothing is installed with the component Tool. The components of this build: Runtime")
+add_error_test(packaging_errors version "has the VERSION v1.2. find_package[(][)] compares numbers")
+add_error_test(packaging_errors name_of_targets "These consist of letters, digits and")
+add_error_test(packaging_errors empty_components
+  "nothing is installed with the components Development, so there would be nothing in the archive")
+add_error_test(packaging_errors data_elsewhere
+  "data of Player, which has .*Other::tool>, but there is no target Other::tool here")
+add_error_test(packaging_errors own_module
+  "the module FindOdd.cmake belongs to this project.* That was a warning")
+add_error_test(packaging_errors own_module_listed "No warning so far")
+set_property(TEST packaging_errors_own_module_listed APPEND PROPERTY
+  FAIL_REGULAR_EXPRESSION "FindOdd")
+if(CMAKE_VERSION VERSION_GREATER_EQUAL 3.21)
+  add_error_test(packaging_errors scan_nothing "need. This call has none")
+endif()
+
+add_test(NAME target_creation COMMAND "${CMAKE_COMMAND}"
+  -P "${CMAKE_CURRENT_LIST_DIR}/unit/test_target_creation.cmake")
+add_test(NAME platform_lists COMMAND "${CMAKE_COMMAND}" "-Drepo=${PROJECT_SOURCE_DIR}"
+  "-Dwork=${CMAKE_CURRENT_BINARY_DIR}/platform_lists"
+  -P "${CMAKE_CURRENT_LIST_DIR}/integration/platform_lists/run.cmake")
+
+add_test(NAME install_rules COMMAND "${CMAKE_COMMAND}" "-Drepo=${PROJECT_SOURCE_DIR}"
+  "-Dwork=${CMAKE_CURRENT_BINARY_DIR}/install_rules"
+  -P "${CMAKE_CURRENT_LIST_DIR}/integration/install_rules/run.cmake")
+
+add_test(NAME cache_names COMMAND "${CMAKE_COMMAND}" "-Drepo=${PROJECT_SOURCE_DIR}"
+  "-Dwork=${CMAKE_CURRENT_BINARY_DIR}/cache_names"
+  -P "${CMAKE_CURRENT_LIST_DIR}/integration/cache_names/run.cmake")
+
+add_test(NAME sources COMMAND "${CMAKE_COMMAND}" "-Drepo=${PROJECT_SOURCE_DIR}"
+  "-Dwork=${CMAKE_CURRENT_BINARY_DIR}/sources"
+  -P "${CMAKE_CURRENT_LIST_DIR}/integration/sources/run.cmake")
+
+add_test(NAME schema_rules COMMAND "${CMAKE_COMMAND}" "-Drepo=${PROJECT_SOURCE_DIR}"
+  "-Dwork=${CMAKE_CURRENT_BINARY_DIR}/schema_rules"
+  -P "${CMAKE_CURRENT_LIST_DIR}/integration/schema_rules/run.cmake")
+
+add_test(NAME shared_libraries COMMAND "${CMAKE_COMMAND}" "-Drepo=${PROJECT_SOURCE_DIR}"
+  "-Dwork=${CMAKE_CURRENT_BINARY_DIR}/shared_libraries"
+  -P "${CMAKE_CURRENT_LIST_DIR}/integration/shared_libraries/run.cmake")
+
+add_test(NAME data_staging COMMAND "${CMAKE_COMMAND}" "-Drepo=${PROJECT_SOURCE_DIR}"
+  "-Dwork=${CMAKE_CURRENT_BINARY_DIR}/staging"
+  -P "${CMAKE_CURRENT_LIST_DIR}/integration/staging/run.cmake")
+add_test(NAME branches COMMAND "${CMAKE_COMMAND}" "-Drepo=${PROJECT_SOURCE_DIR}"
+  "-Dwork=${CMAKE_CURRENT_BINARY_DIR}/branches"
+  -P "${CMAKE_CURRENT_LIST_DIR}/integration/branches/run.cmake")
+add_test(NAME configurations COMMAND "${CMAKE_COMMAND}" "-Drepo=${PROJECT_SOURCE_DIR}"
+  "-Dwork=${CMAKE_CURRENT_BINARY_DIR}/configurations"
+  -P "${CMAKE_CURRENT_LIST_DIR}/integration/configurations/run.cmake")
+
+add_test(NAME c_alone COMMAND "${CMAKE_COMMAND}" "-Drepo=${PROJECT_SOURCE_DIR}"
+  "-Dwork=${CMAKE_CURRENT_BINARY_DIR}/c_alone"
+  -P "${CMAKE_CURRENT_LIST_DIR}/integration/c_alone/run.cmake")
+add_test(NAME package_names COMMAND "${CMAKE_COMMAND}"
+  -S "${CMAKE_CURRENT_LIST_DIR}/integration/package_names"
+  -B "${CMAKE_CURRENT_BINARY_DIR}/integration/package_names")
+add_test(NAME expressions COMMAND "${CMAKE_COMMAND}" "-Dwork=${CMAKE_CURRENT_BINARY_DIR}/expressions"
+  -P "${CMAKE_CURRENT_LIST_DIR}/unit/test_expressions.cmake")
+add_test(NAME schema_imports COMMAND "${CMAKE_COMMAND}"
+  "-Dwork=${CMAKE_CURRENT_BINARY_DIR}/schema_imports"
+  -P "${CMAKE_CURRENT_LIST_DIR}/unit/test_schema_imports.cmake")
+add_test(NAME path_names COMMAND "${CMAKE_COMMAND}"
+  -P "${CMAKE_CURRENT_LIST_DIR}/unit/test_path_names.cmake")
+foreach(config RelWithDebInfo Release)
+  add_test(NAME reproducible_${config} COMMAND "${CMAKE_COMMAND}" "-Drepo=${PROJECT_SOURCE_DIR}"
+    "-Dwork=${CMAKE_CURRENT_BINARY_DIR}/reproducible_${config}" "-Dconfig=${config}"
+    -P "${CMAKE_CURRENT_LIST_DIR}/integration/reproducible/run.cmake")
+endforeach()
+
+# These need the DLLs beside programs, which CMake knows since 3.21.
+if(WIN32 AND CMAKE_VERSION VERSION_LESS 3.21)
+  set_tests_properties(configure_on packaging package_parts shared_libraries reproducible_RelWithDebInfo
+    reproducible_Release PROPERTIES DISABLED ON)
+endif()
 
 foreach(scenario valid cycle unresolved leak path bad_rule)
   add_test(NAME project_rules_${scenario} COMMAND "${CMAKE_COMMAND}"
@@ -1507,3 +1743,20 @@ add_test(NAME strict_input_policy COMMAND "${CMAKE_COMMAND}"
 add_test(NAME binary_tree_outputs COMMAND "${CMAKE_COMMAND}"
   "-Dwork=${CMAKE_CURRENT_BINARY_DIR}/output_paths"
   -P "${CMAKE_CURRENT_LIST_DIR}/integration/output_paths/run.cmake")
+
+# CTest does not look at the exit code of a test with PASS_REGULAR_EXPRESSION. Those that expect a
+# word such as VALID_OK print it as a status message, or as their only error, which ends them before
+# CMake generates anything. The others expect the message of an error. If nothing else says what they
+# must not print, the error has to end CMake, and a warning with the same text is not enough.
+get_property(names DIRECTORY PROPERTY TESTS)
+foreach(name IN LISTS names)
+  get_property(expected TEST ${name} PROPERTY PASS_REGULAR_EXPRESSION)
+  get_property(refused TEST ${name} PROPERTY FAIL_REGULAR_EXPRESSION)
+  if(expected MATCHES "^[A-Z_]+_OK$")
+    set_property(TEST ${name} APPEND PROPERTY FAIL_REGULAR_EXPRESSION
+      "CMake Error.*CMake Error" "CMake Error.*-- ${expected}"
+      "-- ${expected}.*(CMake Error|Generate step failed)")
+  elseif(expected AND NOT refused)
+    set_property(TEST ${name} PROPERTY FAIL_REGULAR_EXPRESSION "CMake Warning at" "Configuring done")
+  endif()
+endforeach()

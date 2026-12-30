@@ -1,0 +1,11 @@
+# This package finds others, one of them with a module of its own.
+include(CMakeFindDependencyMacro)
+set(former_path "${CMAKE_MODULE_PATH}")
+list(APPEND CMAKE_MODULE_PATH "${CMAKE_CURRENT_LIST_DIR}")
+find_dependency(core CONFIG)
+find_dependency(pieces CONFIG COMPONENTS small)
+find_dependency(Mine)
+set(CMAKE_MODULE_PATH "${former_path}")
+if(NOT TARGET suite::suite)
+  add_library(suite::suite INTERFACE IMPORTED)
+endif()

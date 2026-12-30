@@ -16,10 +16,9 @@
 cmake_minimum_required(VERSION 3.20)
 
 # CMP0141 decides where the MSVC debug format lives: NEW keeps it in
-# MSVC_DEBUG_INFORMATION_FORMAT and out of CMAKE_CXX_FLAGS_DEBUG, OLD leaves a /Zi in those
-# flags that only another flag can override. cpp_target has a route for each, so the scenario
-# picks the policy here -- project() initializes the configuration flags from it. Asking for
-# NEW takes a CMake that knows the policy, which the harness checks before selecting it.
+# MSVC_DEBUG_INFORMATION_FORMAT, OLD leaves a /Zi in the flags of the directory. project() reads
+# the policy, so the scenario sets it first. NEW needs a CMake that knows the policy, which the
+# harness checks before it selects such a scenario.
 if(DEBUG_FORMAT_POLICY STREQUAL "NEW")
   cmake_policy(SET CMP0141 NEW)
 endif()
@@ -35,7 +34,9 @@ set(known_scenarios
   launcher_lto
   launcher_lto_property
   lto
-  no_launcher)
+  no_launcher
+  property
+  user_format)
 if(NOT "${SCENARIO}" IN_LIST known_scenarios)
   message(FATAL_ERROR "test harness: unknown or unset SCENARIO '${SCENARIO}'")
 endif()
@@ -45,15 +46,20 @@ include(Targets)
 
 if(SCENARIO MATCHES "^launcher_")
   # Any non-empty value is a configured launcher as far as cpp_target is concerned, and
-  # nothing ever runs this one: the scenario configures and never builds.
+  # nothing ever runs this one: the scenario configures and never builds. One for C alone counts, too.
   set(CMAKE_CXX_COMPILER_LAUNCHER "${CMAKE_COMMAND}")
+  if(SCENARIO STREQUAL "launcher_edit_and_continue_off")
+    set(CMAKE_CXX_COMPILER_LAUNCHER "")
+    set(CMAKE_C_COMPILER_LAUNCHER "${CMAKE_COMMAND}")
+  endif()
 else()
   # CMake initializes this from the environment variable of the same name, so a developer
   # with a machine-wide ccache would otherwise trip the launcher-free assertions below.
   set(CMAKE_CXX_COMPILER_LAUNCHER "")
+  set(CMAKE_C_COMPILER_LAUNCHER "")
 endif()
 
-if(SCENARIO STREQUAL "launcher_user_format")
+if(SCENARIO MATCHES "user_format")
   set(CMAKE_MSVC_DEBUG_INFORMATION_FORMAT "ProgramDatabase")
 endif()
 
@@ -61,6 +67,9 @@ if(SCENARIO STREQUAL "launcher_flags_stripped")
   string(REGEX REPLACE "(^| )[/-]Z[iI]( |$)" " " CMAKE_CXX_FLAGS_DEBUG
     "${CMAKE_CXX_FLAGS_DEBUG}")
 endif()
+set(original_debug_flags "${CMAKE_CXX_FLAGS_DEBUG}")
+
+_targets_setting(edit_and_continue EDIT_AND_CONTINUE ON)
 
 set(source "${CMAKE_CURRENT_BINARY_DIR}/dbgfmt.cpp")
 file(WRITE "${source}" "int dbgfmt_symbol() { return 0; }\n")
@@ -133,7 +142,9 @@ string(CONCAT whole_program
   "$<IF:$<STREQUAL:${per_config},>,"
   "$<BOOL:$<TARGET_PROPERTY:INTERPROCEDURAL_OPTIMIZATION>>,"
   "$<BOOL:${per_config}>>")
-set(guarded_edit_and_continue "$<$<AND:$<CONFIG:Debug>,$<NOT:${whole_program}>>:/ZI>")
+string(CONCAT guarded_edit_and_continue "$<$<AND:$<CONFIG:Debug>,$<COMPILE_LANGUAGE:C,CXX>>:"
+  "$<IF:$<OR:${whole_program},$<BOOL:$<TARGET_PROPERTY:TARGETS_SHARES_PCH>>>,"
+  "$<TARGET_PROPERTY:_targets_debug_format>,/ZI>>")
 
 # Assert that every edit-and-continue entry a target carries is EXPECTED, the guarded form.
 # CONTEXT names the scenario and TARGET_NAME the inspected target for the diagnostic;
@@ -176,48 +187,51 @@ if(NOT CMAKE_CXX_COMPILER_ID MATCHES "MSVC")
   endif()
 
 elseif(SCENARIO STREQUAL "launcher_property")
-  # CMP0141 NEW: the format is the property's to decide, and Debug must read Embedded (/Z7).
-  if(NOT format MATCHES "Embedded")
+  # CMP0141 NEW: the property decides. A configuration that it does not name compiles without
+  # debug information, so it has to name both that CMake gives any by default.
+  if(NOT format STREQUAL "$<$<CONFIG:Debug,RelWithDebInfo>:Embedded>")
     message(FATAL_ERROR
-      "launcher_property: expected Embedded debug info under a compiler launcher, "
-      "MSVC_DEBUG_INFORMATION_FORMAT is '${format}'")
-  endif()
-  # A configuration the property does not name compiles with no debug information at all, so
-  # a Debug-only expression would silently strip RelWithDebInfo's.
-  if(NOT format MATCHES "RelWithDebInfo")
-    message(FATAL_ERROR
-      "launcher_property: MSVC_DEBUG_INFORMATION_FORMAT '${format}' leaves RelWithDebInfo "
-      "with no debug information")
+      "launcher_property: MSVC_DEBUG_INFORMATION_FORMAT is '${format}', expected embedded debug "
+      "information for Debug and RelWithDebInfo")
   endif()
   assert_no_edit_and_continue("launcher_property" "${options}" "${format}")
 
 elseif(SCENARIO STREQUAL "launcher_flags")
-  # CMP0141 OLD: CMake spells the format in the configuration flags, out of the property's
-  # reach, and only a later flag overrides it.
-  if(NOT CMAKE_CXX_FLAGS_DEBUG MATCHES "(^| )[/-]Z[iI]( |$)")
+  # CMP0141 OLD: the format is one of the directory's flags. Replacing it there, instead of
+  # appending another to the target, keeps cl from warning about every file (D9025).
+  set(expected "")
+  string(TOUPPER "${CMAKE_BUILD_TYPE};${CMAKE_CONFIGURATION_TYPES}" configs)
+  foreach(config IN LISTS configs)
+    string(REGEX REPLACE "/Z[iI]" "/Z7" flags "${CMAKE_CXX_FLAGS_${config}}")
+    list(APPEND expected "${config}=${flags}")
+  endforeach()
+  if(NOT expected MATCHES "/Z7")
     message(FATAL_ERROR
-      "launcher_flags: CMAKE_CXX_FLAGS_DEBUG is '${CMAKE_CXX_FLAGS_DEBUG}', which carries no "
-      "debug-info flag for /Z7 to override, so this scenario proves nothing")
+      "launcher_flags: no configuration has a debug-info flag to replace, so this scenario "
+      "proves nothing: ${expected}")
   endif()
-  if(NOT "$<$<CONFIG:Debug>:/Z7>" IN_LIST options)
-    message(FATAL_ERROR
-      "launcher_flags: expected a Debug-gated /Z7 in COMPILE_OPTIONS: ${options}")
-  endif()
+  function(check_flags)
+    foreach(entry IN LISTS expected)
+      string(REGEX MATCH "^([^=]*)=(.*)$" entry "${entry}")
+      if(NOT "${CMAKE_CXX_FLAGS_${CMAKE_MATCH_1}}" STREQUAL "${CMAKE_MATCH_2}")
+        message(FATAL_ERROR
+          "launcher_flags: ${CMAKE_MATCH_1} compiles with '${CMAKE_CXX_FLAGS_${CMAKE_MATCH_1}}', "
+          "expected '${CMAKE_MATCH_2}'")
+      endif()
+    endforeach()
+  endfunction()
+  cmake_language(DEFER CALL check_flags)
   assert_no_edit_and_continue("launcher_flags" "${options}" "${format}")
 
 elseif(SCENARIO STREQUAL "launcher_flags_stripped")
-  # CMP0141 is OLD here whatever the configuration flags say, so the property stays ignored
-  # and only an appended flag can move Debug off the format CMake chose.
-  if(CMAKE_CXX_FLAGS_DEBUG MATCHES "(^| )[/-]Z[iI]( |$)")
-    message(FATAL_ERROR
-      "launcher_flags_stripped: CMAKE_CXX_FLAGS_DEBUG is '${CMAKE_CXX_FLAGS_DEBUG}', which "
-      "still carries a debug-info flag, so this scenario is not the one it claims to be")
-  endif()
-  if(NOT "$<$<CONFIG:Debug>:/Z7>" IN_LIST options)
-    message(FATAL_ERROR
-      "launcher_flags_stripped: expected a Debug-gated /Z7 in COMPILE_OPTIONS: ${options}")
-  endif()
-  assert_no_edit_and_continue("launcher_flags_stripped" "${options}" "${format}")
+  # A project that removed the debug information gets none back.
+  function(check_flags)
+    if(NOT CMAKE_CXX_FLAGS_DEBUG STREQUAL original_debug_flags OR options MATCHES "/Z")
+      message(FATAL_ERROR
+        "launcher_flags_stripped: debug information came back: ${CMAKE_CXX_FLAGS_DEBUG} ${options}")
+    endif()
+  endfunction()
+  cmake_language(DEFER CALL check_flags)
 
 elseif(SCENARIO STREQUAL "launcher_user_format")
   # A project that named a format for the whole build keeps it, cacheable or not.
@@ -253,7 +267,7 @@ elseif(SCENARIO STREQUAL "no_launcher")
     message(FATAL_ERROR
       "no_launcher: /Z7 injected with no compiler launcher configured: ${options}")
   endif()
-  if(TARGETS_MSVC_EDIT_AND_CONTINUE
+  if(edit_and_continue
      AND NOT CMAKE_CXX_COMPILER_ARCHITECTURE_ID MATCHES "^(ARM|ARM64|ARM64EC)$")
     if(NOT "${guarded_edit_and_continue}" IN_LIST options)
       message(FATAL_ERROR
@@ -263,6 +277,26 @@ elseif(SCENARIO STREQUAL "no_launcher")
   elseif(options MATCHES "/ZI")
     message(FATAL_ERROR
       "no_launcher: /ZI present despite opt-out or non-x86/x64 arch: ${options}")
+  endif()
+
+elseif(SCENARIO STREQUAL "property")
+  # With CMP0141 NEW, the same choice is a property, and no flag has to override another.
+  set(expected "")
+  if(edit_and_continue
+     AND NOT CMAKE_CXX_COMPILER_ARCHITECTURE_ID MATCHES "^(ARM|ARM64|ARM64EC)$")
+    string(CONCAT expected "$<IF:$<AND:$<CONFIG:Debug>,$<NOT:${whole_program}>>,EditAndContinue,"
+      "$<$<CONFIG:Debug,RelWithDebInfo>:ProgramDatabase>>")
+  endif()
+  if(NOT format STREQUAL expected OR options MATCHES "/Z")
+    message(FATAL_ERROR
+      "property: expected '${expected}' and no option, but MSVC_DEBUG_INFORMATION_FORMAT is "
+      "'${format}' and the options are ${options}")
+  endif()
+
+elseif(SCENARIO STREQUAL "user_format")
+  if(NOT format STREQUAL "${CMAKE_MSVC_DEBUG_INFORMATION_FORMAT}" OR options MATCHES "/Z")
+    message(FATAL_ERROR
+      "user_format: the format of the project was replaced: ${format} ${options}")
   endif()
 
 elseif(SCENARIO STREQUAL "lto")
@@ -279,7 +313,7 @@ elseif(SCENARIO STREQUAL "lto")
       "lto: interprocedural optimization is supported here, but DebugFormatLtoLib does not "
       "carry INTERPROCEDURAL_OPTIMIZATION, so nothing switches /ZI off on it")
   endif()
-  if(TARGETS_MSVC_EDIT_AND_CONTINUE
+  if(edit_and_continue
      AND NOT CMAKE_CXX_COMPILER_ARCHITECTURE_ID MATCHES "^(ARM|ARM64|ARM64EC)$")
     if(NOT "${guarded_edit_and_continue}" IN_LIST options)
       message(FATAL_ERROR
@@ -321,9 +355,10 @@ elseif(SCENARIO MATCHES "^launcher_lto")
         "format: ${lto_options}")
     endif()
   else()
-    if(NOT "$<$<CONFIG:Debug>:/Z7>" IN_LIST lto_options)
+    if(lto_options MATCHES "/Z")
       message(FATAL_ERROR
-        "launcher_lto: expected a Debug-gated /Z7 on the LTO target: ${lto_options}")
+        "launcher_lto: the flags of the directory decide the format, but the LTO target adds its "
+        "own: ${lto_options}")
     endif()
   endif()
 endif()

@@ -1,0 +1,2 @@
+syntax = "proto3"; /* import "ignored.proto"; */ import public
+"common.proto";

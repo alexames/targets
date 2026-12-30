@@ -1,0 +1,5 @@
+file(STRINGS "${pages}" names)
+foreach(name IN LISTS names)
+  file(WRITE "${out}/${name}.txt" "page ${name}")
+endforeach()
+file(APPEND "${log}/split" "split\n")

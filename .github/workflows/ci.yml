@@ -1,4 +1,4 @@
-name: CI - Build Examples
+name: CI
 
 on:
   push:
@@ -6,6 +6,14 @@ on:
   pull_request:
     branches: [ main, master, develop ]
   workflow_dispatch:
+
+permissions:
+  contents: read
+
+# A push to a pull request ends the run of the commit before it. All other runs are independent.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
 
 jobs:
   build-examples:
@@ -62,74 +70,20 @@ jobs:
       - name: Build Examples (Debug)
         run: cmake --build build-debug --config Debug
 
-      - name: Test executable_with_deps example (Ubuntu/macOS)
-        if: runner.os != 'Windows'
+      # The programs run in their own folders. DataApp and HelloApp open their DATA files by a
+      # relative name, and on Windows GreeterApp starts only with Greeter.dll beside it, linked
+      # against an import library with the symbols that EXPORT_HEADER exports.
+      - name: Run examples
+        shell: bash
         run: |
-          if [ -f build/examples/executable_with_deps/CalculatorApp ]; then
-            ./build/examples/executable_with_deps/CalculatorApp
-          else
-            echo "CalculatorApp executable not found"
-            exit 1
-          fi
-
-      - name: Test executable_with_deps example (Windows)
-        if: runner.os == 'Windows'
-        run: |
-          if (Test-Path "build\examples\executable_with_deps\Release\CalculatorApp.exe") {
-            & "build\examples\executable_with_deps\Release\CalculatorApp.exe"
-          } else {
-            Write-Error "CalculatorApp.exe not found"
-            exit 1
-          }
-
-      # Runs the SHARED-library example. On Windows this only launches if Greeter.dll was
-      # staged next to GreeterApp.exe (proving DLL staging) and the exe linked against a
-      # populated import library (proving EXPORT_HEADER exports symbols). On Ubuntu/macOS it
-      # links the shared object, found via the build-tree RPATH.
-      - name: Test shared_library example (Ubuntu/macOS)
-        if: runner.os != 'Windows'
-        run: |
-          if [ -f build/examples/shared_library/GreeterApp ]; then
-            ./build/examples/shared_library/GreeterApp
-          else
-            echo "GreeterApp executable not found"
-            exit 1
-          fi
-
-      - name: Test shared_library example (Windows)
-        if: runner.os == 'Windows'
-        run: |
-          if (Test-Path "build\examples\shared_library\Release\GreeterApp.exe") {
-            & "build\examples\shared_library\Release\GreeterApp.exe"
-          } else {
-            Write-Error "GreeterApp.exe not found"
-            exit 1
-          }
-
-      # Runs the DATA-staging example. DataApp opens a data file by relative name, so it only
-      # succeeds if the DATA attribute copied message.txt into the executable's own directory;
-      # the exe is run FROM that directory to prove the file landed next to it.
-      - name: Test data_files example (Ubuntu/macOS)
-        if: runner.os != 'Windows'
-        run: |
-          if [ -f build/examples/data_files/DataApp ]; then
-            (cd build/examples/data_files && ./DataApp)
-          else
-            echo "DataApp executable not found"
-            exit 1
-          fi
-
-      - name: Test data_files example (Windows)
-        if: runner.os == 'Windows'
-        run: |
-          if (Test-Path "build\examples\data_files\Release\DataApp.exe") {
-            Push-Location build\examples\data_files\Release
-            & .\DataApp.exe
-            Pop-Location
-          } else {
-            Write-Error "DataApp.exe not found"
-            exit 1
-          }
+          for program in executable_with_deps/CalculatorApp shared_library/GreeterApp \
+              data_files/DataApp embed_binary/EmbedBinaryDemo generated_files/NamesApp \
+              packaging/Source/App/HelloApp toolchain_hygiene/HygieneApp; do
+            folder="build/examples/$(dirname "$program")"
+            if [ "$RUNNER_OS" = Windows ]; then folder="$folder/Release"; fi
+            echo "== $program"
+            (cd "$folder" && "./$(basename "$program")")
+          done
 
       - name: Upload build artifacts
         if: failure()
@@ -142,19 +96,27 @@ jobs:
             build-debug/**/*.log
             build-debug/CMakeFiles/**/*.log
 
-  cmake-floor:
-    name: Configure and build at the declared CMake floor
-    runs-on: ubuntu-latest
+  minimum-versions:
+    name: Run test suite with CMake 3.20 and Python 3.8 (${{ matrix.generator }})
+    # setup-python has no Python 3.8 for later versions.
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        # Generators with several configurations depend on more workarounds in old versions.
+        generator: ['Unix Makefiles', 'Ninja Multi-Config']
+    env:
+      CMAKE_GENERATOR: ${{ matrix.generator }}
 
     steps:
       - name: Checkout repository
         uses: actions/checkout@v5
 
-      # Every other job installs the newest CMake, so the floor declared in
-      # cmake/Targets.cmake, the README and docs/API.md would otherwise be a claim nothing
-      # checks. The version is pinned to an exact release archive rather than resolved by an
-      # action, so this job cannot quietly start testing a different version than it names.
-      - name: Install CMake at the declared floor
+      # Every other job installs the newest CMake, so the minimum declared in cmake/Targets.cmake,
+      # the README and docs/API.md would otherwise be a claim nothing checks. The version is pinned
+      # to an exact release archive rather than resolved by an action, so this job cannot quietly
+      # start testing a different version than it names.
+      - name: Install CMake 3.20
         run: |
           curl -fsSL -o cmake-floor.tar.gz \
             https://github.com/Kitware/CMake/releases/download/v3.20.6/cmake-3.20.6-linux-x86_64.tar.gz
@@ -162,38 +124,102 @@ jobs:
           tar -xzf cmake-floor.tar.gz -C "$HOME/cmake-floor" --strip-components=1
           echo "$HOME/cmake-floor/bin" >> "$GITHUB_PATH"
 
-      - name: Confirm the pinned CMake is the one on PATH
+      - name: Install Python 3.8
+        uses: actions/setup-python@v6
+        with:
+          python-version: '3.8'
+
+      # The rules do not use the old sccache that Ubuntu has.
+      - name: Install compiler caches and Ninja
+        run: |
+          sudo apt-get update && sudo apt-get install -y ccache ninja-build && ccache --version
+          curl -fsSL -o sccache.tar.gz \
+            https://github.com/mozilla/sccache/releases/download/v0.23.0/sccache-v0.23.0-x86_64-unknown-linux-musl.tar.gz
+          mkdir -p "$HOME/sccache"
+          tar -xzf sccache.tar.gz -C "$HOME/sccache" --strip-components=1
+          echo "$HOME/sccache" >> "$GITHUB_PATH"
+
+      - name: Confirm that these versions are the ones on PATH
         shell: bash
         run: |
-          version="$(cmake --version | head -n 1)"
-          echo "$version"
-          case "$version" in
-            "cmake version 3.20."*) ;;
-            *) echo "expected CMake 3.20.x, got: $version"; exit 1 ;;
+          versions="$(cmake --version | head -n 1), $(python3 --version)"
+          echo "$versions"
+          case "$versions" in
+            "cmake version 3.20."*", Python 3.8."*) ;;
+            *) echo "expected CMake 3.20 and Python 3.8"; exit 1 ;;
           esac
 
-      # The examples cover cpp_library and cpp_binary, the install/export and SHARED paths,
-      # DATA staging, embed_binary, and the hygiene knobs. They do not call cpp_test, and the
-      # codegen rules find no FlatBuffers or Protocol Buffers on a bare runner, so for those
-      # three this proves only that including them at the floor is clean -- their own version
-      # guards run in the test-suite job instead. Whatever the examples do reach that needs
-      # more than the floor fails the configure here; a guard that degrades to a diagnostic is
-      # caught by the warning check. The toolchain_hygiene example uses the deprecated
-      # file-list spelling on purpose, so its CMake Deprecation Warning is expected and only a
-      # plain CMake Warning fails the job.
-      - name: Configure examples at the floor
+      # A guard that degrades to a diagnostic is caught by the warning check. The
+      # toolchain_hygiene example uses the deprecated file-list spelling on purpose, so its CMake
+      # Deprecation Warning is expected and only a plain CMake Warning fails the job.
+      - name: Configure examples
         shell: bash
         run: |
           cmake -B build-floor -S . \
             -DTARGETS_BUILD_EXAMPLES=ON -DTARGETS_BUILD_TESTS=OFF \
             -DCMAKE_BUILD_TYPE=Release 2>&1 | tee configure-floor.log
           if grep -q '^CMake Warning' configure-floor.log; then
-            echo "Configuring at the CMake floor produced a warning; see the log above."
+            echo "Configuring with the oldest supported CMake produced a warning; see the log above."
             exit 1
           fi
 
-      - name: Build examples at the floor
+      - name: Build examples
         run: cmake --build build-floor
+
+      # The scripts for maintenance need Python 3.10, unlike the ones that builds run.
+      - name: Run tests of the build scripts
+        working-directory: tools
+        run: python3 -B -m unittest test_compile_checked test_run_generator test_stage_files
+
+      - name: Run CTest suite
+        shell: bash
+        run: |
+          cmake -B build -S . -DTARGETS_BUILD_TESTS=ON -DTARGETS_BUILD_EXAMPLES=OFF
+          ctest --test-dir build -C Release --output-on-failure --parallel 4 2>&1 | tee suite.log
+          if grep -F '***Skipped' suite.log; then
+            echo "This runner skipped the tests above."
+            exit 1
+          fi
+
+  real-tools:
+    name: Use real schema compilers and Google Test
+    runs-on: ubuntu-latest
+    env:
+      CMAKE_GENERATOR: Ninja
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v5
+
+      - name: Setup CMake
+        uses: lukka/get-cmake@latest
+
+      # The test suite needs no network, because stand-ins take the place of these packages. This
+      # job runs the same tests with the packages. It fails when one of them is missing.
+      - name: Install FlatBuffers, Protocol Buffers, gRPC, Google Test and {fmt}
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y flatbuffers-compiler libflatbuffers-dev \
+            protobuf-compiler libprotobuf-dev protobuf-compiler-grpc libgrpc++-dev \
+            libgtest-dev libfmt-dev
+
+      - name: Run the test of the schema rules
+        run: |
+          cmake "-Drepo=$PWD" "-Dwork=$RUNNER_TEMP/schemas" -Dflatc=ON -Dprotoc=ON -Dgrpc=ON \
+            -P tests/integration/schema_rules/run.cmake
+
+      - name: Build and test the examples of the documentation
+        run: |
+          cmake -Dpackages=/usr "-Dwork=$RUNNER_TEMP/published" "-Dpython=$(command -v python3)" \
+            "-DCMAKE_CTEST_COMMAND=$(command -v ctest)" -P tests/published/run.cmake
+
+      - name: Build and run the schema examples
+        run: |
+          cmake -B "$RUNNER_TEMP/build" -S . -DTARGETS_BUILD_EXAMPLES=ON -DTARGETS_BUILD_TESTS=OFF \
+            -DCMAKE_BUILD_TYPE=Release
+          cmake --build "$RUNNER_TEMP/build"
+          "$RUNNER_TEMP/build/examples/codegen_flatbuffers/MonsterApp"
+          "$RUNNER_TEMP/build/examples/codegen_protobuf/AddressBookApp"
 
   consume-port:
     name: Consume in-repo vcpkg port on ${{ matrix.os }}
@@ -289,12 +315,18 @@ jobs:
         run: .\build-consume\Release\use_widget.exe
 
   test-suite:
-    name: Run test suite on ${{ matrix.os }}
+    name: Run test suite on ${{ matrix.os }} (${{ matrix.generator }} generator)
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, windows-latest, macos-latest]
+        generator: [default]
+        # Visual Studio runs no compiler launcher, so only Ninja covers the include check of each
+        # compile and the compiler cache with MSVC.
+        include:
+          - os: windows-latest
+            generator: Ninja
 
     steps:
       - name: Checkout repository
@@ -303,20 +335,38 @@ jobs:
       - name: Setup CMake
         uses: lukka/get-cmake@latest
 
-      # compiler_cache_cross_checkout skips where no cache binary is installed, so without
-      # this the cross-checkout claim goes unmeasured on every runner. The version query turns
-      # a shim that installed but cannot run into a failed job rather than a silent skip.
-      - name: Install ccache (Linux)
+      # The tests of the compiler caches skip where the program is not installed, so without
+      # this their claims go unmeasured on every runner. The version query turns
+      # a shim that installed but cannot run into a failed job rather than a silent skip. The rules do
+      # not use the old sccache that Ubuntu has.
+      - name: Install compiler caches (Linux)
         if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y ccache && ccache --version
+        run: |
+          sudo apt-get update && sudo apt-get install -y ccache && ccache --version
+          curl -fsSL -o sccache.tar.gz \
+            https://github.com/mozilla/sccache/releases/download/v0.23.0/sccache-v0.23.0-x86_64-unknown-linux-musl.tar.gz
+          mkdir -p "$HOME/sccache"
+          tar -xzf sccache.tar.gz -C "$HOME/sccache" --strip-components=1
+          echo "$HOME/sccache" >> "$GITHUB_PATH"
 
-      - name: Install ccache (macOS)
+      - name: Install compiler caches (macOS)
         if: runner.os == 'macOS'
-        run: brew install ccache && ccache --version
+        run: brew install ccache sccache && ccache --version
 
-      - name: Install ccache (Windows)
+      - name: Install compiler caches (Windows)
         if: runner.os == 'Windows'
-        run: choco install ccache -y --no-progress && ccache --version
+        run: choco install ccache sccache -y --no-progress && ccache --version
+
+      # The tests configure projects of their own, so these have to reach all of them.
+      - name: Select Ninja and MSVC
+        if: matrix.generator == 'Ninja'
+        shell: pwsh
+        run: |
+          $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+          $vcvars = "$(& $vswhere -latest -products * -property installationPath)\VC\Auxiliary\Build\vcvars64.bat"
+          cmd /c "`"$vcvars`" > nul && set" | Where-Object { $_ -match '^(PATH|INCLUDE|LIB|LIBPATH)=' } |
+            Add-Content $env:GITHUB_ENV
+          'CMAKE_GENERATOR=Ninja', 'CC=cl', 'CXX=cl' | Add-Content $env:GITHUB_ENV
 
       # Runs the project's full CTest suite (tests/unit + tests/integration) with
       # TARGETS_BUILD_TESTS=ON. The top-level project is LANGUAGES NONE and the tests are
@@ -324,26 +374,22 @@ jobs:
       # that only include(Targets) and call the rules -- no external dependencies, so no
       # vcpkg toolchain is needed. The scenarios that enable CXX are covered by each runner's
       # default compiler (gcc/clang/MSVC). Examples are OFF here: they are built and run by
-      # the build-examples job. The build tree is shallow (repo-relative "build"), avoiding
-      # the deep-path MSVC FileTracker compiler-detection failures seen under long temp paths.
+      # the build-examples job. The real-tools job covers the packages that the tests replace. The
+      # build tree is shallow (repo-relative "build"), avoiding the deep-path MSVC FileTracker
+      # compiler-detection failures seen under long temp paths.
       - name: Configure with tests enabled
         run: cmake -B build -S . -DTARGETS_BUILD_TESTS=ON -DTARGETS_BUILD_EXAMPLES=OFF
 
       - name: Run maintenance tool tests
         run: python3 -B -m unittest discover -s tools
 
+      # A skipped test keeps the job green, so one could stop running on a runner and nothing would
+      # say so. Everything that the tests need is installed above.
       - name: Run CTest suite
-        run: ctest --test-dir build --build-config Release --output-on-failure
-
-      # A skipped test keeps the job green, so compiler_cache_cross_checkout could stop
-      # running on a runner and nothing would say so -- which is the state this test was
-      # written to end. Re-running it alone turns a skip into a failed job.
-      - name: Confirm the cross-checkout cache test ran
         shell: bash
         run: |
-          ctest --test-dir build --build-config Release --output-on-failure \
-            -R compiler_cache_cross_checkout 2>&1 | tee cross-checkout.log
-          if grep -qF '***Skipped' cross-checkout.log; then
-            echo "compiler_cache_cross_checkout was skipped; this runner measured nothing."
+          ctest --test-dir build --build-config Release --output-on-failure --parallel 4 2>&1 | tee suite.log
+          if grep -F '***Skipped' suite.log; then
+            echo "This runner skipped the tests above."
             exit 1
           fi

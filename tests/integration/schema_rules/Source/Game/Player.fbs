@@ -1,0 +1,4 @@
+include "Common/Color.fbs";
+
+table Player { color:Color; }
+root_type Player;

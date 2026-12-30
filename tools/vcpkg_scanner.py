@@ -31,7 +31,9 @@ def scan_include_directory(
     target_name: str,
     registry: TargetRegistryProtocol,
     extensions: Optional[Set[str]] = None,
-    verbose: bool = True
+    verbose: bool = True,
+    package: str = "",
+    targets: Optional[List[str]] = None
 ) -> int:
     """
     Scan an include directory and register all headers under a third-party target.
@@ -40,15 +42,15 @@ def scan_include_directory(
         include_dir: Directory to scan for headers
         target_name: Name for the third-party target
         registry: Target registry to add to
-        extensions: File extensions to consider as headers (default: .h, .hpp, .hxx, .hh, .inc)
+        extensions: File extensions to consider as headers. Without it, every file is one, because
+            an include can name any, such as <Eigen/Dense> and <boost/asio/impl/src.cpp>.
         verbose: Whether to print status messages
+        package: The package that the target is of, if its name was not given but looked for
+        targets: The targets of that package, as far as its files tell them
 
     Returns:
         Number of headers registered
     """
-    if extensions is None:
-        extensions = {'.h', '.hpp', '.hxx', '.hh', '.inc'}
-
     if not include_dir.exists():
         if verbose:
             print(f"Warning: Include directory does not exist: {include_dir}")
@@ -57,7 +59,7 @@ def scan_include_directory(
     headers = []
     for root, _, files in os.walk(include_dir):
         for file in files:
-            if any(file.endswith(ext) for ext in extensions):
+            if extensions is None or os.path.splitext(file)[1] in extensions:
                 full_path = Path(root) / file
                 # Get path relative to include directory
                 relative = full_path.relative_to(include_dir)
@@ -71,7 +73,9 @@ def scan_include_directory(
             headers=headers,
             public_dependencies=[],
             private_dependencies=[],
-            third_party=True
+            third_party=True,
+            package=package,
+            package_targets=targets or []
         )
         registry.register_target(target)
         if verbose:
@@ -143,9 +147,10 @@ def scan_vcpkg_packages(
             continue
 
         package_name = extract_package_name(package_dir.name)
-        target_name = f"{package_name}::{package_name}"
+        targets = find_cmake_targets(package_name, package_dir)
 
-        if scan_include_directory(include_dir, target_name, registry, verbose=verbose) > 0:
+        if scan_include_directory(include_dir, _select_best_target(targets, package_name), registry,
+                                  verbose=verbose, package=package_name, targets=targets) > 0:
             packages_scanned += 1
 
     return packages_scanned
@@ -154,10 +159,6 @@ def scan_vcpkg_packages(
 # =============================================================================
 # vcpkg Installed Directory Scanning
 # =============================================================================
-
-# Header file extensions to recognize
-HEADER_EXTENSIONS = {'.h', '.hpp', '.hxx', '.hh', '.inc', '.inl'}
-
 
 def parse_cmake_targets_from_file(cmake_file: Path) -> List[str]:
     """
@@ -172,30 +173,33 @@ def parse_cmake_targets_from_file(cmake_file: Path) -> List[str]:
         cmake_file: Path to a CMake file to parse
 
     Returns:
-        List of target names found
+        List of target names found, without those of programs
     """
     targets = []
     try:
         content = cmake_file.read_text(encoding='utf-8', errors='ignore')
 
         for match in re.finditer(
-            r'foreach\s*\(\s*_cmake_expected_target\s+IN\s+ITEMS\s+([A-Za-z0-9_:-]+)',
+            r'foreach\s*\(\s*_cmake_expected_target\s+IN\s+ITEMS\s+([\w:.+-]+)',
             content
         ):
             targets.append(match.group(1))
 
         # SDL-style alias pattern: _sdl_create_target_alias_compat(Alias RealTarget)
         for match in re.finditer(
-            r'_sdl_create_target_alias_compat\s*\(\s*([A-Za-z0-9_:]+)\s+[A-Za-z0-9_:-]+\s*\)',
+            r'_sdl_create_target_alias_compat\s*\(\s*([\w:.+-]+)\s+[\w:.+-]+\s*\)',
             content
         ):
             targets.append(match.group(1))
 
         for match in re.finditer(
-            r'add_library\s*\(\s*([A-Za-z0-9_:-]+)\s+(?:STATIC|SHARED|INTERFACE)\s+IMPORTED',
+            r'add_library\s*\(\s*([\w:.+-]+)\s+(?:STATIC|SHARED|INTERFACE)\s+IMPORTED',
             content
         ):
             targets.append(match.group(1))
+
+        programs = re.findall(r'add_executable\s*\(\s*([\w:.+-]+)\s+IMPORTED', content)
+        targets = [target for target in targets if target not in programs]
 
     except (IOError, OSError):
         pass
@@ -203,38 +207,78 @@ def parse_cmake_targets_from_file(cmake_file: Path) -> List[str]:
     return targets
 
 
-def _select_best_target(targets: List[str], package_name: str) -> str:
+def _candidates(targets: List[str]) -> List[str]:
     """
-    Select the best CMake target from a list of candidates.
+    The targets of a package that can be the one to depend on.
 
-    Prefers:
-    1. Alias targets (e.g. SDL3::SDL3 over SDL3::SDL3-shared)
-    2. Non-header-only targets (filters out ::Headers)
-    3. Targets matching Namespace::Namespace pattern
+    Leaves out, unless there is nothing else:
+    1. Header-only targets (::Headers)
+    2. Targets with an alias (e.g. SDL3::SDL3-shared if there is SDL3::SDL3)
     """
+    non_header = [t for t in targets if '::Headers' not in t] or targets
+    return [t for t in non_header if not t.endswith(('-shared', '-static'))] or non_header
+
+
+def plain_name(name: str) -> str:
+    """The part of a name that packages, their targets and their headers have in common."""
+    name = re.sub(r'[^a-z0-9]', '', name.lower().replace('+', 'p'))  # gRPC::grpc++ has grpcpp/grpcpp.h.
+    return name[3:] if name.startswith('lib') and len(name) > 3 else name
+
+
+def _named(candidates: List[str], name: str) -> List[str]:
+    """The targets that have a name, whatever their namespace."""
+    return [target for target in candidates if plain_name(target.split('::')[-1]) == plain_name(name)]
+
+
+def _select_best_target(targets: List[str], package_name: str) -> str:
+    """Select the most likely target of a package, or make up a name without any."""
     if not targets:
         return f"{package_name}::{package_name}"
-
-    non_header = [t for t in targets if '::Headers' not in t]
-    if not non_header:
-        non_header = targets
-
-    clean = [t for t in non_header if not t.endswith('-shared') and not t.endswith('-static')]
-    if clean:
-        return clean[0]
-
-    return non_header[0]
+    candidates = _candidates(targets)
+    return (_named(candidates, package_name) or candidates)[0]
 
 
-def get_cmake_target_name(
-    package_name: str,
-    vcpkg_installed_dir: Path
-) -> str:
+def target_for_header(header: str, targets: List[str], package_name: str) -> Optional[str]:
     """
-    Determine the CMake target name for a vcpkg package.
+    Tell which target of a package a header belongs to.
+
+    In a package with several targets, that is the one with the name of the
+    header, such as absl::cord for absl/strings/cord.h, or else with the name
+    of its folder or of the package.
+
+    Args:
+        header: The header, as it is included
+        targets: The targets of the package, as far as its files tell them
+        package_name: The package
+
+    Returns:
+        Name of the target, or None when this tells nothing certain
+    """
+    candidates = _candidates(targets) if targets else []
+    if len(candidates) == 1:
+        return candidates[0]
+    *folders, name = header.replace('\\', '/').split('/')
+    for part in [name.rsplit('.', 1)[0], *reversed(folders), package_name]:
+        found = _named(candidates, part)
+        if found:
+            # Two names such as freetype and Freetype::Freetype mean the same target.
+            meanings = {frozenset(map(plain_name, target.split('::'))) for target in found}
+            return max(found, key=lambda target: '::' in target) if len(meanings) == 1 else None
+    return None
+
+
+def find_cmake_targets(
+    package_name: str,
+    vcpkg_installed_dir: Path,
+    list_file: Optional[Path] = None
+) -> List[str]:
+    """
+    Find the names of the CMake targets of a vcpkg package.
 
     Searches the share/<package>/ directory (and common case variations)
-    for CMake config files and parses them to find the actual target name.
+    for CMake config files and parses them to find the actual target names.
+    The list of the package's files tells other directories, as share/absl
+    of the package abseil.
     """
     share_base = vcpkg_installed_dir / "share"
     candidate_dirs = [share_base / package_name]
@@ -258,20 +302,19 @@ def get_cmake_target_name(
                 if d not in candidate_dirs:
                     candidate_dirs.append(d)
 
+    if list_file is not None:
+        prefix = f"{vcpkg_installed_dir.name}/share/"
+        for path in parse_vcpkg_list_file(list_file, prefix, {'.cmake'}):
+            if path.count('/') == 1 and share_base / path.split('/')[0] not in candidate_dirs:
+                candidate_dirs.append(share_base / path.split('/')[0])
+
     all_targets = []
     for share_dir in candidate_dirs:
         if share_dir.exists():
-            for cmake_file in share_dir.glob("*.cmake"):
+            for cmake_file in sorted(share_dir.glob("*.cmake")):
                 all_targets.extend(parse_cmake_targets_from_file(cmake_file))
 
-    seen = set()
-    unique_targets = []
-    for t in all_targets:
-        if t not in seen:
-            seen.add(t)
-            unique_targets.append(t)
-
-    return _select_best_target(unique_targets, package_name)
+    return list(dict.fromkeys(all_targets))
 
 
 def extract_package_name_from_list_file(filename: str, triplet: str) -> str:
@@ -295,7 +338,7 @@ def extract_package_name_from_list_file(filename: str, triplet: str) -> str:
 def parse_vcpkg_list_file(
     list_file: Path,
     include_prefix: str,
-    extensions: Set[str]
+    extensions: Optional[Set[str]] = None
 ) -> List[str]:
     """
     Parse a vcpkg .list file to extract header paths.
@@ -303,7 +346,7 @@ def parse_vcpkg_list_file(
     Args:
         list_file: Path to the .list file
         include_prefix: Prefix to match (e.g., 'x64-windows/include/')
-        extensions: Set of file extensions to include
+        extensions: Set of file extensions to include, or None for every file
 
     Returns:
         List of header paths relative to the include directory
@@ -313,7 +356,8 @@ def parse_vcpkg_list_file(
         with open(list_file, 'r', encoding='utf-8') as f:
             for line in f:
                 line = line.strip()
-                if line.startswith(include_prefix) and any(line.endswith(ext) for ext in extensions):
+                if line.startswith(include_prefix) and not line.endswith('/') and (
+                        extensions is None or os.path.splitext(line)[1] in extensions):
                     # Extract relative path from include directory
                     header_path = line[len(include_prefix):]
                     headers.append(header_path)
@@ -360,13 +404,14 @@ def scan_vcpkg_installed(
         package_name = extract_package_name_from_list_file(list_file.stem, triplet)
 
         # Read the list file and extract headers
-        headers = parse_vcpkg_list_file(list_file, include_prefix, HEADER_EXTENSIONS)
+        headers = parse_vcpkg_list_file(list_file, include_prefix)
 
         if not headers:
             continue
 
         # Get CMake target name (auto-detected from CMake config files)
-        target_name = get_cmake_target_name(package_name, vcpkg_installed_dir)
+        targets = find_cmake_targets(package_name, vcpkg_installed_dir, list_file)
+        target_name = _select_best_target(targets, package_name)
 
         # Register the target
         target = CppLibrary(
@@ -376,7 +421,9 @@ def scan_vcpkg_installed(
             headers=headers,
             public_dependencies=[],
             private_dependencies=[],
-            third_party=True
+            third_party=True,
+            package=package_name,
+            package_targets=targets
         )
         registry.register_target(target)
         total_headers += len(headers)
@@ -417,9 +464,6 @@ def scan_vcpkg_installed_fallback(
 
     for root, _, files in os.walk(include_dir):
         for file in files:
-            if not any(file.endswith(ext) for ext in HEADER_EXTENSIONS):
-                continue
-
             full_path = Path(root) / file
             relative = str(full_path.relative_to(include_dir)).replace('\\', '/')
 
@@ -445,7 +489,8 @@ def scan_vcpkg_installed_fallback(
             headers=headers,
             public_dependencies=[],
             private_dependencies=[],
-            third_party=True
+            third_party=True,
+            package=package_name
         )
         registry.register_target(target)
         total_headers += len(headers)

@@ -79,6 +79,11 @@ elseif(SCENARIO STREQUAL "shared")
   check_versions(ZeroABI 0.4.2 0)
   check_versions(ZeroVersion 0 0)
   check_versions(Stable 2.1.0 2)
+  cpp_library(TARGET OnlyABI SHARED SOURCES PRIVATE "${_src}" SOVERSION 3)
+  get_target_property(_abi OnlyABI SOVERSION)
+  if(NOT _abi EQUAL 3)
+    message(FATAL_ERROR "OnlyABI: expected SOVERSION 3 without a VERSION, got ${_abi}")
+  endif()
 
   # Halt before generation (no C++ compiler is configured). The harness matches
   # SHARED_OK to confirm the assertion above was reached and passed.

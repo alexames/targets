@@ -199,6 +199,25 @@ assert_equal("multiple_escapes" "WINDOWS;LINUX;stub.cpp" "${out}")
 _targets_parse_platforms_for(out "WINDOWS" LITERAL foo.cpp)
 assert_equal("escape_non_sentinel" "foo.cpp" "${out}")
 
+# 22. A value keeps its semicolons, in every bucket.
+_targets_parse_platforms_for(out "LINUX" "A=1;2" WINDOWS "B=3;4" LINUX "C=5;6" LITERAL "D=7;8")
+assert_equal("semicolons" "A=1\\;2;C=5\\;6;D=7\\;8" "${out}")
+assert_equal("semicolons_elsewhere" "B=3\\;4" "${out_OTHER}")
+
+function(pick)
+  cmake_parse_arguments(PARSE_ARGV 0 args "" "" "LIST")
+  _targets_pick_platforms(args LIST)
+  set(count 0)
+  foreach(value IN LISTS args_LIST)
+    math(EXPR count "${count}+1")
+  endforeach()
+  set(count ${count} PARENT_SCOPE)
+endfunction()
+pick(LIST "A=1;2" "B=3;4")
+assert_equal("semicolons_without_platforms" 2 "${count}")
+pick(LIST "A=1;2" DEFAULT "B=3;4" WINDOWS "B=3;4" LINUX "B=3;4" MACOS "B=3;4")
+assert_equal("semicolons_with_platforms" 2 "${count}")
+
 # --- summary ---------------------------------------------------------------
 
 if(_failures GREATER 0)

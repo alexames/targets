@@ -114,6 +114,10 @@ elseif(SCENARIO STREQUAL "labels")
   cpp_test(TARGET LabelsTest SOURCE_DIR "${CMAKE_CURRENT_BINARY_DIR}" SOURCES "${_src}"
     LABELS unit fast)
   _expect_props_file(LabelsTest "LABELS \"unit;fast\"")
+  # A list in quotes is the same. CTest would warn about a backslash.
+  cpp_test(TARGET QuotedTest SOURCE_DIR "${CMAKE_CURRENT_BINARY_DIR}" SOURCES "${_src}"
+    LABELS "unit;fast")
+  _expect_props_file(QuotedTest "LABELS \"unit;fast\"")
   message(FATAL_ERROR "LABELS_OK")
 
 elseif(SCENARIO STREQUAL "args")
@@ -121,8 +125,8 @@ elseif(SCENARIO STREQUAL "args")
   # NOT cpp_target's COMMAND_ARGUMENTS (VS debugger). Assert EXTRA_ARGS carries them and that
   # ARGS did not leak onto the target as debugger command arguments.
   cpp_test(TARGET ArgsTest SOURCE_DIR "${CMAKE_CURRENT_BINARY_DIR}" SOURCES "${_src}"
-    ARGS --shuffle --gtest_repeat=2)
-  _expect_match("EXTRA_ARGS;--shuffle;--gtest_repeat=2")
+    ARGS --shuffle --gtest_repeat=2 "--gtest_output=xml:$<JOIN:out;results,/>.xml")
+  _expect_match("EXTRA_ARGS;--shuffle;--gtest_repeat=2;--gtest_output=xml:[$]<JOIN:out;results,/>.xml")
   get_target_property(_dbg ArgsTest VS_DEBUGGER_COMMAND_ARGUMENTS)
   if(_dbg)
     message(FATAL_ERROR "args: ARGS must not set VS_DEBUGGER_COMMAND_ARGUMENTS, got '${_dbg}'")
@@ -150,7 +154,7 @@ elseif(SCENARIO STREQUAL "arg_order")
     ARGS --shuffle
     SOURCE_DIR "${CMAKE_CURRENT_BINARY_DIR}"
     SOURCES "${_src}"
-    DEFINITIONS PRIVATE ORDER_MACRO=1)
+    DEFINITIONS ORDER_MACRO=1)
   get_target_property(_srcs OrderTest SOURCES)
   if(NOT "${_srcs}" MATCHES "test_main\\.cpp")
     message(FATAL_ERROR "arg_order: SOURCES after LABELS/ARGS were swallowed: '${_srcs}'")

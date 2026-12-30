@@ -1,6 +1,8 @@
 # find_targets(): add_subdirectory() every directory in a tree that declares targets.
 
 include_guard(GLOBAL)
+include("${CMAKE_CURRENT_LIST_DIR}/../core/output_paths.cmake")
+include("${CMAKE_CURRENT_LIST_DIR}/../core/project.cmake")
 
 # add_subdirectory() each directory under DIRECTORY that contains a file named NAME.
 #
@@ -14,12 +16,12 @@ include_guard(GLOBAL)
 # glob returns, so a tree whose targets reference each other wants import_dependencies()
 # instead.
 function(find_targets)
-  set(options)
+  set(options "")
   set(one_value_args
     DIRECTORY
     NAME
   )
-  set(multi_value_args)
+  set(multi_value_args "")
 
   cmake_parse_arguments(
     PARSE_ARGV 0
@@ -27,6 +29,7 @@ function(find_targets)
     "${options}"
     "${one_value_args}"
     "${multi_value_args}")
+  _targets_check(find_targets ARGS DIRECTORY NAME)
 
   if(NOT ARGS_DIRECTORY)
     set(ARGS_DIRECTORY "${CMAKE_CURRENT_LIST_DIR}")
@@ -36,7 +39,12 @@ function(find_targets)
     set(ARGS_NAME "CMakeLists.txt")
   endif()
 
-  file(GLOB_RECURSE files LIST_DIRECTORIES false "${ARGS_DIRECTORY}/**/${ARGS_NAME}")
+  get_filename_component(ARGS_DIRECTORY "${ARGS_DIRECTORY}" ABSOLUTE)
+  if(NOT IS_DIRECTORY "${ARGS_DIRECTORY}")
+    message(FATAL_ERROR "find_targets: there is no folder ${ARGS_DIRECTORY}.")
+  endif()
+  _targets_glob_path(pattern "${ARGS_DIRECTORY}")
+  file(GLOB_RECURSE files LIST_DIRECTORIES false "${pattern}/**/${ARGS_NAME}")
 
   foreach(file ${files})
     get_filename_component(dir "${file}" DIRECTORY)

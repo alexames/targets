@@ -12,9 +12,9 @@
 #
 # Three CTest entries configure this project, one per way of asking for scanning:
 #   - default:        the property must read OFF.
-#   - -DTARGETS_SCAN_FOR_MODULES=ON: the property must be left unset so CMake's own
-#     CMP0155-governed default decides. Forcing it ON instead would be a hard error under a
-#     generator that cannot scan.
+#   - -DTARGETS_SCAN_FOR_MODULES=ON: the property must be ON, whatever policy the project has. It
+#     must be left unset where the compiler or the generator cannot scan, because that would be a
+#     hard error.
 #   - -DCMAKE_CXX_SCAN_FOR_MODULES=<v>: CMake initializes the property from that variable at
 #     target creation, and the consumer's choice must survive.
 
@@ -33,6 +33,9 @@ endif()
 
 if(TARGETS_SCAN_FOR_MODULES)
   set(_expected "<unset>")
+  if(CMAKE_CXX_SCANDEP_SOURCE AND CMAKE_GENERATOR MATCHES "Ninja|Visual Studio")
+    set(_expected "ON")
+  endif()
 elseif(DEFINED CMAKE_CXX_SCAN_FOR_MODULES)
   set(_expected "${CMAKE_CXX_SCAN_FOR_MODULES}")
 else()

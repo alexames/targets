@@ -1,0 +1,1 @@
+cpp_library(TARGET Part DEFINITIONS PUBLIC PART)

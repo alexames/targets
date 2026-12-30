@@ -1,0 +1,2 @@
+include "Base.fbs";
+enum Middle : byte { Left, Right }

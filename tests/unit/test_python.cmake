@@ -1,0 +1,72 @@
+# usage: cmake -Dpython=<an interpreter> -Dwork=<folder> -P test_python.cmake
+# Which Python Targets finds. The project's own scripts run with TARGETS_PYTHON, and the package's scripts
+# with the interpreter behind it.
+cmake_minimum_required(VERSION 3.20)
+include("${CMAKE_CURRENT_LIST_DIR}/../../cmake/core/python.cmake")
+file(REMOVE_RECURSE "${work}")
+file(MAKE_DIRECTORY "${work}/empty")
+
+function(search text path chosen behind)
+  set(ENV{PATH} "${path}")
+  foreach(entry TARGETS_PYTHON _targets_python_exe _targets_python_for)
+    unset(${entry} CACHE)
+  endforeach()
+  _targets_python(found OPTIONAL)
+  if(NOT "${TARGETS_PYTHON} ${found}" STREQUAL "${chosen} ${behind}")
+    message(SEND_ERROR "${text}: '${TARGETS_PYTHON}' with '${found}' behind it, expected '${chosen}' with '${behind}'")
+  endif()
+endfunction()
+
+if(NOT CMAKE_HOST_WIN32)
+  file(MAKE_DIRECTORY "${work}/bin")
+  file(CREATE_LINK "${python}" "${work}/bin/python3" SYMBOLIC)
+  search("On PATH" "${work}/bin" "${work}/bin/python3" "${work}/bin/python3")
+  search("Nowhere" "${work}/empty" TARGETS_PYTHON-NOTFOUND "")
+  return()
+endif()
+
+# The search knows each interpreter that the registry of this computer names.
+_targets_installed_pythons(installed)
+if(NOT CMAKE_VERSION VERSION_LESS 3.24)
+  foreach(hive HKCU HKLM)
+    set(folder "${hive}/Software/Python/PythonCore")
+    cmake_host_system_information(RESULT keys QUERY WINDOWS_REGISTRY "${folder}" SUBKEYS)
+    foreach(key IN LISTS keys)
+      cmake_host_system_information(RESULT dir QUERY WINDOWS_REGISTRY "${folder}/${key}/InstallPath")
+      file(TO_CMAKE_PATH "${dir}" dir)
+      string(REGEX REPLACE "/$" "" dir "${dir}")
+      if(key MATCHES "^3[.]([89]|[12][0-9])" AND EXISTS "${dir}/python.exe" AND NOT dir IN_LIST installed)
+        message(SEND_ERROR "${folder}/${key} leads to '${dir}', but the search only knows '${installed}'")
+      endif()
+    endforeach()
+  endforeach()
+endif()
+
+# A virtual environment starts an interpreter from any folder.
+execute_process(COMMAND "${python}" -m venv --without-pip "${work}/venv" COMMAND_ERROR_IS_FATAL ANY)
+set(scripts "${work}/venv/Scripts")
+# If a python3.exe has made it, there is a copy of that one, which only starts with its DLL on PATH.
+file(REMOVE "${scripts}/python3.exe")
+_targets_probe_python(real "${scripts}/python.exe")
+set(store "${work}/user/Microsoft/WindowsApps")
+file(COPY "${scripts}/python.exe" "${work}/venv/pyvenv.cfg" DESTINATION "${store}")
+
+function(_targets_installed_pythons out)
+  set(${out} "${known}" PARENT_SCOPE)
+endfunction()
+set(known "")
+set(ENV{LOCALAPPDATA} "${work}/empty")
+search("Nowhere" "${work}/empty" TARGETS_PYTHON-NOTFOUND "")
+set(ENV{LOCALAPPDATA} "${work}/user")
+search("In the folder of the Store" "${work}/empty" "${real}" "${real}")
+set(ENV{LOCALAPPDATA} "${work}/empty")
+set(known "${scripts}")
+search("In the registry" "${work}/empty" "${real}" "${real}")
+
+# The first on PATH counts, but the Store can have a program there that only advertises Python.
+search("On PATH" "${scripts}" "${scripts}/python.exe" "${real}")
+search("From the Store" "${store}" "${store}/python.exe" "${real}")
+get_filename_component(name "${CMAKE_COMMAND}" NAME)
+file(COPY "${CMAKE_COMMAND}" DESTINATION "${work}/advert/WindowsApps")
+file(RENAME "${work}/advert/WindowsApps/${name}" "${work}/advert/WindowsApps/python3.exe")
+search("Behind an advertisement" "${work}/advert/WindowsApps" "${real}" "${real}")

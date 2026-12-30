@@ -10,11 +10,7 @@ cpp_library(
             greeter/greeter.h
         PRIVATE
             src/greeter.cpp
-    HEADER_DIR
-        ${CMAKE_CURRENT_SOURCE_DIR}/include
-    INCLUDES
-        PUBLIC
-            include/
+    HEADER_DIR include
     CXX_STANDARD 17
     EXPORT_HEADER
 )

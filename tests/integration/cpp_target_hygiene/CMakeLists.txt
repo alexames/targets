@@ -21,7 +21,10 @@ else()
 endif()
 
 list(APPEND CMAKE_MODULE_PATH "${CMAKE_CURRENT_LIST_DIR}/../../../cmake")
+# The rules do not depend on this policy, which a project for an old CMake does not have.
+cmake_policy(SET CMP0069 OLD)
 include(Targets)
+cmake_policy(SET CMP0069 NEW)
 
 # A real translation unit in the build tree; SOURCE_DIR points there to keep
 # source_group(TREE) happy. It is never compiled for the LANGUAGES NONE scenarios (they halt
@@ -57,10 +60,10 @@ elseif(SCENARIO STREQUAL "warnings_strict")
   cpp_library(TARGET HygieneWarn WARNINGS strict SOURCE_DIR "${CMAKE_CURRENT_BINARY_DIR}" SOURCES "${_src}")
   _get_opts(_copts HygieneWarn COMPILE_OPTIONS)
   foreach(_expected
-      "$<$<CXX_COMPILER_ID:MSVC>:/W4>"
-      "$<$<CXX_COMPILER_ID:GNU,Clang,AppleClang>:-Wall>"
-      "$<$<CXX_COMPILER_ID:GNU,Clang,AppleClang>:-Wextra>"
-      "$<$<CXX_COMPILER_ID:GNU,Clang,AppleClang>:-Wpedantic>")
+      "$<$<AND:$<CXX_COMPILER_ID:MSVC>,$<COMPILE_LANGUAGE:C,CXX>>:/W4>"
+      "$<$<AND:$<CXX_COMPILER_ID:GNU,Clang,AppleClang>,$<COMPILE_LANGUAGE:C,CXX,OBJC,OBJCXX>>:-Wall>"
+      "$<$<AND:$<CXX_COMPILER_ID:GNU,Clang,AppleClang>,$<COMPILE_LANGUAGE:C,CXX,OBJC,OBJCXX>>:-Wextra>"
+      "$<$<AND:$<CXX_COMPILER_ID:GNU,Clang,AppleClang>,$<COMPILE_LANGUAGE:C,CXX,OBJC,OBJCXX>>:-Wpedantic>")
     if(NOT "${_expected}" IN_LIST _copts)
       message(FATAL_ERROR "warnings_strict: expected '${_expected}' in COMPILE_OPTIONS: ${_copts}")
     endif()
@@ -71,8 +74,8 @@ elseif(SCENARIO STREQUAL "warnings_off")
   cpp_library(TARGET HygieneWarnOff WARNINGS off SOURCE_DIR "${CMAKE_CURRENT_BINARY_DIR}" SOURCES "${_src}")
   _get_opts(_copts HygieneWarnOff COMPILE_OPTIONS)
   foreach(_expected
-      "$<$<CXX_COMPILER_ID:MSVC>:/W0>"
-      "$<$<CXX_COMPILER_ID:GNU,Clang,AppleClang>:-w>")
+      "$<$<AND:$<CXX_COMPILER_ID:MSVC>,$<COMPILE_LANGUAGE:C,CXX>>:/W0>"
+      "$<$<AND:$<CXX_COMPILER_ID:GNU,Clang,AppleClang>,$<COMPILE_LANGUAGE:C,CXX,OBJC,OBJCXX>>:-w>")
     if(NOT "${_expected}" IN_LIST _copts)
       message(FATAL_ERROR "warnings_off: expected '${_expected}' in COMPILE_OPTIONS: ${_copts}")
     endif()
@@ -88,8 +91,8 @@ elseif(SCENARIO STREQUAL "werror")
   cpp_library(TARGET HygieneWerror WERROR SOURCE_DIR "${CMAKE_CURRENT_BINARY_DIR}" SOURCES "${_src}")
   _get_opts(_copts HygieneWerror COMPILE_OPTIONS)
   foreach(_expected
-      "$<$<CXX_COMPILER_ID:MSVC>:/WX>"
-      "$<$<CXX_COMPILER_ID:GNU,Clang,AppleClang>:-Werror>")
+      "$<$<AND:$<CXX_COMPILER_ID:MSVC>,$<COMPILE_LANGUAGE:C,CXX>>:/WX>"
+      "$<$<AND:$<CXX_COMPILER_ID:GNU,Clang,AppleClang>,$<COMPILE_LANGUAGE:C,CXX,OBJC,OBJCXX>>:-Werror>")
     if(NOT "${_expected}" IN_LIST _copts)
       message(FATAL_ERROR "werror: expected '${_expected}' in COMPILE_OPTIONS: ${_copts}")
     endif()
@@ -101,17 +104,23 @@ elseif(SCENARIO STREQUAL "sanitizers")
     SOURCE_DIR "${CMAKE_CURRENT_BINARY_DIR}" SOURCES "${_src}")
   _get_opts(_copts HygieneSan COMPILE_OPTIONS)
   _get_opts(_lopts HygieneSan LINK_OPTIONS)
-  # GCC/Clang: same -fsanitize flag on compile AND link.
-  set(_gnu "$<$<CXX_COMPILER_ID:GNU,Clang,AppleClang>:-fsanitize=address,undefined>")
+  # GCC/Clang: same -fsanitize flag on compile AND link. An assembler has no such option.
+  set(_gnu "$<$<AND:$<CXX_COMPILER_ID:GNU,Clang,AppleClang>,$<COMPILE_LANGUAGE:C,CXX,OBJC,OBJCXX>>:-fsanitize=address,undefined>")
   if(NOT "${_gnu}" IN_LIST _copts)
     message(FATAL_ERROR "sanitizers: expected '${_gnu}' in COMPILE_OPTIONS: ${_copts}")
   endif()
+  set(_gnu "$<$<CXX_COMPILER_ID:GNU,Clang,AppleClang>:-fsanitize=address,undefined>")
   if(NOT "${_gnu}" IN_LIST _lopts)
     message(FATAL_ERROR "sanitizers: expected '${_gnu}' in LINK_OPTIONS: ${_lopts}")
   endif()
+  # What links the library needs the runtime, too.
+  _get_opts(_lopts HygieneSan INTERFACE_LINK_OPTIONS)
+  if(NOT "${_gnu}" IN_LIST _lopts)
+    message(FATAL_ERROR "sanitizers: expected '${_gnu}' in INTERFACE_LINK_OPTIONS: ${_lopts}")
+  endif()
   # MSVC: only the address sanitizer, compile-only, and gated to non-Debug configs (Debug's
   # /RTC1 is incompatible with /fsanitize=address).
-  if(NOT "$<$<AND:$<CXX_COMPILER_ID:MSVC>,$<NOT:$<CONFIG:Debug>>>:/fsanitize=address>" IN_LIST _copts)
+  if(NOT "$<$<AND:$<AND:$<CXX_COMPILER_ID:MSVC>,$<COMPILE_LANGUAGE:C,CXX>>,$<NOT:$<CONFIG:Debug>>>:/fsanitize=address>" IN_LIST _copts)
     message(FATAL_ERROR "sanitizers: expected non-Debug-gated MSVC /fsanitize=address in COMPILE_OPTIONS: ${_copts}")
   endif()
   message(FATAL_ERROR "SANITIZERS_OK: sanitizers on compile+link (GCC/Clang) and MSVC ASan")
@@ -145,15 +154,37 @@ elseif(SCENARIO STREQUAL "header_only")
     WERROR)
   _get_opts(_copts HygieneHeaderOnly COMPILE_OPTIONS)
   foreach(_expected
-      "$<$<CXX_COMPILER_ID:MSVC>:/W4>"
-      "$<$<CXX_COMPILER_ID:GNU,Clang,AppleClang>:-Wall>"
-      "$<$<CXX_COMPILER_ID:MSVC>:/WX>"
-      "$<$<CXX_COMPILER_ID:GNU,Clang,AppleClang>:-Werror>")
+      "$<$<AND:$<CXX_COMPILER_ID:MSVC>,$<COMPILE_LANGUAGE:C,CXX>>:/W4>"
+      "$<$<AND:$<CXX_COMPILER_ID:GNU,Clang,AppleClang>,$<COMPILE_LANGUAGE:C,CXX,OBJC,OBJCXX>>:-Wall>"
+      "$<$<AND:$<CXX_COMPILER_ID:MSVC>,$<COMPILE_LANGUAGE:C,CXX>>:/WX>"
+      "$<$<AND:$<CXX_COMPILER_ID:GNU,Clang,AppleClang>,$<COMPILE_LANGUAGE:C,CXX,OBJC,OBJCXX>>:-Werror>")
     if(NOT "${_expected}" IN_LIST _copts)
       message(FATAL_ERROR "header_only: expected '${_expected}' in COMPILE_OPTIONS: ${_copts}")
     endif()
   endforeach()
   message(FATAL_ERROR "HYGIENE_HEADER_ONLY_OK: the knobs reach a header-only library")
+
+elseif(SCENARIO STREQUAL "clang_cl")
+  # clang-cl calls itself Clang and takes the options of cl. Its -Wall means every warning.
+  set(MSVC TRUE)
+  set(CMAKE_CXX_COMPILER_ID Clang)
+  cpp_library(TARGET Strict WARNINGS strict WERROR SANITIZERS address
+    SOURCE_DIR "${CMAKE_CURRENT_BINARY_DIR}" SOURCES PRIVATE "${_src}")
+  cpp_library(TARGET Quiet WARNINGS off SANITIZERS undefined
+    SOURCE_DIR "${CMAKE_CURRENT_BINARY_DIR}" SOURCES PRIVATE "${_src}")
+  set(found "")
+  foreach(target Strict Quiet)
+    foreach(property COMPILE_OPTIONS LINK_OPTIONS)
+      _get_opts(options ${target} ${property})
+      list(FILTER options EXCLUDE REGEX "^[$]<0:")
+      list(APPEND found ${options})
+    endforeach()
+  endforeach()
+  list(TRANSFORM found REPLACE "^[$]<[$]<COMPILE_LANGUAGE:C,CXX>:(.*)>$" "\\1")
+  if(NOT "${found}" STREQUAL "/W4;/WX;/W0")
+    message(FATAL_ERROR "ACCEPTED: ${found}")
+  endif()
+  message(FATAL_ERROR "That was one warning")
 
 else()
   message(FATAL_ERROR "test harness: unknown or unset SCENARIO '${SCENARIO}'")

@@ -1,0 +1,10 @@
+# All pieces, or only those that somebody asks for
+if(NOT pieces_FIND_COMPONENTS)
+  set(pieces_FIND_COMPONENTS small large)
+endif()
+foreach(piece IN LISTS pieces_FIND_COMPONENTS)
+  if(NOT TARGET pieces::${piece})
+    add_library(pieces::${piece} INTERFACE IMPORTED)
+  endif()
+  set(pieces_${piece}_FOUND TRUE)
+endforeach()

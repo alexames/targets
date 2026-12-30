@@ -9,7 +9,7 @@ include_guard(GLOBAL)
 #   FOLDER: The folder path, e.g. "ThirdParty/Libraries" (required).
 #   TARGETS: The targets to set it on. Each must already exist; one that does not is a
 #            WARNING and is skipped, since a target's presence often depends on which
-#            optional dependencies were found.
+#            optional dependencies were found. Platform keywords select some of them.
 #
 # FATAL_ERROR when FOLDER is missing. An empty TARGETS list is a WARNING and does nothing.
 #
@@ -19,7 +19,7 @@ include_guard(GLOBAL)
 #       TARGETS fmt spdlog EnTT
 #   )
 function(set_folder_for_targets)
-  set(options)
+  set(options "")
   set(one_value_args FOLDER)
   set(multi_value_args TARGETS)
 
@@ -29,6 +29,7 @@ function(set_folder_for_targets)
     "${options}"
     "${one_value_args}"
     "${multi_value_args}")
+  _targets_pick_platforms(ARGS TARGETS)
 
   if(NOT ARGS_FOLDER)
     message(FATAL_ERROR "set_folder_for_targets: FOLDER argument is required")
@@ -41,6 +42,10 @@ function(set_folder_for_targets)
 
   foreach(target ${ARGS_TARGETS})
     if(TARGET ${target})
+      get_target_property(actual ${target} ALIASED_TARGET)
+      if(actual)
+        set(target "${actual}")
+      endif()
       set_target_properties("${target}" PROPERTIES FOLDER "${ARGS_FOLDER}")
     else()
       message(WARNING "set_folder_for_targets: Target '${target}' does not exist")

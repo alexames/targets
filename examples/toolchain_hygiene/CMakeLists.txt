@@ -29,11 +29,7 @@ cpp_library(
         src/hygiene.cpp
     HEADERS
         hygiene/hygiene.h
-    HEADER_DIR
-        ${CMAKE_CURRENT_SOURCE_DIR}/include
-    INCLUDES
-        PUBLIC
-            include/
+    HEADER_DIR include
     CXX_STANDARD 17
     WARNINGS strict
     LTO

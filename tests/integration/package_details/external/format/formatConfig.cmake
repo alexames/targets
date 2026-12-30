@@ -1,0 +1,8 @@
+foreach(part format ${format_FIND_COMPONENTS})
+  if(NOT TARGET format::${part})
+    add_library(format::${part} INTERFACE IMPORTED)
+    string(TOUPPER "${part}" name)
+    set_target_properties(format::${part} PROPERTIES INTERFACE_COMPILE_DEFINITIONS HAS_${name}=1)
+  endif()
+  set(format_${part}_FOUND TRUE)
+endforeach()

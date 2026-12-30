@@ -1,0 +1,6 @@
+syntax = "proto3";
+package fetched;
+import "google/protobuf/timestamp.proto";
+import "vendor/unit.proto";
+enum Order { First = 0; Last = 1; }
+message Event { google.protobuf.Timestamp time = 1; optional vendor.Unit unit = 2; }

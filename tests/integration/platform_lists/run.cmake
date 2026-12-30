@@ -1,0 +1,18 @@
+# Configure a project whose lists have entries for another platform, and run its rule.
+cmake_minimum_required(VERSION 3.20)
+file(REMOVE_RECURSE "${work}")
+foreach(arguments "-S;${CMAKE_CURRENT_LIST_DIR};-B;${work};-Drepo=${repo}" "--build;${work};--target;Made")
+  execute_process(COMMAND "${CMAKE_COMMAND}" ${arguments}
+    RESULT_VARIABLE result OUTPUT_VARIABLE output ERROR_VARIABLE output)
+  if(NOT result EQUAL 0)
+    message(FATAL_ERROR "${output}")
+  endif()
+endforeach()
+file(READ "${work}/input.out" made)
+if(NOT made STREQUAL "hello LINUX WINDOWS DEFAULT LITERAL")
+  message(FATAL_ERROR "The tool got '${made}'")
+endif()
+file(STRINGS "${work}/CPackConfig.cmake" generators REGEX "CPACK_GENERATOR ")
+if(NOT generators STREQUAL "set(CPACK_GENERATOR \"TGZ\")")
+  message(FATAL_ERROR "The archives are: ${generators}")
+endif()

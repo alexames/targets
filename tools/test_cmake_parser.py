@@ -2,11 +2,19 @@
 Unit tests for the CMake parser module.
 """
 
+import itertools
+import tempfile
 import unittest
-from pathlib import PurePosixPath
+from pathlib import Path, PurePosixPath
 
 from cmake_parser import (
-    platform_entries,
+    ALWAYS,
+    _project_in,
+    add_project_settings,
+    evaluate,
+    parse_condition,
+    parse_genrule,
+    project_of,
     Token,
     Statement,
     CppBinary,
@@ -325,7 +333,7 @@ class TestBracketForms(unittest.TestCase):
 
     def test_a_bracket_comment_between_arguments_is_skipped(self):
         script = parse("f(a #[[ b ) ]] c)")
-        self.assertEqual(script.statements[0].get_argument_values(),
+        self.assertEqual([token.value for token in script.statements[0].arguments],
                          ["a", "c"])
 
     def test_a_hash_then_space_then_bracket_is_a_line_comment(self):
@@ -346,50 +354,6 @@ class TestBracketForms(unittest.TestCase):
                    '"w.cpp" DEFAULT "d.cpp")')
         self.assertEqual(parse_targets(content)[0].sources,
                          ["w.cpp", "d.cpp"])
-
-
-class TestPlatformEntries(unittest.TestCase):
-    """Tests for platform_entries, against Targets' platform_parser.cmake."""
-
-    @staticmethod
-    def entries(arguments, platform, visibility='private'):
-        statement = parse(f'cpp_test(TARGET T {arguments})').statements[0]
-        return platform_entries(statement, 'DEPENDENCIES', platform,
-                                visibility)
-
-    def test_an_empty_bucket_excludes_its_platform_from_default(self):
-        arguments = 'DEPENDENCIES PRIVATE a DEFAULT b EMSCRIPTEN'
-        self.assertEqual(self.entries(arguments, 'EMSCRIPTEN'), ['a'])
-        self.assertEqual(self.entries(arguments, 'LINUX'), ['a', 'b'])
-
-    def test_a_sentinel_of_another_keyword_does_not_exclude(self):
-        arguments = 'SOURCES PRIVATE EMSCRIPTEN DEPENDENCIES PRIVATE DEFAULT b'
-        self.assertEqual(self.entries(arguments, 'EMSCRIPTEN'), ['b'])
-
-    def test_a_sentinel_of_another_visibility_does_not_exclude(self):
-        arguments = 'DEPENDENCIES PUBLIC EMSCRIPTEN PRIVATE DEFAULT b'
-        self.assertEqual(self.entries(arguments, 'EMSCRIPTEN'), ['b'])
-
-    def test_a_repeated_visibility_group_continues_its_bucket(self):
-        arguments = 'DEPENDENCIES PUBLIC a EMSCRIPTEN PRIVATE x PUBLIC b'
-        self.assertEqual(self.entries(arguments, 'EMSCRIPTEN', 'public'),
-                         ['a', 'b'])
-        self.assertEqual(self.entries(arguments, 'LINUX', 'public'), ['a'])
-
-    def test_a_repeated_keyword_continues_its_bucket(self):
-        arguments = ('DEPENDENCIES PRIVATE WINDOWS a SOURCES x '
-                     'DEPENDENCIES PRIVATE b')
-        self.assertEqual(self.entries(arguments, 'WINDOWS'), ['a', 'b'])
-        self.assertEqual(self.entries(arguments, 'LINUX'), [])
-
-    def test_another_keywords_bucket_does_not_carry_into_this_one(self):
-        arguments = ('DEPENDENCIES PRIVATE a SOURCES WINDOWS x '
-                     'DEPENDENCIES PRIVATE b')
-        self.assertEqual(self.entries(arguments, 'LINUX'), ['a', 'b'])
-
-    def test_a_literal_sentinel_is_a_value_and_opens_no_bucket(self):
-        arguments = 'DEPENDENCIES PRIVATE LITERAL WINDOWS a'
-        self.assertEqual(self.entries(arguments, 'LINUX'), ['WINDOWS', 'a'])
 
 
 class TestCMakeParser(unittest.TestCase):
@@ -457,22 +421,17 @@ class TestCMakeParser(unittest.TestCase):
         self.assertIn("MyLib", arg_values)
         self.assertIn("SOURCES", arg_values)
 
-    def test_get_argument_values(self):
-        script = parse("foo(a b c)")
-        stmt = script.statements[0]
-        self.assertEqual(stmt.get_argument_values(), ["a", "b", "c"])
-
     def test_a_nested_group_stays_inside_its_statement(self):
         script = parse("if((A) OR B)\nendif()")
         self.assertEqual([s.name.value for s in script.statements],
                          ["if", "endif"])
-        self.assertEqual(script.statements[0].get_argument_values(),
+        self.assertEqual([token.value for token in script.statements[0].arguments],
                          ["(", "A", ")", "OR", "B"])
         self.assertEqual(script.statements[0].paren_close.column, 11)
 
     def test_deeply_nested_groups_close_at_the_matching_paren(self):
         script = parse("if(((A)) AND (B OR (C)))")
-        self.assertEqual(script.statements[0].get_argument_values(),
+        self.assertEqual([token.value for token in script.statements[0].arguments],
                          ["(", "(", "A", ")", ")", "AND",
                           "(", "B", "OR", "(", "C", ")", ")"])
 
@@ -969,6 +928,164 @@ cpp_library(
         self.assertIsNone(target.source_directory(self.ROOT))
 
 
+class TestProject(unittest.TestCase):
+    """What the CMakeLists.txt files around a target say about its project."""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+
+    def write(self, name, text=''):
+        path = self.root / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding='utf-8')
+
+    def project(self, folder='.'):
+        _project_in.cache_clear()
+        return project_of(self.root / folder)
+
+    def test_the_closest_project_counts(self):
+        self.write('CMakeLists.txt', 'project(App CXX)\n')
+        self.write('Source/Core/CMakeLists.txt', 'cpp_library(TARGET Core)\n')
+        self.write('Source/Sound/CMakeLists.txt', 'project("Sound")\ntargets_configure(SOURCE_ROOT src)\n')
+        app = self.project('Source/Core')
+        self.assertEqual((app.name, app.source_root, app.header_dir), ('App', self.root / 'Source', None))
+        self.assertEqual(self.project('Source/Core/Include/core'), app)
+        sound = self.project('Source/Sound/src/Mix')
+        self.assertEqual((sound.name, sound.source_root), ('Sound', self.root / 'Source/Sound/src'))
+
+    def test_settings(self):
+        for text, source_root, header_dir in (
+                ('targets_configure(TESTING HEADER_DIR include SOURCE_ROOT .)', '.', 'include'),
+                ('targets_configure(SOURCE_ROOT ${CMAKE_CURRENT_SOURCE_DIR}/src)', 'src', None),
+                ('targets_configure(SOURCE_ROOT ${SOMEWHERE} HEADER_DIR ${SOMEWHERE})', None, '$'),
+                ('include(settings.cmake)', 'code', 'api')):
+            with self.subTest(text=text):
+                self.write('settings.cmake', 'targets_configure(HEADER_DIR api SOURCE_ROOT code)\n')
+                self.write('CMakeLists.txt', f'project(App)\n{text}\n')
+                found = self.project()
+                self.assertEqual(found.source_root and found.source_root.resolve(),
+                                 source_root and (self.root / source_root).resolve())
+                self.assertEqual(found.header_dir, header_dir)
+
+    def test_what_only_cmake_can_tell(self):
+        self.write('CMakeLists.txt', 'project(${NAME})\n')
+        self.assertIsNone(self.project().name)
+        self.write('CMakeLists.txt', 'project(App\n')
+        found = self.project()
+        self.assertEqual((found.name, found.source_root, found.header_dir), (None, None, '$'))
+
+    def test_a_library_gets_its_header_dir(self):
+        self.write('CMakeLists.txt', 'project(App)\n')
+        for call, header_dir, unknown in (
+                ('SOURCES PUBLIC a.h', '$Include', {
+                    'HEADER_DIR': f'there is no folder {self.root.as_posix()}/Lib/Include'}),
+                # Rules make these headers, and an expression says nothing about a folder.
+                ('SOURCES PUBLIC MadeHeaders', None, {}), ('SOURCES PUBLIC ${headers}', None, {}),
+                ('HEADER_DIR api SOURCES PUBLIC a.h', 'api', {}),
+                ('SOURCES PRIVATE a.cpp', None, {}),
+                ('SOURCE_DIR ${somewhere} SOURCES PRIVATE a.cpp', None, {
+                    'SOURCE_DIR': 'SOURCE_DIR cannot be resolved without CMake'})):
+            with self.subTest(call=call):
+                _project_in.cache_clear()
+                target = parse_targets(f'cpp_library(TARGET Lib {call})')[0]
+                add_project_settings([target], self.root / 'Lib')
+                self.assertEqual(target.project.name, 'App')
+                self.assertEqual(target.header_dir, header_dir)
+                self.assertEqual(target.unknown_directories(self.root / 'Lib'), unknown)
+
+
+class TestConditions(unittest.TestCase):
+    """Tests for when the calls of a file run."""
+
+    def test_a_condition_means_what_cmake_makes_of_it(self):
+        for text, meaning in (
+                ('A', lambda a, b, c: a),
+                ('NOT A AND B', lambda a, b, c: not a and b),
+                ('NOT (A OR B) AND C', lambda a, b, c: not (a or b) and c),
+                ('NOT(A AND NOT B)', lambda a, b, c: not a or b),
+                ('A OR (B AND C)', lambda a, b, c: a or (b and c)),
+                # AND does not come first. Terms and results are joined in pairs.
+                ('A OR B AND C', lambda a, b, c: (a or b) and c),
+                ('A AND B OR C', lambda a, b, c: (a and b) or c),
+                ('A OR B OR C AND A', lambda a, b, c: (a or b) or (c and a)),
+                ('A OR B AND C OR A AND B', lambda a, b, c: ((a or b) and (c or a)) and b),
+                ('A # (why\n    OR B', lambda a, b, c: a or b)):
+            words = [token.value for token in parse(f'if({text})\nendif()\n').statements[0].arguments]
+            for values in itertools.product((True, False), repeat=3):
+                with self.subTest(text=text, values=values):
+                    self.assertIs(evaluate(parse_condition(words), dict(zip('ABC', values))), meaning(*values))
+
+    def test_a_term_can_have_several_words(self):
+        for words, term in ((['CMAKE_SYSTEM_NAME', 'STREQUAL', '"Linux"'], 'CMAKE_SYSTEM_NAME STREQUAL "Linux"'),
+                            (['TARGET', '"Core"'], 'TARGET Core'), ([], ''), (['A', '(', 'B'], 'A ( B')):
+            with self.subTest(words=words):
+                self.assertEqual(parse_condition(words), ('is', term))
+                self.assertEqual(parse_condition(['NOT', *words]), ('not', term))
+        # A text that is no condition is a term as well.
+        self.assertEqual(parse_condition(['A', ')', 'B']), ('is', 'A ) B'))
+
+    def test_what_a_condition_still_depends_on(self):
+        condition = parse_condition('A AND ( NOT B OR C )'.split())
+        for known, result in (({}, 'A'), ({'A': False}, False), ({'A': True}, 'B'), ({'A': True, 'B': False}, True),
+                              ({'B': True}, 'A'), ({'A': True, 'B': True}, 'C'), ({'B': True, 'C': False}, False)):
+            with self.subTest(known=known):
+                self.assertEqual(evaluate(condition, known), result)
+
+    def test_when_a_call_runs(self):
+        script = parse('''
+if(A)
+  one()
+elseif(B)
+  two()
+else()
+  three()
+  if(C)
+    return()
+  endif()
+  four()
+endif()
+five()
+function(helper)
+  if(D)
+    return()
+  endif()
+endfunction()
+six()
+''')
+        conditions = script.conditions()
+        calls = {statement.command: conditions[id(statement)] for statement in script.calls()}
+        for name, meaning in (('one', lambda a, b, c: a), ('two', lambda a, b, c: not a and b),
+                              ('three', lambda a, b, c: not a and not b),
+                              ('four', lambda a, b, c: not a and not b and not c),
+                              ('five', lambda a, b, c: a or b or not c), ('six', lambda a, b, c: a or b or not c)):
+            for values in itertools.product((True, False), repeat=3):
+                with self.subTest(name=name, values=values):
+                    self.assertIs(evaluate(calls[name], dict(zip('ABC', values))), meaning(*values))
+
+    def test_a_guard_against_a_second_run_is_no_condition(self):
+        core, unless = 'cpp_library(TARGET Core)\n', 'if(NOT TARGET {})\n{}endif()\n'
+        for content, command, always in (
+                (unless.format('Core', core), 'cpp_library', True),
+                (unless.format('"App::Core"', core), 'cpp_library', True),
+                (unless.format('Core AND A', core), 'cpp_library', False),
+                (unless.format('Other', core), 'cpp_library', False),
+                (unless.format('Core', 'cpp_test(TARGET CoreTest)\nadd_library(Core)\n'), 'cpp_test', True),
+                (core + unless.format('Core', 'cpp_test(TARGET CoreTest)\n'), 'cpp_test', False),
+                ('if(TARGET Core)\n  return()\nendif()\n' + core, 'cpp_library', True),
+                ('if(TARGET Other)\n  return()\nendif()\n' + core, 'cpp_library', False),
+                # The directory can declare the target.
+                (unless.format('Other', 'add_subdirectory(Other)\n'), 'add_subdirectory', True),
+                (unless.format('Other', 'targets_import_all()\n'), 'targets_import_all', True)):
+            with self.subTest(content=content):
+                script = parse(content)
+                conditions = script.conditions()
+                call = next(statement for statement in script.calls() if statement.command == command)
+                self.assertIs(evaluate(conditions[id(call)], {}) is True, always)
+        self.assertEqual([*parse(core).conditions().values()], [ALWAYS])
+
+
 class TestReadAsSpelled(unittest.TestCase):
     """A value is read by its spelling only when CMake reads it so too."""
 
@@ -978,12 +1095,74 @@ class TestReadAsSpelled(unittest.TestCase):
             with self.subTest(value=value):
                 self.assertTrue(read_as_spelled(value))
 
-    def test_a_reference_an_escape_or_a_list_is_not(self):
+    def test_a_reference_an_escape_a_list_or_a_piece_is_not(self):
         for value in ("${X}", "$ENV{HOME}", "$<CONFIG>", "a$b",
                       r"Gen\ Src", r"a\;b", r"a\tb", "\\",
-                      "A.cpp;B.cpp", ";"):
+                      "A.cpp;B.cpp", ";", "last.cpp>"):
             with self.subTest(value=value):
                 self.assertFalse(read_as_spelled(value))
+
+
+class TestMoreOfTheRules(unittest.TestCase):
+    """Fields that the maintenance scripts need, and calls that need some care."""
+
+    def test_a_byte_order_mark_is_skipped(self):
+        for text in ('\ufeffcpp_binary(TARGET A)', '\ufeff# comment\ncpp_binary(TARGET A)',
+                     '\ufeff\r\ncpp_binary(TARGET A)'):
+            with self.subTest(text=text):
+                target = parse_targets(text)[0]
+                self.assertEqual(target.target, 'A')
+                name = target.statement.name
+                self.assertTrue(text.split('\n')[name.line][name.column:].startswith('cpp_binary('))
+
+    def test_calls_that_say_too_little(self):
+        text = 'cpp_binary(${arguments})\ncpp_library(TARGET Lib)\n'
+        with self.assertRaises(CMakeParseError):
+            parse_targets(text)
+        errors = []
+        self.assertEqual([target.target for target in parse_targets(text, unreadable=errors)], ['Lib'])
+        self.assertEqual(len(errors), 1)
+        self.assertIn('Missing TARGET', str(errors[0]))
+
+    def test_cpp_target(self):
+        program, library = parse_targets('cpp_target(TARGET A TYPE EXECUTABLE SOURCES a.cpp)\n'
+                                         'cpp_target(TYPE LIBRARY TARGET B SOURCES PUBLIC b.h)\n')
+        self.assertIsInstance(program, CppBinary)
+        self.assertEqual(program.sources, ['a.cpp'])
+        self.assertIsInstance(library, CppLibrary)
+        self.assertEqual(library.headers, ['b.h'])
+
+    def test_more_fields(self):
+        target = parse_targets('cpp_library(TARGET A EXPORT_HEADER NAMESPACE_ROOT .. INCLUDES PUBLIC x '
+                               'DATA pages WINDOWS "a b.txt")')[0]
+        self.assertTrue(target.export_header)
+        self.assertEqual(target.includes, ['x'])
+        self.assertEqual(target.namespace_root, '..')
+        self.assertEqual(target.data, ['pages', 'a b.txt'])
+        target = parse_targets('cpp_library(TARGET A SOURCES PUBLIC a.h WINDOWS b.h PRIVATE c.cpp LINUX d.cpp '
+                               'MACOS c.cpp d.cpp HEADERS WINDOWS e.h)')[0]
+        self.assertEqual(target.platforms, {'a.h': {''}, 'b.h': {'WINDOWS'}, 'c.cpp': {'', 'MACOS'},
+                                            'd.cpp': {'LINUX', 'MACOS'}, 'e.h': {'WINDOWS'}})
+        target = parse_targets('cpp_library(TARGET A)')[0]
+        self.assertEqual((target.export_header, target.includes, target.namespace_root, target.data),
+                         (False, [], None, []))
+        schemas = parse_targets('flatbuffer_cpp_library(TARGET S SCHEMAS a.fbs SCHEMA_ROOT_DIR .. '
+                                'INCLUDE_PREFIX "game" DEPENDENCIES "${LIBS}")')[0]
+        self.assertEqual((schemas.schema_root, schemas.include_prefix, schemas.dependencies),
+                         ('..', 'game', ['${LIBS}']))
+
+    def test_what_a_rule_makes(self):
+        for arguments, outputs, complete in (
+                ('OUTPUTS a.h b/c.h', ['a.h', 'b/c.h'], True),
+                ('OUTPUTS LINUX a.h WINDOWS b.h', ['a.h', 'b.h'], True),
+                ('FOR_EACH x.txt y.txt OUTPUTS <STEM>.h', ['x.h', 'y.h'], True),
+                ('OUTPUTS ${name}.h b.h', ['b.h'], False),
+                ('FOR_EACH ${files} OUTPUTS <STEM>.h', [], False),
+                ('FOR_EACH OtherRule OUTPUTS <STEM>.h', ['OtherRule.h'], False),
+                ('OUTPUTS a.h OUTPUT_DIRECTORIES more', ['a.h'], False)):
+            with self.subTest(arguments=arguments):
+                rule = parse_genrule(parse(f'genrule(TARGET G TOOL t.py {arguments})').statements[0])
+                self.assertEqual((rule.outputs, rule.complete), (outputs, complete))
 
 
 class TestRealWorldCMakeLists(unittest.TestCase):
@@ -1018,8 +1197,7 @@ cpp_binary(
     SOURCES
         "src/main.cpp"
     DEPENDENCIES
-        PRIVATE
-            Core
+        Core
 )
 
 # Schema definitions

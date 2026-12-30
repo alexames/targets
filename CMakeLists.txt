@@ -10,11 +10,39 @@ project(Targets
     LANGUAGES NONE
 )
 
-# This CMakeLists.txt is for testing and building examples
-# The library itself is header-only CMake modules
+# The library consists of the modules in cmake/. This file builds the examples and tests, and
+# installs the modules. A project that adds this directory to its own build gets none of that,
+# and can load the rules with include(Targets).
+set(top_level ON)
+if(NOT CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
+    set(top_level OFF)
+    set(CMAKE_MODULE_PATH ${CMAKE_MODULE_PATH} "${CMAKE_CURRENT_SOURCE_DIR}/cmake" PARENT_SCOPE)
+    get_cmake_property(loaded _targets_loaded)
+    if(loaded OR TARGETS_INCLUDED)
+        # The rules are there already, and include(Targets) can find those of the other copy first.
+        include(cmake/core/version_check.cmake)
+        _targets_check_version()
+    endif()
+endif()
 
-option(TARGETS_BUILD_EXAMPLES "Build example projects" ON)
-option(TARGETS_BUILD_TESTS "Build integration tests" ON)
+option(TARGETS_BUILD_EXAMPLES "Build example projects" ${top_level})
+option(TARGETS_BUILD_TESTS "Build integration tests" ${top_level})
+option(TARGETS_INSTALL "Install the modules" ${top_level})
+
+# Build examples
+if(TARGETS_BUILD_EXAMPLES)
+    add_subdirectory(examples)
+endif()
+
+# Build tests
+if(TARGETS_BUILD_TESTS)
+    enable_testing()
+    add_subdirectory(tests)
+endif()
+
+if(NOT TARGETS_INSTALL)
+    return()
+endif()
 
 # Install CMake modules
 install(
@@ -32,6 +60,8 @@ configure_package_config_file(
     "${CMAKE_CURRENT_BINARY_DIR}/TargetsConfig.cmake"
     INSTALL_DESTINATION share/targets
 )
+# Before 1.0, a new minor version can break projects. It is found all the same: most of them build
+# with it as they are, and the others get a message that names the call to change.
 write_basic_package_version_file(
     "${CMAKE_CURRENT_BINARY_DIR}/TargetsConfigVersion.cmake"
     VERSION ${PROJECT_VERSION}
@@ -52,18 +82,8 @@ install(
     DESTINATION share/targets
 )
 
-# Build examples
-if(TARGETS_BUILD_EXAMPLES)
-    add_subdirectory(examples)
-endif()
-
-# Build tests
-if(TARGETS_BUILD_TESTS)
-    enable_testing()
-    add_subdirectory(tests)
-endif()
-
-install(DIRECTORY claude/skills DESTINATION share/targets/claude)
-install(FILES docs/API.md docs/MIGRATION.md docs/CUSTOM_RULES.md DESTINATION share/targets/docs)
+# The documentation links to the first two files. vcpkg prints the third after an installation.
+install(FILES README.md CHANGELOG.md ports/targets/usage DESTINATION share/targets)
+install(DIRECTORY docs skills DESTINATION share/targets)
 install(DIRECTORY tools/ DESTINATION share/targets/tools
   FILES_MATCHING PATTERN "*.py" PATTERN "test_*" EXCLUDE PATTERN "__pycache__" EXCLUDE)

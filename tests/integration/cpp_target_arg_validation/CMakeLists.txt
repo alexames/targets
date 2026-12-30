@@ -13,9 +13,8 @@
 # what it was given.
 #
 # Every scenario that turns on a visibility keyword declares a library, because this is the
-# library grammar. A leaf target implies PRIVATE and takes a bare list on every one of these
-# arguments; tests/integration/cpp_target_implied_private covers that grammar and the
-# boundary between the two.
+# library grammar. An executable takes plain lists, which
+# tests/integration/cpp_target_visibility covers.
 #
 # A single scenario is selected via -DSCENARIO=... and paired with a
 # PASS_REGULAR_EXPRESSION in the enclosing CTest harness.

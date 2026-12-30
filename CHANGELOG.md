@@ -7,6 +7,254 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `genrule()` runs a tool to make files, as in Bazel: once, or once for each file of a list, with
+  names of outputs that follow the inputs. The tool can be a Python or CMake script, a program of
+  the project or an interpreter with its script. Rules can make folders whose files only the tool
+  knows, and use dependency files. See [Generating files](docs/GENERATED_FILES.md) (#153).
+- The name of a rule that makes files can stand among `SOURCES` and `DATA`, in
+  `targets_resources`, and among the inputs of another rule. Labels such as
+  `MyProject::Shaders::Compiled` import the directory (#154).
+- `targets_configure` covers every project setting: `HEADER_DIR`, `DEFINITIONS`, `COPTS`,
+  `LINKOPTS`, `DEPENDENCIES`, `EDIT_AND_CONTINUE`, `SCAN_FOR_MODULES`, `INCLUDE_CHECKS`,
+  `TEST_FRAMEWORK` and `CACHE_BASE_DIR` are new. Switches take an optional `ON` or `OFF`, and
+  `-DTARGETS_<setting>` overrides those for compiling, and some others, for one build tree (#158).
+  `TESTING OFF` leaves out the tests of a project that another one embeds.
+- `targets_configure(REPRODUCIBLE)` makes builds repeatable, also in another folder and with a compiler
+  cache (#163).
+- `flatbuffer_cpp_library`, `protobuf_cpp_library`, `grpc_cpp_library` and `embed_binary` accept
+  the names of rules that make their files (#155).
+- `flatbuffer_cpp_library(BINARY_SCHEMA_FLAGS)`, and the property `FLATBUFFERS_BINARY_SCHEMAS` with
+  the paths of the binary schemas (#155).
+- Platform keywords such as `WINDOWS` work in every list of files, options, definitions, packages and
+  targets. `PRECOMPILE_HEADERS`, `SANITIZERS`, `SCHEMAS`, `PROTOS`, `FLAGS`, `targets_resources`,
+  `embed_binary` and `set_folder_for_targets` did not know them.
+- `targets_package` describes a whole package: `FILES`, `DIRECTORIES` and the files of rules,
+  `INTO <folder>` for where they go, `EXCLUDE` for what to leave out, and `ARCHIVES` for `cpack`.
+  `BINARIES` also takes plugins and programs of other packages. A call can add to the package that the
+  rules with `INSTALL` make (#166).
+- `targets_distribution(CONTACT)`, which `DEB` packages need.
+- `DATA` and `targets_resources` take `$<TARGET_FILE:...>`, for plugins and for programs that another one
+  starts. The shared libraries that these need come along, in the build and in packages.
+- A skill for coding agents, [`targets-cmake`](skills/targets-cmake/SKILL.md), which covers rules,
+  generated files, configuration, packages and errors. It is available as a plugin of Claude Code, with
+  `gh skill install`, and through `targets_deploy_skills()`, which keeps it up to date in `.claude/skills`
+  and `.agents/skills` (#174).
+- A FlatBuffers example. CI runs the test suite with Ninja on Windows and with the oldest CMake and
+  Python, and uses real schema compilers and Google Test (#171).
+- `PRECOMPILE_HEADERS` of a library accepts `PUBLIC` and `PRIVATE`.
+- The migration guide covers Bazel, and the reference has a complete signature for every function (#173).
+
+### Changed
+
+- **Breaking:** `cpp_binary` and `cpp_test` take plain lists. `PRIVATE` is now an error there, as
+  `PUBLIC` already was, because nothing links an executable. Delete the keyword. Plain lists also
+  work with 0.15.0 (#157).
+- **Breaking:** rules use `CMAKE_CXX_STANDARD` when neither the rule nor `targets_configure` names
+  a standard. They used to ignore it and compile as C++23. `CMAKE_CXX_EXTENSIONS` and
+  `CMAKE_CXX_STANDARD_REQUIRED` count too (#159).
+- **Breaking:** a package of a version before 1.0 only satisfies requests for the same minor version.
+  `COMPATIBILITY` overrides this. Targets itself still satisfies requests for earlier 0.x versions
+  (#169).
+- `INSTALL` and `EXPORT` install the same files as `targets_package`. Programs bring their `DATA` and
+  the shared libraries of the build, everything has the component `Runtime` or `Development`, and
+  installed programs find their libraries (#167).
+- `EXPORT_NAME` is all that follows the name of the package. The former names still work.
+- Archives hold every component that `targets_package_files` adds to their packages.
+- `targets_package_files` can come before `targets_package`. A package that nothing declares is an
+  error, and so is a file that does not exist (#168).
+- `targets_codegen` shares its implementation with `genrule()`. It leaves results alone that are
+  equal to the previous ones, so Ninja does not rebuild what uses them, and messages of the tool
+  name the real files.
+- Results of `CACHEABLE` rules count for every configuration. Entries that no build has used for
+  30 days are removed, and the shared libraries of a tool are part of the key.
+  `targets_configure(CODEGEN_CACHE)` selects the folder or turns the cache off (#156).
+- `NO_DEFAULT_FLAGS` no longer drops the standard of the project.
+- A project that another one embeds leaves the parent's IDE folders and compiler cache alone.
+- The debugger of Visual Studio starts a program in its own folder, where its `DATA` is. `WORKING_DIRECTORY`
+  selects another one.
+- A relative `WORKING_DIRECTORY` names a folder beside the `CMakeLists.txt`, if there is one of that name. It
+  used to mean the build directory in any case.
+- `cpp_test` warns when testing is not enabled at the end of a directory, since CTest would never run
+  its tests.
+- A list can be empty in every rule, such as `DEPENDENCIES ${optional}`. The C++ rules used to warn about
+  this, and others stopped.
+- Headers are included where they are instead of from copies in the build tree. Editing a
+  header no longer runs CMake again, checkouts share compiler cache entries when the build
+  tree is outside the source tree, and diagnostics, `__FILE__` and `compile_commands.json` name
+  the real file (#146).
+- The include checks take account of headers and dependencies declared for other platforms
+  (#148), of libraries that plain CMake or a package provides inside the project (#149), and of what
+  `target_link_libraries()` and `target_sources()` add. A changed target is checked again together
+  with those that depend on it, not the whole project.
+- The include checks look up names in the order of the compiler. They report an undeclared file that
+  hides a declared header or one of the standard library, and name the file and line of an include.
+- Compiles start faster. The include check reads a small policy per target and skips the virtual
+  environment or Microsoft Store alias in front of `TARGETS_PYTHON`, and ccache 4.8 and later
+  gets its settings without a second process (#151).
+- `CCACHE_BASEDIR` defaults to the closest directory that holds both the source and the build
+  tree, so checkouts with a build tree beside the sources share entries too.
+- `targets_enable_compiler_cache()` leaves a launcher alone that the user or the project set, for C and
+  C++ separately.
+- `targets_configure()` warns when it is called in a function, where its settings have no effect, and
+  when a rule comes before it.
+- `LTO` asks once whether the toolchain supports it, and not again for each target and each configure.
+- RelWithDebInfo builds under MSVC are cached. The debug format is replaced in the flags of a
+  directory, so cl no longer warns about each file (D9025) (#162). With CMake 3.25 and `CMP0141 NEW`,
+  the same goes for `/ZI`.
+- Helper targets have the IDE folder `Targets` (#150).
+- `DATA` and `targets_resources` copy only what changed. A build without a change took 2.9s for a
+  folder of 400 files and now takes 0.1s, or nothing for single files. A copy that a test changed
+  is restored, and one that is no longer declared is removed (#164).
+- The schema rules and `embed_binary` run their tools like `genrule()` and make their library like
+  `cpp_library()`. `flatc` and `protoc` find only declared schemas, an edited schema does not run
+  CMake again, and the libraries get the C++ standard, definitions and options of the project
+  (#155).
+- `targets_deploy_claude_skills()` writes the new skill and removes the two that it replaces. The
+  installed copy is in `share/targets/skills`, and no longer in `share/targets/claude`.
+- A dependency that is declared later in the same file, or not at all, has a message that says so.
+- Two versions of Targets in one build are an error. They used to replace each other's functions.
+- Mistakes that went unnoticed stop CMake: a file under `DATA` that does not exist, a word in a list that
+  is almost the name of an argument, such as `DEPENDENCY`, a `SOURCE_ROOT` without a folder, unknown
+  arguments of `find_targets()`, and a folder that this or `import_all()` cannot find. `CXX_STANDARD`,
+  `WARNINGS` and `WERROR` of an `INTERFACE` library, which have no effect, give a warning.
+- `targets_import_all()` leaves out build directories, directories that the project adds by itself, and what
+  a project in a folder of its own has not added.
+- `targets_package()` stops if it cannot tell from which package a target comes that an exported library
+  needs. `DEPENDENCIES` names it. For `INSTALL`, this is a warning.
+- `cmake_regenerate.py` lists the dependencies that no include needs instead of taking them out. `--prune`
+  takes them out. `--namespace` is optional.
+- `cpp_test` warns if two programs have a Google Test case of the same name, because CTest gives both the
+  settings of one.
+- `embed_binary` reads the files during the build instead of when CMake runs, so it notices edits.
+  An edit recompiles one file and nothing that includes the header (#152).
+
+### Fixed
+
+- With CMake older than 3.29, `cpp_test` finds the cases of Google Test. It used to register none, and
+  `ctest` failed with `<target>_NOT_BUILT` (#179).
+- With CMake 3.31.0, `cpp_test` no longer registers most cases of a long Google Test program twice
+  (#180).
+- With Ninja on Windows, a program keeps up with its DLLs. After an edit that left the exports of
+  a DLL alone, the program ran the old code, and so did rules whose tool it was (#178).
+- On Windows, linking no longer fails now and then because two programs of one folder copy the same DLL
+  beside them at the same time.
+- `COMPILER_CACHE OFF` removes the launcher of an earlier configure, and `AUTO` and `REQUIRED`
+  update it when ccache moves or a setting changes (#160).
+- With MSVC and ccache 4.12.2 up to 4.14, which can mix up the headers of two checkouts, a build
+  tree no longer shares its cache entries (#161).
+- With MSVC and ccache before 4.14.4, builds no longer get old objects after an edit of a header that is
+  precompiled or behind an indented `#include`.
+- Builds with sccache no longer get old objects either: with MSVC after an edit of a header behind an
+  indented `#include`, and with GCC after an edit of a precompiled header.
+- sccache before 0.11, and before 0.20 with MSVC, is no longer used, because it can miss edits of headers.
+  A warning says so.
+- A build directory that uses sccache takes ccache once that is installed.
+- With clang-cl and ccache, a build directory that is made again no longer stops because of a precompiled
+  header from the cache.
+- Targets that use C++ modules compile without the compiler cache, which used to give them objects for
+  an older module.
+- With MSVC and ccache, compiles in a folder such as `C:\Users\José` no longer stop with
+  `Illegal byte sequence`.
+- `WARNINGS`, `WERROR`, `SANITIZERS`, `LTO` and libraries that have only headers work in projects
+  without C++.
+- `COPTS` can make exceptions from `WARNINGS`, `WERROR` and `SANITIZERS`, such as
+  `-Wno-unused-parameter`. The options used to come first, so Clang ignored that.
+- With clang-cl, `WARNINGS strict` gives `/W4`. It used to turn on every warning that Clang has.
+  `SANITIZERS` is left out with a warning, because such programs failed to link.
+- `LTO` works in projects with `cmake_minimum_required()` before 3.9.
+- `cmake -DTARGETS_...` wins over a variable of the project that has one of the names from before 0.16.
+- Programs that link a static library with `SANITIZERS` get the option for the linker, too. They used to
+  fail to link with GCC and Clang.
+- `NO_WERROR` and `NO_LTO` win over `CMAKE_COMPILE_WARNING_AS_ERROR` and
+  `CMAKE_INTERPROCEDURAL_OPTIMIZATION`.
+- `SOVERSION` works without `VERSION`. It used to be ignored.
+- A relative `NAMESPACE_ROOT` starts at the `CMakeLists.txt`. It used to have no effect.
+- `SCAN_FOR_MODULES` works in projects whose `cmake_minimum_required()` names a version before 3.28.
+- `/utf-8`, `/W4` and `/WX` are no longer passed to the assembler of MSVC, which does not know them. The
+  options for warnings and sanitizers of GCC and Clang do not reach assembler files either.
+- With Visual Studio and Ninja Multi-Config, `ctest -C <configuration>` runs the test cases of that
+  configuration. It used to take the list of the one that was built last.
+- `cpp_test(ARGS)` and `targets_test(COMMAND)` take arguments with semicolons, empty ones, and words such as
+  `COMMAND`. For Google Test, the first two need CMake 3.31. A list in quotes, as in `ARGS "${arguments}"`,
+  is therefore one argument. Leave out the quotes to pass each entry by itself. For flags of Google Test,
+  a message says so.
+- `INCLUDES`, `PRECOMPILE_HEADERS` and `DEPENDENCIES` take generator expressions with several entries, such
+  as `"$<$<CONFIG:Debug>:Core;Tracing>"`.
+- Builds with Make and Visual Studio no longer copy the `DATA` of a target twice at the same time.
+- Cache variables with common names, such as `name`, no longer get into the results of the rules.
+- A library whose only `PRIVATE` files are not for the compiler, such as a `.natvis` file, configures.
+- Libraries with nothing to compile build in deep folders on Windows. The path of their object used to
+  repeat the one where Targets is installed, which could make it too long.
+- `SOURCES` accepts `$<TARGET_OBJECTS:...>`. All lists of files and folders take conditions around relative
+  paths and around several entries, such as `"$<IF:$<CONFIG:Debug>,trace.cpp;buffer.cpp,stub.cpp>"`.
+- `PRECOMPILE_HEADERS_REUSE_FROM` works in Debug builds with MSVC. The rules used to fail there.
+- Builds keep working after an update has replaced the Python interpreter, for example with Homebrew.
+- On Windows, Python no longer has to be on `PATH`. vcpkg builds ports with a `PATH` of its own, so it did not
+  find a Python that is installed for one user only.
+- `PROPERTIES` takes values that are empty or lists, such as `PROPERTIES PREFIX ""`. They used to be an
+  error or to end up as another property.
+- Precompiled headers no longer fail the include check on Windows with Ninja (#147), and neither do the
+  files of `AUTOMOC`.
+- The include check understands raw strings, quote characters and continued lines.
+- A header that only some configurations have, such as `$<$<CONFIG:Debug>:trace.h>`, can be included in the
+  code for these. The include check used to stop the builds of the others.
+- The include check no longer prints GCC's advice about include guards (#150).
+- MSVC builds under a path with non-ASCII characters no longer fail the include check.
+- The include check accepts a file by another case where the file system does, also on Windows drives
+  in WSL.
+- Users of a package can include a public header by each name that `HEADER_DIR` and `INCLUDES PUBLIC`
+  give it. The package has it by the longest one, so two libraries can each have a `types.h` in a folder of
+  their own. A header that no public directory holds is an error. It used to be left out silently.
+- `targets_package` includes shared libraries that its targets get after the call, or that a later directory
+  declares. The programs used to lack them, without a message.
+- The config of a package finds the external packages that its libraries need. Without them,
+  `find_package` failed in projects that did not find them first (#165). This includes the package behind a
+  shared library that only another shared library uses, because the linker on Linux asks for it.
+- `targets_package(RUNTIME_DEPENDENCIES AUTO)` no longer ships `kernel32.dll` and other DLLs of
+  Windows, and takes the runtime library of Visual C++ from the folder that Visual Studio has for it. It no
+  longer stops if several programs use the same DLL of another package.
+- `targets_package(DEPENDENCIES)` takes ranges of versions, such as `"fmt 10...<12 CONFIG"`, and
+  `RUNTIME_SEARCH_DIRS` takes relative folders.
+- Scripts in the `DIRECTORIES` of a package stay executable.
+- A package holds all files of an Emscripten program. It used to lack the `.wasm` file.
+- A library without public headers can be used from a package that has no `include` folder.
+- `LICENSE LICENSE` and `README README` work. The usage text for vcpkg is valid again and comes with every
+  port, and the test suite builds the complete examples of the documentation (#170).
+- `targets_validate(NO_ABSOLUTE_INSTALL_PATHS)` reports library files, too, and `NO_UNRESOLVED_DEPENDENCIES`
+  knows the libraries that another directory has found with `find_package()`.
+- `add_subdirectory()` and FetchContent no longer add the examples, tests and installation of Targets
+  to the project, and `include(Targets)` works afterwards (#172).
+- `cmake_file_sync.py` follows `git mv` for entries without quotes, into subfolders, for names with letters
+  such as é, in submodules, in large changes, and under `DATA` and `PRECOMPILE_HEADERS`. It used to remove
+  them or to leave the old name. It takes out an entry only if git shows that its file is gone, not if the
+  file was never there. It changes nothing if git does not work, because it would take renamed files for
+  deleted ones.
+- `cmake_regenerate.py` keeps dependencies that it cannot judge, such as targets of other rules, lists with
+  platform keywords, and all of a target that it cannot read completely. It leaves calls alone that need no
+  change, keeps comments and the order, and no longer breaks calls on one line. It does not guess the
+  targets of a package any more, reports headers that several targets offer, and finds the labels of
+  libraries with `NAMESPACE_ROOT` and in embedded projects. It takes out a label only if git shows that its
+  library is gone, and only asks whether to add a library that some platforms or an `if()` leave out. Its
+  `--include-dir <folder>` needs `=<target>` now. It used to take the name of the folder for the target.
+- Both scripts know `targets_configure(HEADER_DIR ...)`, and leave alone what only CMake can tell, calls in
+  a function of the project, files that git ignores or has not checked out, such as those of a submodule,
+  and a `CMakeLists.txt` with conflict marks. They are also much faster.
+- `targets_import_all()` and `find_targets()` find the directories of a project whose path contains
+  brackets, such as `app [v2]`.
+- Platform keywords such as `WINDOWS` work in every directory that loads Targets by itself, not only
+  in the first one.
+- `embed_binary` accepts empty files, reports two files that would get the same name, and gives its
+  library an alias and an IDE folder (#152). A `NAMESPACE` such as `game::assets` compiles as C++14.
+- Schemas can import others from `IMPORT_DIRS`. `protobuf_cpp_library` used to refuse all of them.
+- A `flatbuffer_cpp_library` finds what the schemas of its dependencies include, also if those have a
+  `SCHEMA_ROOT_DIR` of their own.
+- Schemas with a long comment no longer crash CMake, and imports in single quotes are found.
+- On Windows, a batch file as `TOOL` gets arguments with `&`, `|`, `<`, `>` and `^` as they are.
+- `ENVIRONMENT` takes names such as `ProgramFiles(x86)`.
+- `targets_test` takes names with spaces together with `DEPENDENCIES`.
+
 ## [0.15.0] - 2026-12-20
 
 ### Changed

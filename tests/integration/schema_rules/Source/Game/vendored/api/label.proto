@@ -1,0 +1,4 @@
+syntax = "proto3";
+package api;
+import "google/protobuf/empty.proto";
+enum Label { None = 0; Some = 1; }

@@ -1,0 +1,58 @@
+cmake_minimum_required(VERSION 3.20)
+function(list_tests out config)
+  execute_process(COMMAND "${CMAKE_CTEST_COMMAND}" --test-dir "${build}" -C ${config} -N ${ARGN}
+    OUTPUT_VARIABLE printed ERROR_VARIABLE printed)
+  set(${out} "${printed}" PARENT_SCOPE)
+endfunction()
+
+foreach(mode POST_BUILD PRE_TEST)
+  set(build "${work}/${mode}")
+  file(REMOVE_RECURSE "${build}")
+  foreach(command
+      "-S;${CMAKE_CURRENT_LIST_DIR};-B;${build};-Drepo=${repo};-Dmode=${mode};-DCMAKE_BUILD_TYPE=Release"
+      "--build;${build};--config;Release")
+    execute_process(COMMAND "${CMAKE_COMMAND}" ${command} RESULT_VARIABLE result
+      OUTPUT_VARIABLE printed ERROR_VARIABLE printed)
+    if(result)
+      message(FATAL_ERROR "${mode}: ${printed}")
+    endif()
+  endforeach()
+  list_tests(printed Release)
+  if(NOT printed MATCHES "Total Tests: 505\n")
+    string(REGEX MATCH "Total Tests: [0-9]+" total "${printed}")
+    message(SEND_ERROR "${mode}: expected 505 tests, but got '${total}'")
+  endif()
+  if(NOT printed MATCHES "The programs First and Second both have a test called One[.]Same")
+    message(SEND_ERROR "${mode}: no warning about two tests of one name: ${printed}")
+  endif()
+  execute_process(COMMAND "${CMAKE_CTEST_COMMAND}" --test-dir "${build}" -C Release -L arguments
+    --no-tests=error --output-on-failure RESULT_VARIABLE result OUTPUT_VARIABLE printed)
+  if(result)
+    message(SEND_ERROR "${mode}: ${printed}")
+  endif()
+  execute_process(COMMAND "${CMAKE_CTEST_COMMAND}" --test-dir "${build}" -C Release -L empty
+    --output-on-failure RESULT_VARIABLE result OUTPUT_VARIABLE printed)
+  if(NOT result OR NOT printed MATCHES "'Empty' registered zero GoogleTest cases")
+    message(SEND_ERROR "${mode}: a program without a test does not fail: ${printed}")
+  endif()
+  # The last build does not decide what the others test.
+  file(STRINGS "${build}/CMakeCache.txt" several REGEX "^CMAKE_CONFIGURATION_TYPES:")
+  if(several)
+    execute_process(COMMAND "${CMAKE_COMMAND}" --build "${build}" --config Debug
+      OUTPUT_QUIET COMMAND_ERROR_IS_FATAL ANY)
+  endif()
+  list_tests(printed Release -L conditional)
+  if(NOT printed MATCHES "One[.]InRelease" OR printed MATCHES "One[.]InDebug")
+    message(SEND_ERROR "${mode}: ctest -C Release lists ${printed}")
+  endif()
+  if(several AND mode STREQUAL "POST_BUILD")  # PRE_TEST is up to CMake.
+    list_tests(printed release -L conditional)
+    if(NOT printed MATCHES "One[.]InRelease")
+      message(SEND_ERROR "${mode}: ctest -C release lists ${printed}")
+    endif()
+  endif()
+  list_tests(printed Debug -L conditional)
+  if(several AND (NOT printed MATCHES "One[.]InDebug" OR printed MATCHES "One[.]InRelease"))
+    message(SEND_ERROR "${mode}: ctest -C Debug lists ${printed}")
+  endif()
+endforeach()

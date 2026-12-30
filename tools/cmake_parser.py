@@ -8,9 +8,18 @@ This module provides functionality to:
 """
 
 import dataclasses
+import functools
+import os
 import re
+import sys
 from pathlib import Path
-from typing import Dict, FrozenSet, Iterable, List, Optional, Set, Union
+from typing import Dict, FrozenSet, Iterable, List, Optional, Set, Tuple, Union
+
+
+# When a call runs, as a tree. ("and", ...) and ("or", ...) hold others, and ("is", term) and
+# ("not", term) are what if() asks for, such as "WIN32" or "TARGET Core".
+Condition = Tuple
+ALWAYS: Condition = ("and",)
 
 
 # =============================================================================
@@ -37,9 +46,24 @@ class Statement:
     arguments: List[Token]
     paren_close: Token
 
-    def get_argument_values(self) -> List[str]:
-        """Return the string values of all arguments."""
-        return [arg.value for arg in self.arguments]
+    @property
+    def command(self) -> str:
+        """The name of the command in lower case, because CMake ignores the case."""
+        return self.name.value.lower()
+
+
+@dataclasses.dataclass(frozen=True)
+class Project:
+    """What the CMakeLists.txt that calls project() says about the targets of the project."""
+    directory: Path
+    # Its name, or None when only CMake can tell it.
+    name: Optional[str]
+    # The folder that labels start from, or None when only CMake can tell it.
+    source_root: Optional[Path]
+    # HEADER_DIR of targets_configure(): a directory that is relative to that of each library, or a
+    # full path, which the call gives with a variable. UNKNOWN_DIRECTORY when only CMake can tell
+    # it. None without that setting.
+    header_dir: Optional[str]
 
 
 @dataclasses.dataclass
@@ -71,6 +95,28 @@ class CppTarget:
     # raised on, so a Targets release that adds a keyword degrades to a warning
     # instead of taking every consumer down.
     unknown_keywords: List[str] = dataclasses.field(default_factory=list)
+    # Headers to precompile, as (group, entry) with the group 'public' or
+    # 'private'. An entry keeps its angle brackets or quotes.
+    precompiled: "List[tuple[str, str]]" = dataclasses.field(default_factory=list)
+    # The files and folders under DATA, which resolve like `sources`.
+    data: List[str] = dataclasses.field(default_factory=list)
+    # NAMESPACE_ROOT as the call gives it.
+    namespace_root: Optional[str] = None
+    # Whether the call has EXPORT_HEADER, and the folders under INCLUDES, which
+    # can offer headers that no list names.
+    export_header: bool = False
+    includes: List[str] = dataclasses.field(default_factory=list)
+    # The platforms that a file under SOURCES or HEADERS is for, with '' for
+    # one that is listed for all.
+    platforms: "Dict[str, Set[str]]" = dataclasses.field(default_factory=dict)
+    # The project that the call belongs to, once add_project_settings has run.
+    project: Optional[Project] = None
+    # For a target of a package: the package, and the names of all its targets
+    # that its files tell. `target` is the most likely one of them.
+    package: str = ""
+    package_targets: List[str] = dataclasses.field(default_factory=list)
+    # What CMakeScript.conditions tells about the call.
+    condition: Condition = ALWAYS
 
     def get_all_dependencies(self) -> List[str]:
         """Return all dependencies (public and private)."""
@@ -139,6 +185,26 @@ class CppTarget:
         """
         return resolve_list_directory(cmake_lists_dir, self.source_dir or ".")
 
+    def unknown_directories(self, cmake_lists_dir: Path) -> "Dict[str, str]":
+        """Why files of this target cannot be looked up.
+
+        Args:
+            cmake_lists_dir: Directory of the CMakeLists.txt that declares
+                this target.
+
+        Returns:
+            A clause for a message under HEADER_DIR, SOURCE_DIR, both or
+            neither: for each directory that is not known and has files.
+        """
+        found = {}
+        if self.headers and self.header_directory_in(cmake_lists_dir) is None:
+            found["HEADER_DIR"] = "HEADER_DIR cannot be resolved without CMake"
+            if self.header_dir == NO_HEADER_FOLDER:
+                found["HEADER_DIR"] = f"there is no folder {(cmake_lists_dir / 'Include').as_posix()}"
+        if self.sources and self.source_directory_in(cmake_lists_dir) is None:
+            found["SOURCE_DIR"] = "SOURCE_DIR cannot be resolved without CMake"
+        return found
+
     def _list_directory(self, source_root: Path) -> Path:
         """The directory of the CMakeLists.txt declaring this target.
 
@@ -168,8 +234,8 @@ class CppLibrary(CppTarget):
 class CppTest(CppTarget):
     """Represents a cpp_test() target.
 
-    Every entry is private: the rule implies PRIVATE and rejects PUBLIC, so
-    `headers` is always empty and a test contributes no public surface.
+    Nothing links a test, so its lists are plain and every entry is private:
+    `headers` holds only what the deprecated HEADERS keyword lists.
     """
     pass
 
@@ -184,10 +250,28 @@ class FlatbuffersCppTarget:
     statement: Optional[Statement] = None
     # Keywords this parser does not know, in call order. See CppTarget.
     unknown_keywords: List[str] = dataclasses.field(default_factory=list)
+    # SCHEMA_ROOT_DIR and INCLUDE_PREFIX as the call gives them.
+    schema_root: Optional[str] = None
+    include_prefix: str = ""
+    # The project that the call belongs to, and its condition. See CppTarget.
+    project: Optional[Project] = None
+    condition: Condition = ALWAYS
 
     @property
     def third_party(self) -> bool:
         return False
+
+    def get_all_dependencies(self) -> List[str]:
+        """Return all dependencies."""
+        return self.dependencies
+
+
+@dataclasses.dataclass
+class GeneratedFiles:
+    """What a genrule() or targets_codegen() makes, under the names that other files include."""
+    target: str
+    outputs: List[str]
+    complete: bool = True  # Whether it makes nothing else
 
 
 @dataclasses.dataclass
@@ -195,6 +279,138 @@ class CMakeScript:
     """Represents a parsed CMake script."""
     tokens: List[Token]
     statements: List[Statement]
+
+    def calls(self) -> List[Statement]:
+        """The statements outside of function() and macro().
+
+        One inside of them runs wherever the function is called, so neither its relative paths
+        nor its names mean anything in this file.
+        """
+        result = []
+        depth = 0
+        for statement in self.statements:
+            if statement.command in ("function", "macro"):
+                depth += 1
+            elif statement.command in ("endfunction", "endmacro"):
+                depth = max(depth - 1, 0)
+            elif not depth:
+                result.append(statement)
+        return result
+
+    def conditions(self) -> "Dict[int, Condition]":
+        """When each of the calls() runs, by the id() of the statement.
+
+        That is what the if() blocks around it ask for, and those before it with a return(). A target
+        that the file declares further below counts as one that is not there yet, because
+        `if(NOT TARGET Core)` only keeps it from being declared twice. So does any target that decides
+        whether to add a directory.
+        """
+        calls = self.calls()
+        last = {name: index for index, name in enumerate(map(_declared_by, calls))}
+
+        def without_guards(condition: Condition, start: int, every: bool) -> Condition:
+            kind, *parts = condition
+            if kind in ("and", "or"):
+                return (kind, *(without_guards(part, start, every) for part in parts))
+            name = re.fullmatch(r"TARGET (?:.*::)?(.+)", parts[0]) if kind == "not" else None
+            return ALWAYS if name and (every or last.get(name[1], -1) > start) else condition
+
+        result = {}
+        blocks: List[Tuple[int, Condition, Condition]] = []  # Where, not the branches so far, this one
+        returns: List[Tuple[int, Condition]] = []
+        for index, statement in enumerate(calls):
+            words = [token.value for token in statement.arguments]
+            if statement.command == "if":
+                blocks.append((index, ALWAYS, parse_condition(words)))
+            elif statement.command in ("elseif", "else") and blocks:
+                start, before, now = blocks.pop()
+                blocks.append((start, ("and", before, negate(now)),
+                               parse_condition(words) if statement.command == "elseif" else ALWAYS))
+            elif statement.command == "endif" and blocks:
+                blocks.pop()
+            asked = [(start, ("and", before, now)) for start, before, now in blocks]
+            if statement.command == "return" and blocks:
+                returns.append((index, negate(("and", *(condition for _, condition in asked)))))
+            every = statement.command in DIRECTORY_COMMANDS
+            parts = [without_guards(condition, start, every) for start, condition in asked + returns]
+            result[id(statement)] = ("and", *parts) if parts else ALWAYS
+        return result
+
+
+# Those that add directories
+DIRECTORY_COMMANDS = frozenset(("add_subdirectory", "find_targets", "import_all", "import_subdirectory",
+                                "targets_import_all"))
+
+
+def _declared_by(statement: Statement) -> Optional[str]:
+    """The name of the target that a call makes, if it does."""
+    words = [strip_quotes(token.value) for token in statement.arguments]
+    if statement.command in ("add_custom_target", "add_executable", "add_library"):
+        return words[0] if words else None
+    if statement.command in TARGET_RULES and "TARGET" in words[:-1]:
+        return words[words.index("TARGET") + 1]
+    return None
+
+
+def parse_condition(words: List[str]) -> Condition:
+    """What the arguments of if() ask for."""
+    rest = words[::-1]
+
+    def read_one() -> Condition:
+        if rest and rest[-1] == "NOT":
+            rest.pop()
+            return negate(read_one())
+        if rest and rest[-1] == "(":
+            rest.pop()
+            result = read_all()
+            if rest:
+                rest.pop()
+            return result
+        term = []
+        while rest and rest[-1] not in ("AND", "OR", ")"):
+            term.append(rest.pop())
+        return ("is", " ".join(map(strip_quotes, term) if term[:1] == ["TARGET"] else term))
+
+    def read_all() -> Condition:
+        terms, operators = [read_one()], []
+        while rest and rest[-1] in ("AND", "OR"):
+            operators.append(rest.pop().lower())
+            terms.append(read_one())
+        # To CMake, AND does not come before OR. It joins the first term with the second one, the third
+        # with the fourth one and so on, and then the results in the same way. (Before 3.22 it did
+        # that differently for more than three terms.)
+        while operators:
+            pairs = list(zip(operators[::2], terms[::2], terms[1::2]))
+            terms, operators = pairs + terms[2 * len(pairs):], operators[1::2]
+        return terms[0]
+
+    result = read_all()
+    return ("is", " ".join(words)) if rest else result
+
+
+def negate(condition: Condition) -> Condition:
+    """The condition that holds whenever another one does not."""
+    kind, *parts = condition
+    if kind in ("and", "or"):
+        return ("or" if kind == "and" else "and", *map(negate, parts))
+    return ("not" if kind == "is" else "is", *parts)
+
+
+def terms_of(condition: Condition) -> List[str]:
+    """What a condition asks for, one by one."""
+    kind, *parts = condition
+    return [term for part in parts for term in terms_of(part)] if kind in ("and", "or") else parts
+
+
+def evaluate(condition: Condition, known: Dict[str, bool]) -> Union[bool, str]:
+    """Whether a condition holds, given some of its terms, or else one that this depends on."""
+    kind, *parts = condition
+    if kind in ("and", "or"):
+        values = [evaluate(part, known) for part in parts]
+        if (kind == "or") in values:
+            return kind == "or"
+        return next((value for value in values if isinstance(value, str)), kind == "and")
+    return known[parts[0]] == (kind == "is") if parts[0] in known else parts[0]
 
 
 # =============================================================================
@@ -214,8 +430,9 @@ class CMakeTokenizer:
     A token reports the line and column of its first character, also when its
     value spans lines.
 
-    The text must use LF line endings, as `Path.read_text` gives it; a
-    carriage return is read as whitespace, not as part of a line ending.
+    A carriage return is read as whitespace, not as part of a line ending, so
+    a position holds for the text as it is given, whatever its line endings. So
+    is a byte order mark at the start, which CMake skips.
 
     Raises:
         CMakeParseError: from tokenize, on a quoted argument, bracket argument
@@ -251,6 +468,8 @@ class CMakeTokenizer:
 
     def tokenize(self) -> List[Token]:
         """Tokenize the entire contents and return the list of tokens."""
+        if self._current_char() == '\ufeff':
+            self._advance()
         while self.pos < len(self.chars):
             self._process_next()
         return self.tokens
@@ -586,10 +805,9 @@ PLATFORM_SENTINELS = frozenset({
 # INTERFACE is carried so that a stray one reads as a group rather than a file.
 VISIBILITY_KEYWORDS = frozenset({'PUBLIC', 'PRIVATE', 'INTERFACE'})
 
-# Escapes the token that follows, for a value colliding with a platform
-# sentinel (`DEFINITIONS PUBLIC LITERAL WINDOWS` defines WINDOWS). Targets
-# splits the visibility groups before it parses platforms, so this cannot
-# escape PUBLIC or PRIVATE -- there it is a dangling escape and a hard error.
+# Escapes the token that follows, for a value that is spelled like a platform
+# sentinel or a visibility keyword (`DEFINITIONS PUBLIC LITERAL WINDOWS`
+# defines WINDOWS).
 LITERAL_KEYWORD = 'LITERAL'
 
 
@@ -627,7 +845,7 @@ def names_unknown_keyword(
     keyword's name as a value -- a file to look for, a dependency to drop.
     parse_arguments, find_value_tokens and cmake_regenerate's DEPENDENCIES
     range therefore read a keyword-shaped token there as opening a block
-    that belongs to no known keyword. platform_entries does not.
+    that belongs to no known keyword.
 
     Args:
         value: The token's value, quoting removed.
@@ -783,23 +1001,33 @@ def strip_quotes(s: str) -> str:
 def read_as_spelled(value: str) -> bool:
     """Whether a tool may take an argument's value to mean its spelling.
 
-    A value holding none of `$`, a backslash or `;` means its spelling to
-    CMake, however it was quoted. One holding any of them may not: a `$` may
-    open a reference only CMake can expand, a backslash an escape CMake
-    decodes in a quoted or unquoted argument (`Gen\\ Src` is `Gen Src`), and
-    a `;` separates the elements of a list. A bracket argument takes its `$`
-    and backslashes literally, but the quoting is gone by the time a value is
-    read, so it is declined all the same. A tool declines to judge a value
-    this returns False for rather than reading its spelling.
+    A value holding none of `$`, a backslash, `;`, `<` or `>` means its
+    spelling to CMake, however it was quoted. One holding any of them may not:
+    a `$` may open a reference only CMake can expand, a backslash an escape
+    CMake decodes in a quoted or unquoted argument (`Gen\\ Src` is `Gen Src`),
+    a `;` separates the elements of a list, and a `>` can end a generator
+    expression that blanks split into several arguments. A bracket argument
+    takes its `$` and backslashes literally, but the quoting is gone by the
+    time a value is read, so it is declined all the same. A tool declines to
+    judge a value this returns False for rather than reading its spelling.
 
     Args:
         value: One argument's value, its quoting already removed, as
             strip_quotes returns it.
 
     Returns:
-        True when `value` holds none of `$`, a backslash or `;`.
+        True when `value` holds none of these characters.
     """
-    return not any(character in value for character in '$\\;')
+    return not any(character in value for character in '$\\;<>')
+
+
+def names_rule(entry: str) -> bool:
+    """Whether an entry of a file list can be the name of a rule that makes files.
+
+    The rules take an entry without an extension and without a folder for one, unless a file has
+    that name, and so they do with a label such as `MyProject::Shaders::Compiled`.
+    """
+    return "::" in entry or not any(character in entry for character in "./\\<>")
 
 
 # Variables that name the directory of the CMakeLists.txt they are written in.
@@ -823,7 +1051,7 @@ def resolve_list_directory(cmake_lists_dir: Path,
         cmake_lists_dir: Directory of the CMakeLists.txt the argument is
             written in.
         value: The argument's value, its quoting already removed, as
-            CppTarget and platform_entries hold it; it is not unquoted again.
+            CppTarget holds it; it is not unquoted again.
             A leading entry of LIST_DIRECTORY_VARIABLES, alone or followed by
             `/` and a path, names `cmake_lists_dir`, however it was quoted:
             a bracket argument spelling one, which CMake reads literally, is
@@ -849,7 +1077,137 @@ def resolve_list_directory(cmake_lists_dir: Path,
     return cmake_lists_dir / path
 
 
-def parse_filtered_list(tokens: List[Token]) -> "tuple[List[str], List[str]]":
+# Values of HEADER_DIR that this tool cannot know, for which resolve_list_directory gives None. The
+# second one stands for a default folder that does not exist, although files in it are listed.
+UNKNOWN_DIRECTORY = "$"
+NO_HEADER_FOLDER = "$Include"
+
+
+def _statements_with_includes(path: Path, directory: Path,
+                              seen: Set[Path]) -> "List[tuple[Statement, Path]]":
+    """The statements of a file and of those that it includes by path, each with its file.
+
+    Args:
+        path: The file.
+        directory: Directory of the CMakeLists.txt, which relative paths are taken from.
+        seen: The files so far, which are not read again.
+
+    Raises:
+        OSError, CMakeParseError: when a file cannot be read.
+    """
+    seen.add(path)
+    result = []
+    for statement in parse(read_cmake_file(path)).statements:
+        result.append((statement, path))
+        if statement.command == "include" and statement.arguments:
+            value = strip_quotes(statement.arguments[0].value)
+            other = _known_path(value, directory, path)
+            if other is not None and os.path.isfile(other) and other not in seen:
+                result += _statements_with_includes(other, directory, seen)
+    return result
+
+
+def _known_path(value: str, directory: Path, path: Path) -> Optional[Path]:
+    """The path that an argument in a file names, or None when only CMake knows it.
+
+    Args:
+        value: The argument, its quoting removed.
+        directory: Directory of the CMakeLists.txt that includes the file, or is the file. It has
+            the project() call, too.
+        path: The file.
+    """
+    for variable, folder in (("${CMAKE_CURRENT_LIST_DIR}", path.parent),
+                             ("${CMAKE_CURRENT_SOURCE_DIR}", directory),
+                             ("${PROJECT_SOURCE_DIR}", directory)):
+        if value == variable or value.startswith(variable + "/"):
+            value = f"{folder.as_posix()}{value[len(variable):]}"
+            break
+    return directory / value if read_as_spelled(value) else None
+
+
+@functools.lru_cache(maxsize=None)
+def _project_in(directory: Path) -> Optional[Project]:
+    """The project whose project() call is in the CMakeLists.txt of a directory.
+
+    The call can also be in a file that this one includes. A CMakeLists.txt that cannot be read
+    counts as one whose settings are not known.
+    """
+    path = directory / "CMakeLists.txt"
+    if not path.is_file():
+        return None
+    try:
+        statements = _statements_with_includes(path, directory, set())
+    except (OSError, CMakeParseError):
+        return Project(directory, None, None, UNKNOWN_DIRECTORY)
+    names = [strip_quotes(statement.arguments[0].value) for statement, _ in statements
+             if statement.command == "project" and statement.arguments]
+    if not names:
+        return None
+    settings = {}
+    for statement, file in statements:
+        values = [strip_quotes(token.value) for token in statement.arguments]
+        for key in ("SOURCE_ROOT", "HEADER_DIR"):
+            if statement.command == "targets_configure" and key in values[:-1]:
+                settings.setdefault(key, (values[values.index(key) + 1], file))
+    source_root = directory / "Source"
+    if "SOURCE_ROOT" in settings:
+        value, file = settings["SOURCE_ROOT"]
+        source_root = _known_path(value, directory, file)
+    header_dir = None
+    if "HEADER_DIR" in settings:
+        header_dir, file = settings["HEADER_DIR"]
+        if "$" in header_dir:
+            known = _known_path(header_dir, directory, file)
+            header_dir = known.as_posix() if known else UNKNOWN_DIRECTORY
+    return Project(directory, names[0] if read_as_spelled(names[0]) else None, source_root, header_dir)
+
+
+def project_of(cmake_lists_dir: Path) -> Optional[Project]:
+    """The project around a directory, or None if no CMakeLists.txt there or above has one."""
+    directory = Path(os.path.abspath(cmake_lists_dir))
+    return next(filter(None, map(_project_in, (directory, *directory.parents))), None)
+
+
+def add_project_settings(targets: "List[Union[CppTarget, FlatbuffersCppTarget]]",
+                         cmake_lists_dir: Path) -> None:
+    """Tell the targets of a CMakeLists.txt their project, and the libraries its HEADER_DIR.
+
+    The project can also set that where this tool does not look, such as in a macro. If a library
+    lists headers, but there is no folder with the name of the default, it is therefore unknown.
+    """
+    project = project_of(cmake_lists_dir)
+    for target in targets:
+        target.project = project
+        if isinstance(target, CppTarget) and target.headers and not target.header_dir:
+            target.header_dir = project.header_dir if project else None
+            if (target.header_dir is None and not (cmake_lists_dir / "Include").is_dir()
+                    and any(read_as_spelled(entry) and not names_rule(entry)
+                            for entry in target.headers)):
+                target.header_dir = NO_HEADER_FOLDER
+
+
+def resolve_entry(entry: str, directory: Optional[Path], cmake_lists_dir: Path) -> Optional[Path]:
+    """The path of an entry of a file list.
+
+    Args:
+        entry: The entry, its quoting removed.
+        directory: The HEADER_DIR or SOURCE_DIR of its list, or None when only CMake knows it.
+        cmake_lists_dir: Directory of the CMakeLists.txt.
+
+    Returns:
+        The path, or None when only CMake can tell it.
+    """
+    if entry.startswith(tuple(variable + "/" for variable in LIST_DIRECTORY_VARIABLES)):
+        return resolve_list_directory(cmake_lists_dir, entry)
+    if directory is None or not read_as_spelled(entry):
+        return None
+    return directory / entry
+
+
+def parse_filtered_list(
+    tokens: List[Token],
+    platforms: "Optional[Dict[str, Set[str]]]" = None
+) -> "tuple[List[str], List[str]]":
     """Split one filtered list into its public and private values.
 
     Handles the three things that make these lists more than a flat sequence:
@@ -862,18 +1220,21 @@ def parse_filtered_list(tokens: List[Token]) -> "tuple[List[str], List[str]]":
 
     Values appearing before any visibility keyword are private. That covers
     both the deprecated bare list on a library and `cpp_binary` / `cpp_test`,
-    where PRIVATE is implied and PUBLIC is a configure error.
+    which take plain lists. Targets up to 0.15 accepted PRIVATE there as well.
 
     A bracket argument is unwrapped by strip_quotes like a quoted one, so
     `[[WINDOWS]]` is the sentinel and `[[a b.cpp]]` the entry `a b.cpp`, as
     they are to Targets.
 
     @param tokens Tokens of one keyword's value list, sentinels included.
+    @param platforms Gets the sentinels that each value stands below, with ''
+        for a value that is for all platforms.
     @return A (public, private) pair of value lists, quoting removed.
     """
     public: List[str] = []
     private: List[str] = []
     current = private
+    platform = ''
     literal_next = False
 
     def add(value: str) -> None:
@@ -883,6 +1244,8 @@ def parse_filtered_list(tokens: List[Token]) -> "tuple[List[str], List[str]]":
         # declarations of the same file.
         if value not in current:
             current.append(value)
+        if platforms is not None:
+            platforms.setdefault(value, set()).add(platform)
 
     for token in tokens:
         # Quoting is transparent to CMake, so `"WINDOWS"` reaches Targets as
@@ -895,8 +1258,9 @@ def parse_filtered_list(tokens: List[Token]) -> "tuple[List[str], List[str]]":
             literal_next = True
         elif value in VISIBILITY_KEYWORDS:
             current = public if value in ('PUBLIC', 'INTERFACE') else private
+            platform = ''
         elif value in PLATFORM_SENTINELS:
-            continue
+            platform = value
         else:
             add(value)
 
@@ -907,13 +1271,10 @@ def parse_filtered_list(tokens: List[Token]) -> "tuple[List[str], List[str]]":
 # Target Parsing
 # =============================================================================
 
-# The cpp_target keyword surface, transcribed from Targets 0.12.0
-# (cmake/core/cpp_target.cmake). cpp_test forwards every one of these and adds
-# its own; keeping the full signature is what stops a test-only multi-value
-# keyword swallowing the keyword after it. Every CMake tool here, and the
-# source-grammar check in .github/scripts, reads its keywords from these lists,
-# so compare them with cpp_target's `options`, `one_value_args` and
-# `multi_value_args` whenever the Targets package is upgraded.
+# The keywords of the C++ rules (cmake/core/cpp_target.cmake). cpp_test takes
+# every one of these and adds its own; keeping the full signature is what stops
+# a test-only multi-value keyword swallowing the keyword after it. Every script
+# here reads its keywords from these lists, so change them along with the rules.
 CPP_TARGET_FLAGS = [
     "STATIC", "SHARED", "UNITY_BUILD", "INSTALL", "EXPORT_HEADER",
     "WINDOWS_EXPORT_ALL_SYMBOLS", "WERROR", "LTO",
@@ -941,7 +1302,7 @@ FLATBUFFER_FLAGS = ["VERBOSE"]
 FLATBUFFER_SINGLE_VALUE = [
     "TARGET", "SCHEMA_ROOT_DIR", "INCLUDE_PREFIX", "BINARY_SCHEMAS_DIR",
 ]
-FLATBUFFER_MULTI_VALUE = ["SCHEMAS", "DEPENDENCIES", "FLAGS"]
+FLATBUFFER_MULTI_VALUE = ["SCHEMAS", "DEPENDENCIES", "FLAGS", "BINARY_SCHEMA_FLAGS"]
 
 
 def parse_cpp_target(
@@ -982,19 +1343,20 @@ def parse_cpp_target(
         raise CMakeParseError(
             f"Missing TARGET in {statement.name.value} at line {statement.name.line + 1}"
         )
-    target = target_tokens[0].value
+    target = strip_quotes(target_tokens[0].value)
 
     # SOURCES carries both halves of the file list. `HEADERS` is the deprecated
     # spelling of SOURCES PUBLIC and is merged into the public half rather than
     # kept apart, because it means exactly the same thing to every consumer.
     source_tokens = args.get('SOURCES', [])
+    platforms: Dict[str, Set[str]] = {}
     public_files, private_files = parse_filtered_list(
-        source_tokens if isinstance(source_tokens, list) else [])
+        source_tokens if isinstance(source_tokens, list) else [], platforms)
     header_tokens = args.get('HEADERS', [])
     if isinstance(header_tokens, list):
         # Every entry is public whatever its position: HEADERS *is* the public
         # group, so it carries no visibility keyword to sort its values by.
-        grouped, ungrouped = parse_filtered_list(header_tokens)
+        grouped, ungrouped = parse_filtered_list(header_tokens, platforms)
         public_files = public_files + ungrouped + grouped
 
     deps_tokens = args.get('DEPENDENCIES', [])
@@ -1010,6 +1372,21 @@ def parse_cpp_target(
     unknown = args.get(UNKNOWN_KEYWORDS_KEY, [])
     unknown_names = [tok.value for tok in unknown] if isinstance(unknown, list) else []
 
+    precompiled = []
+    group = 'private'
+    for token in args.get('PRECOMPILE_HEADERS', []):
+        value = strip_quotes(token.value)
+        if value in VISIBILITY_KEYWORDS:
+            group = 'private' if value == 'PRIVATE' else 'public'
+        elif value not in PLATFORM_SENTINELS and value != LITERAL_KEYWORD:
+            precompiled.append((group, value))
+
+    data_tokens = args.get('DATA', [])
+    data_public, data = parse_filtered_list(data_tokens if isinstance(data_tokens, list) else [])
+    folder_tokens = args.get('INCLUDES', [])
+    public_folders, folders = parse_filtered_list(
+        folder_tokens if isinstance(folder_tokens, list) else [])
+
     return cls(
         cmake_lists_path=cmake_lists_path,
         target=target,
@@ -1022,6 +1399,12 @@ def parse_cpp_target(
         header_dir=_single('HEADER_DIR'),
         source_dir=_single('SOURCE_DIR'),
         unknown_keywords=unknown_names,
+        precompiled=precompiled,
+        data=data_public + data,
+        namespace_root=_single('NAMESPACE_ROOT'),
+        export_header=bool(args.get('EXPORT_HEADER')),
+        includes=public_folders + folders,
+        platforms=platforms,
     )
 
 
@@ -1056,20 +1439,71 @@ def parse_flatbuffer_cpp_library(
         raise CMakeParseError(
             f"Missing TARGET in flatbuffer_cpp_library at line {statement.name.line + 1}"
         )
-    target = target_tokens[0].value
+    target = strip_quotes(target_tokens[0].value)
 
     schemas = args.get('SCHEMAS', [])
     dependencies = args.get('DEPENDENCIES', [])
     unknown = args.get(UNKNOWN_KEYWORDS_KEY, [])
+    schema_root = args.get('SCHEMA_ROOT_DIR')
+    include_prefix = args.get('INCLUDE_PREFIX')
 
     return FlatbuffersCppTarget(
         cmake_lists_path=cmake_lists_path,
         target=target,
         schemas=[strip_quotes(s.value) for s in schemas] if isinstance(schemas, list) else [],
-        dependencies=[d.value for d in dependencies] if isinstance(dependencies, list) else [],
+        dependencies=[strip_quotes(d.value) for d in dependencies] if isinstance(dependencies, list) else [],
         statement=statement,
-        unknown_keywords=[tok.value for tok in unknown] if isinstance(unknown, list) else []
+        unknown_keywords=[tok.value for tok in unknown] if isinstance(unknown, list) else [],
+        schema_root=strip_quotes(schema_root[0].value) if schema_root else None,
+        include_prefix=strip_quotes(include_prefix[0].value) if include_prefix else "",
     )
+
+
+GENRULE_FLAGS = ["LOCAL", "DEPFILE", "CACHEABLE", "ALL"]
+GENRULE_SINGLE_VALUE = ["TARGET", "WORKING_DIRECTORY"]
+GENRULE_MULTI_VALUE = [
+    "TOOL", "INPUTS", "FOR_EACH", "OUTPUTS", "OUTPUT_DIRECTORIES", "BYPRODUCTS", "ARGUMENTS",
+    "ENVIRONMENT", "DEPENDENCIES",
+]
+
+
+def parse_genrule(statement: Statement) -> GeneratedFiles:
+    """Parse a genrule() or targets_codegen() statement.
+
+    An output that only CMake can name is left out, and the result is then not complete: one that
+    holds a reference, and one that is named after a file under FOR_EACH that is one, or that
+    another rule makes.
+
+    Raises:
+        CMakeParseError: when TARGET is absent.
+    """
+    args = parse_arguments(statement.arguments, GENRULE_FLAGS, GENRULE_SINGLE_VALUE,
+                           GENRULE_MULTI_VALUE, strict=False)
+
+    def values(keyword: str) -> List[str]:
+        found = [strip_quotes(token.value) for token in args.get(keyword) or []]
+        return [value for value in found if value not in PLATFORM_SENTINELS]
+
+    if not values("TARGET"):
+        raise CMakeParseError(
+            f"Missing TARGET in {statement.name.value} at line {statement.name.line + 1}")
+    outputs = []
+    complete = not (values("OUTPUT_DIRECTORIES") or args.get(UNKNOWN_KEYWORDS_KEY)
+                    or any(names_rule(item) for item in values("FOR_EACH")))
+    for item in values("FOR_EACH") or [None]:
+        for output in values("OUTPUTS") + values("BYPRODUCTS"):
+            if item is not None:
+                folder, _, name = item.rpartition("/")
+                for word, value in (("NAME", name), ("STEM", name.rpartition(".")[0] or name),
+                                    ("DIRECTORY", folder)):
+                    output = output.replace(f"<{word}>", value)
+            if output.startswith("${CMAKE_CURRENT_BINARY_DIR}/"):
+                output = output[len("${CMAKE_CURRENT_BINARY_DIR}/"):]
+            if read_as_spelled(output):
+                outputs.append(output.lstrip("/"))
+            else:
+                complete = False
+    return GeneratedFiles(values("TARGET")[0], outputs, complete)
 
 
 # Every keyword the rules above define. In a value list a token matching one of
@@ -1154,93 +1588,55 @@ def find_value_tokens(
 
 
 # =============================================================================
+# Files and Output of the Scripts
+# =============================================================================
+
+def read_cmake_file(path: Path) -> str:
+    """The text of a CMake file with its own line endings.
+
+    Bytes that are not UTF-8, such as those of a comment in Latin-1, survive write_cmake_file.
+    """
+    return path.read_bytes().decode("utf-8", "surrogateescape")
+
+
+def write_cmake_file(path: Path, text: str) -> None:
+    """Write a text that read_cmake_file gave, with the changes to it."""
+    path.write_bytes(text.encode("utf-8", "surrogateescape"))
+
+
+def escape_unprintable_output() -> None:
+    """Let print() escape what the console cannot show, instead of ending the script."""
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(errors="backslashreplace")
+
+
+# =============================================================================
 # High-Level API
 # =============================================================================
 
-# Every platform Targets can detect. `_targets_get_current_platform` maps
-# WIN32, ANDROID, EMSCRIPTEN and APPLE to their own token and everything else
-# to LINUX, so this is the whole space a bucket list has to answer for.
-PLATFORMS = ('WINDOWS', 'LINUX', 'MACOS', 'ANDROID', 'EMSCRIPTEN')
-
-
-def platform_entries(statement, keyword, platform, visibility='private'):
-    """Filter one keyword's value list down to what `platform` compiles.
-
-    Mirrors `_targets_parse_platforms_for` in Targets'
-    `cmake/core/platform_parser.cmake`, which runs after the visibility split:
-    values ahead of the first sentinel are unconditional, a sentinel opens a
-    bucket that runs until the next one, `LITERAL` escapes the value after it,
-    and a platform the list does not name falls back to `DEFAULT` -- or to
-    nothing when there is no `DEFAULT`. A platform named with an empty bucket
-    gets nothing. A repeated group of the keyword and visibility continues
-    the one before it, bucket included, as Targets joins them.
-
-    Args:
-        statement: A parsed `cpp_library` / `cpp_test` call.
-        keyword: The value list to read, e.g. 'SOURCES' or 'INCLUDES'.
-        platform: One of PLATFORMS.
-        visibility: 'public' or 'private'. The two halves resolve against
-            different directories, so a caller acting on one must not see the
-            other.
-
-    Returns:
-        The values that reach the target on `platform`, quotes stripped, in
-        call order. Empty when the keyword is absent.
-    """
-    unconditional = []
-    buckets = {}
-    bucket = None
-    group = 'private'
-    active = None
-    literal_next = False
-
-    def sink():
-        return unconditional if bucket is None else buckets.setdefault(bucket, [])
-
-    for argument in statement.arguments:
-        # Quoting is transparent to CMake, so `"WINDOWS"` is still a sentinel.
-        value = strip_quotes(argument.value)
-        if literal_next:
-            if active == keyword and group == visibility:
-                sink().append(value)
-            literal_next = False
-        elif value in ALL_RULE_KEYWORDS:
-            active, group = value, 'private'
-        elif value == LITERAL_KEYWORD and active is not None:
-            literal_next = True
-        elif value in VISIBILITY_KEYWORDS:
-            group = 'public' if value in ('PUBLIC', 'INTERFACE') else 'private'
-        elif value in PLATFORM_SENTINELS:
-            # Targets joins every group of one keyword and visibility before
-            # it reads sentinels, so a bucket stays open into the next such
-            # group, and a platform named is listed even with nothing in it.
-            if active == keyword and group == visibility:
-                bucket = value
-                buckets.setdefault(bucket, [])
-        elif active == keyword and group == visibility:
-            sink().append(value)
-
-    entries = list(unconditional)
-    if platform in buckets:
-        entries += buckets[platform]
-    elif 'DEFAULT' in buckets:
-        entries += buckets['DEFAULT']
-    return entries
+# What git writes into a file that two branches have changed at the same place
+CONFLICT_RE = re.compile(r'^<{7} .*?^={7}\r?$.*?^>{7} ', re.MULTILINE | re.DOTALL)
 
 
 def tokenize(contents: str) -> List[Token]:
     """Tokenize a CMake script string.
 
     Args:
-        contents: The script, with LF line endings.
+        contents: The script.
 
     Returns:
         Its tokens, comments included, in order.
 
     Raises:
         CMakeParseError: on text CMake's lexer rejects, as CMakeTokenizer
-            lists it.
+            lists it, and on a merge conflict, whose marks can look like
+            arguments.
     """
+    conflict = CONFLICT_RE.search(contents)
+    if conflict:
+        line = contents.count('\n', 0, conflict.start()) + 1
+        raise CMakeParseError(f"Unresolved merge conflict at line {line}")
     return CMakeTokenizer(contents).tokenize()
 
 
@@ -1248,7 +1644,7 @@ def parse(contents: str) -> CMakeScript:
     """Parse a CMake script string into tokens and statements.
 
     Args:
-        contents: The script, with LF line endings.
+        contents: The script.
 
     Returns:
         Its tokens and its statements.
@@ -1263,28 +1659,58 @@ def parse(contents: str) -> CMakeScript:
     return CMakeScript(tokens=tokens, statements=statements)
 
 
-def parse_targets(contents: str, cmake_lists_path: str = "") -> List[Union[CppBinary, CppLibrary, FlatbuffersCppTarget]]:
+def parse_targets(
+    contents: Union[str, CMakeScript],
+    cmake_lists_path: str = "",
+    unreadable: "Optional[List[CMakeParseError]]" = None
+) -> List[Union[CppBinary, CppLibrary, FlatbuffersCppTarget]]:
     """
     Parse a CMake script and extract all C++ targets.
 
     Args:
-        contents: The CMake script content
+        contents: The CMake script content, or what parse() makes of it
         cmake_lists_path: Path to the CMakeLists.txt directory
+        unreadable: Gets an error for each call that says too little about its target, such as
+            cpp_binary(${arguments}). Without this, the first one is raised.
 
     Returns:
-        List of parsed targets (CppBinary, CppLibrary, or FlatbuffersCppTarget)
+        List of parsed targets (CppBinary, CppLibrary, or FlatbuffersCppTarget), without those that
+        a function or macro of the script declares
     """
-    script = parse(contents)
     targets = []
-
-    for statement in script.statements:
-        if statement.name.value == 'cpp_binary':
-            targets.append(parse_cpp_target(CppBinary, cmake_lists_path, statement))
-        elif statement.name.value == 'cpp_library':
-            targets.append(parse_cpp_target(CppLibrary, cmake_lists_path, statement))
-        elif statement.name.value == 'cpp_test':
-            targets.append(parse_cpp_target(CppTest, cmake_lists_path, statement))
-        elif statement.name.value == 'flatbuffer_cpp_library':
-            targets.append(parse_flatbuffer_cpp_library(cmake_lists_path, statement))
-
+    script = parse(contents) if isinstance(contents, str) else contents
+    for statement in script.calls():
+        try:
+            target = parse_target(cmake_lists_path, statement)
+        except CMakeParseError as error:
+            if unreadable is None:
+                raise
+            unreadable.append(error)
+            continue
+        if target is not None:
+            targets.append(target)
     return targets
+
+
+CPP_RULES = {'cpp_library': CppLibrary, 'cpp_binary': CppBinary, 'cpp_test': CppTest}
+# The rules whose TARGET is a new one
+TARGET_RULES = {*CPP_RULES, 'cpp_target', 'embed_binary', 'flatbuffer_cpp_library', 'genrule',
+                'grpc_cpp_library', 'protobuf_cpp_library', 'targets_codegen'}
+
+
+def parse_target(cmake_lists_path: str,
+                 statement: Statement) -> Optional[Union[CppTarget, FlatbuffersCppTarget]]:
+    """Parse the call of a rule that makes a C++ target. None for any other statement.
+
+    Raises:
+        CMakeParseError: when TARGET is absent.
+    """
+    if statement.command in CPP_RULES:
+        return parse_cpp_target(CPP_RULES[statement.command], cmake_lists_path, statement)
+    if statement.command == 'cpp_target':  # The older name of two rules
+        kinds = [strip_quotes(token.value) for token in statement.arguments]
+        return parse_cpp_target(CppBinary if 'EXECUTABLE' in kinds else CppLibrary,
+                                cmake_lists_path, statement)
+    if statement.command == 'flatbuffer_cpp_library':
+        return parse_flatbuffer_cpp_library(cmake_lists_path, statement)
+    return None

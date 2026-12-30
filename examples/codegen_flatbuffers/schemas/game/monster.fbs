@@ -1,0 +1,11 @@
+include "game/item.fbs";
+
+namespace game;
+
+table Monster {
+  name: string (required);
+  hit_points: int = 100;
+  loot: [Item];
+}
+
+root_type Monster;

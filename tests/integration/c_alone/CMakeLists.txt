@@ -1,0 +1,18 @@
+# A project without C++. The settings follow its C compiler.
+cmake_minimum_required(VERSION 3.20)
+project(Plain LANGUAGES C)
+include("${repo}/cmake/Targets.cmake")
+set(sanitizers "")
+if(NOT MSVC)
+  set(sanitizers SANITIZERS undefined)
+endif()
+targets_configure(SOURCE_ROOT . HEADER_DIR . WARNINGS strict WERROR LTO REPRODUCIBLE ${sanitizers})
+
+cpp_library(TARGET Numbers SOURCES PUBLIC numbers.h)
+cpp_library(TARGET Names SOURCES PUBLIC names.h PRIVATE names.c DEPENDENCIES PRIVATE Numbers)
+cpp_binary(TARGET Print SOURCES main.c DEPENDENCIES Names)
+cpp_library(TARGET Careless SOURCES PRIVATE careless.c)
+set_target_properties(Careless PROPERTIES EXCLUDE_FROM_ALL ON)
+get_target_property(optimized Print INTERPROCEDURAL_OPTIMIZATION)
+message(STATUS "LTO: ${optimized}")
+file(GENERATE OUTPUT "${CMAKE_BINARY_DIR}/program-$<CONFIG>.txt" CONTENT "$<TARGET_FILE:Print>")

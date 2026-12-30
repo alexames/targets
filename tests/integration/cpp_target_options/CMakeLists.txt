@@ -21,7 +21,7 @@ include(Targets)
 
 if(NOT DEFINED SCENARIO)
   message(FATAL_ERROR
-    "This test project requires -DSCENARIO=<copts|linkopts|data_stage|header_only>")
+    "This test project requires -DSCENARIO=<copts|linkopts|properties|empty_values|...>")
 endif()
 
 # A real translation unit in the build tree; SOURCE_DIR points there to keep
@@ -90,6 +90,60 @@ elseif(SCENARIO STREQUAL "linkopts")
   endif()
   message(FATAL_ERROR "LINKOPTS_OK: link options applied with visibility and platform filter")
 
+elseif(SCENARIO STREQUAL "properties")
+  # Values can be empty or lists. A list in quotes can also stand for several properties.
+  enable_testing()
+  foreach(rule cpp_library cpp_binary cpp_test)
+    set(source "${_src}")
+    set(framework "")
+    if(rule STREQUAL "cpp_library")
+      set(source PRIVATE "${_src}")
+    elseif(rule STREQUAL "cpp_test")
+      set(framework FRAMEWORK none)
+    endif()
+    cmake_language(CALL ${rule} TARGET Opt_${rule}
+      PROPERTIES PREFIX "" A_LIST "a;b" "ONE;1;TWO;2" SUFFIX .x RUNTIME_OUTPUT_DIRECTORY out
+      SOURCE_DIR "${CMAKE_CURRENT_BINARY_DIR}" SOURCES ${source} ${framework})
+    set(values "")
+    foreach(property PREFIX A_LIST ONE TWO SUFFIX RUNTIME_OUTPUT_DIRECTORY)
+      get_target_property(value Opt_${rule} ${property})
+      string(APPEND values "[${value}]")
+    endforeach()
+    if(NOT values STREQUAL "[][a;b][1][2][.x][out]")
+      message(FATAL_ERROR "properties: ${rule} has ${values}")
+    endif()
+  endforeach()
+  message(FATAL_ERROR "PROPERTIES_OK")
+
+elseif(SCENARIO STREQUAL "empty_values")
+  # A list can be empty, because a variable in it can be. A keyword for one value needs it.
+  enable_testing()
+  function(message mode)
+    if(mode STREQUAL "WARNING")
+      set_property(GLOBAL APPEND_STRING PROPERTY warnings "${ARGN}\n")
+    else()
+      _message(${ARGV})
+    endif()
+  endfunction()
+  cpp_binary(TARGET EmptyLists SOURCE_DIR "${CMAKE_CURRENT_BINARY_DIR}" SOURCES "${_src}"
+    INCLUDES DEFINITIONS "" DEPENDENCIES ${nothing} COPTS "${nothing}" DATA PROPERTIES)
+  cpp_test(TARGET EmptyTestLists SOURCE_DIR "${CMAKE_CURRENT_BINARY_DIR}" SOURCES "${_src}"
+    FRAMEWORK none LABELS ARGS ${nothing} DEPENDENCIES)
+  get_property(warnings GLOBAL PROPERTY warnings)
+  if(warnings)
+    message(FATAL_ERROR "empty_values: ${warnings}")
+  endif()
+  cpp_binary(TARGET NoValue SOURCE_DIR "${CMAKE_CURRENT_BINARY_DIR}" SOURCES "${_src}" FOLDER)
+  get_property(warnings GLOBAL PROPERTY warnings)
+  if(NOT warnings STREQUAL "cpp_binary: keyword(s) given with no values: FOLDER.\n")
+    message(FATAL_ERROR "empty_values: ${warnings}")
+  endif()
+  message(FATAL_ERROR "EMPTY_VALUES_OK")
+
+elseif(SCENARIO STREQUAL "property_without_value")
+  cpp_library(TARGET Lonely SOURCE_DIR "${CMAKE_CURRENT_BINARY_DIR}" SOURCES PRIVATE "${_src}"
+    PROPERTIES PREFIX)
+
 elseif(SCENARIO STREQUAL "data_stage")
   # DATA on a compiled binary must configure cleanly for both a file and a directory: the
   # POST_BUILD staging custom commands are wired without error. Runtime staging is proven by
@@ -103,6 +157,14 @@ elseif(SCENARIO STREQUAL "data_stage")
     DATA "${_datafile}" "${CMAKE_CURRENT_BINARY_DIR}/assets")
   if(NOT TARGET DataStageApp)
     message(FATAL_ERROR "data_stage: DataStageApp target was not created")
+  endif()
+  # The debugger of Visual Studio starts the program where its data is.
+  cpp_binary(TARGET ElsewhereApp SOURCE_DIR "${CMAKE_CURRENT_BINARY_DIR}" SOURCES "${_src}"
+    WORKING_DIRECTORY "C:/elsewhere")
+  get_property(_folder TARGET DataStageApp PROPERTY VS_DEBUGGER_WORKING_DIRECTORY)
+  get_property(_elsewhere TARGET ElsewhereApp PROPERTY VS_DEBUGGER_WORKING_DIRECTORY)
+  if(NOT _folder STREQUAL "$<TARGET_FILE_DIR:DataStageApp>" OR NOT _elsewhere STREQUAL "C:/elsewhere")
+    message(FATAL_ERROR "data_stage: the debugger starts in ${_folder} and ${_elsewhere}")
   endif()
   message(FATAL_ERROR "DATA_STAGE_OK: DATA file + directory staging wired")
 

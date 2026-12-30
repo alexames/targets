@@ -15,11 +15,9 @@
 # from a diagnostic that was demoted to a warning, which a PASS pattern alone cannot do
 # because CTest ignores the exit code once one is set.
 #
-# No language is enabled, so no toolchain is needed and generation is never reached: a target
-# created here has no linker language and would fail to generate. Each accepting scenario
-# therefore asserts that its target exists rather than relying on reaching the end of the
-# file, so the test measures that the rule accepted the declaration and not merely that
-# nothing aborted before the marker.
+# No language is enabled, so no toolchain is needed, but CMake could not generate a target that has
+# no linker language. Each accepting scenario therefore asserts that its target exists and then ends
+# with an error that has its marker.
 
 cmake_minimum_required(VERSION 3.20)
 project(TestCppLibraryPublicSurface LANGUAGES NONE)
@@ -77,7 +75,7 @@ elseif(SCENARIO STREQUAL "private_tu")
   if(NOT TARGET PrivateTuOnly)
     message(FATAL_ERROR "PrivateTuOnly was not created")
   endif()
-  message(STATUS "PRIVATE_TU_OK")
+  message(FATAL_ERROR "PRIVATE_TU_OK")
 
 elseif(SCENARIO STREQUAL "public_file")
   cpp_library(
@@ -90,7 +88,7 @@ elseif(SCENARIO STREQUAL "public_file")
   if(NOT TARGET PublicFileOnly)
     message(FATAL_ERROR "PublicFileOnly was not created")
   endif()
-  message(STATUS "PUBLIC_FILE_OK")
+  message(FATAL_ERROR "PUBLIC_FILE_OK")
 
 elseif(SCENARIO STREQUAL "public_dependencies")
   cpp_library(
@@ -102,7 +100,7 @@ elseif(SCENARIO STREQUAL "public_dependencies")
   if(NOT TARGET PublicDepsOnly)
     message(FATAL_ERROR "PublicDepsOnly was not created")
   endif()
-  message(STATUS "PUBLIC_DEPENDENCIES_OK")
+  message(FATAL_ERROR "PUBLIC_DEPENDENCIES_OK")
 
 elseif(SCENARIO STREQUAL "public_includes")
   cpp_library(
@@ -114,7 +112,7 @@ elseif(SCENARIO STREQUAL "public_includes")
   if(NOT TARGET PublicIncludesOnly)
     message(FATAL_ERROR "PublicIncludesOnly was not created")
   endif()
-  message(STATUS "PUBLIC_INCLUDES_OK")
+  message(FATAL_ERROR "PUBLIC_INCLUDES_OK")
 
 elseif(SCENARIO STREQUAL "public_definitions")
   cpp_library(
@@ -126,7 +124,7 @@ elseif(SCENARIO STREQUAL "public_definitions")
   if(NOT TARGET PublicDefinitionsOnly)
     message(FATAL_ERROR "PublicDefinitionsOnly was not created")
   endif()
-  message(STATUS "PUBLIC_DEFINITIONS_OK")
+  message(FATAL_ERROR "PUBLIC_DEFINITIONS_OK")
 
 elseif(SCENARIO STREQUAL "public_copts")
   cpp_library(
@@ -138,7 +136,7 @@ elseif(SCENARIO STREQUAL "public_copts")
   if(NOT TARGET PublicCoptsOnly)
     message(FATAL_ERROR "PublicCoptsOnly was not created")
   endif()
-  message(STATUS "PUBLIC_COPTS_OK")
+  message(FATAL_ERROR "PUBLIC_COPTS_OK")
 
 elseif(SCENARIO STREQUAL "public_linkopts")
   cpp_library(
@@ -150,7 +148,7 @@ elseif(SCENARIO STREQUAL "public_linkopts")
   if(NOT TARGET PublicLinkoptsOnly)
     message(FATAL_ERROR "PublicLinkoptsOnly was not created")
   endif()
-  message(STATUS "PUBLIC_LINKOPTS_OK")
+  message(FATAL_ERROR "PUBLIC_LINKOPTS_OK")
 
 elseif(SCENARIO STREQUAL "platform_public_file")
   # A public file behind a sentinel for another platform. The author declared an interface, so
@@ -166,7 +164,7 @@ elseif(SCENARIO STREQUAL "platform_public_file")
   if(NOT TARGET PlatformPublicFile)
     message(FATAL_ERROR "PlatformPublicFile was not created")
   endif()
-  message(STATUS "PLATFORM_PUBLIC_FILE_OK")
+  message(FATAL_ERROR "PLATFORM_PUBLIC_FILE_OK")
 
 elseif(SCENARIO STREQUAL "platform_private_tu")
   # A translation unit behind a sentinel for another platform, the shape a single-platform
@@ -182,7 +180,7 @@ elseif(SCENARIO STREQUAL "platform_private_tu")
   if(NOT TARGET PlatformPrivateTu)
     message(FATAL_ERROR "PlatformPrivateTu was not created")
   endif()
-  message(STATUS "PLATFORM_PRIVATE_TU_OK")
+  message(FATAL_ERROR "PLATFORM_PRIVATE_TU_OK")
 
 elseif(SCENARIO STREQUAL "legacy_headers")
   # The deprecated spelling: every HEADERS entry is public, so it is an interface.
@@ -195,7 +193,7 @@ elseif(SCENARIO STREQUAL "legacy_headers")
   if(NOT TARGET LegacyHeadersOnly)
     message(FATAL_ERROR "LegacyHeadersOnly was not created")
   endif()
-  message(STATUS "LEGACY_HEADERS_OK")
+  message(FATAL_ERROR "LEGACY_HEADERS_OK")
 
 elseif(SCENARIO STREQUAL "platform_legacy_headers")
   # The deprecated spelling behind a sentinel for another platform. Platform filtering empties
@@ -210,7 +208,7 @@ elseif(SCENARIO STREQUAL "platform_legacy_headers")
   if(NOT TARGET PlatformLegacyHeaders)
     message(FATAL_ERROR "PlatformLegacyHeaders was not created")
   endif()
-  message(STATUS "PLATFORM_LEGACY_HEADERS_OK")
+  message(FATAL_ERROR "PLATFORM_LEGACY_HEADERS_OK")
 
 elseif(SCENARIO STREQUAL "private_dependencies")
   # A private dependency reaches the consumer's link line as a LINK_ONLY usage requirement, so
@@ -224,7 +222,7 @@ elseif(SCENARIO STREQUAL "private_dependencies")
   if(NOT TARGET PrivateDepsOnly)
     message(FATAL_ERROR "PrivateDepsOnly was not created")
   endif()
-  message(STATUS "PRIVATE_DEPENDENCIES_OK")
+  message(FATAL_ERROR "PRIVATE_DEPENDENCIES_OK")
 
 elseif(SCENARIO STREQUAL "binary_nothing_public")
   # A leaf target has no consumers, so having nothing to offer them is not a defect.
@@ -232,7 +230,7 @@ elseif(SCENARIO STREQUAL "binary_nothing_public")
   if(NOT TARGET NothingPublicBinary)
     message(FATAL_ERROR "NothingPublicBinary was not created")
   endif()
-  message(STATUS "BINARY_OK")
+  message(FATAL_ERROR "BINARY_OK")
 
 else()
   message(FATAL_ERROR "Unknown SCENARIO '${SCENARIO}'")

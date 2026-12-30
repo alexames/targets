@@ -2,7 +2,9 @@
 # add_subdirectory() that directory on demand, with circular-import detection.
 
 include_guard(GLOBAL)
+include("${CMAKE_CURRENT_LIST_DIR}/../core/expressions.cmake")
 include("${CMAKE_CURRENT_LIST_DIR}/../core/output_paths.cmake")
+include("${CMAKE_CURRENT_LIST_DIR}/../core/properties.cmake")
 
 # Report in out_var the root that maps a namespaced label to a subdirectory: the source tree
 # for _targets_source_root, the matching binary tree for _targets_binary_root.
@@ -44,7 +46,7 @@ endfunction()
 # FATAL_ERROR when the resolved directory does not exist; a directory with no CMakeLists.txt
 # is a WARNING and imports nothing.
 function(_targets_import_subdirectory_real target subdirectory)
-  get_property(imported_stack GLOBAL PROPERTY "TARGETS_IMPORTED_SUBDIRECTORY_STACK_${PROJECT_BINARY_DIR}")
+  _targets_property(imported_stack GLOBAL PROPERTY "TARGETS_IMPORTED_SUBDIRECTORY_STACK_${PROJECT_BINARY_DIR}")
 
   list(LENGTH imported_stack imported_stack_length)
   set(top "")
@@ -81,7 +83,7 @@ function(_targets_import_subdirectory_real target subdirectory)
     set_property(GLOBAL PROPERTY "TARGETS_IMPORTED_SUBDIRECTORY_STACK_${PROJECT_BINARY_DIR}" ${imported_stack})
   endif()
 
-  get_property(imported_list GLOBAL PROPERTY "TARGETS_IMPORTED_SUBDIRECTORY_LIST_${PROJECT_BINARY_DIR}")
+  _targets_property(imported_list GLOBAL PROPERTY "TARGETS_IMPORTED_SUBDIRECTORY_LIST_${PROJECT_BINARY_DIR}")
   list(FIND imported_list "${subdirectory}" index)
 
   if(index EQUAL -1)
@@ -133,8 +135,18 @@ endfunction()
 # FATAL_ERROR when a matching label's subdirectory is imported and the target still does not
 # exist.
 function(import_dependencies target dependencies)
-  foreach(dependency ${dependencies})
-    if(NOT TARGET ${dependency})
+  _targets_whole_expressions(dependencies ${dependencies})
+  foreach(dependency IN LISTS dependencies)
+    if("${dependency}" MATCHES "[$]<")
+      continue()
+    elseif("${dependency}" MATCHES "^//([^:]+):([^:/]+)$")
+      string(REPLACE "/" "::" folders "${CMAKE_MATCH_1}")
+      message(FATAL_ERROR
+        "Targets: '${target}' depends on ${dependency}, which is a label of Bazel. Here it is "
+        "${PROJECT_NAME}::${folders}::${CMAKE_MATCH_2}, if ${CMAKE_MATCH_1} is a folder of SOURCE_ROOT.")
+    endif()
+    _targets_property(label GLOBAL PROPERTY "_targets_label_${dependency}")
+    if("${dependency}" MATCHES "::" AND NOT TARGET ${dependency} AND NOT label)
       # "MyProject::Core::Math" -> ["MyProject", "Core", "Math"], of which the middle
       # components are the path and the last is the target name.
       string(REPLACE "::" ";" namespace_list "${dependency}")
@@ -143,42 +155,88 @@ function(import_dependencies target dependencies)
 
       if(root STREQUAL "${PROJECT_NAME}")
         list(POP_FRONT namespace_list)
-        list(POP_BACK namespace_list)
+        list(POP_BACK namespace_list name)
 
         string(REPLACE ";" "/" relative_dir "${namespace_list}")
 
-        _targets_import_subdirectory_real("${target}" "${relative_dir}")
+        # A file that is being processed declares only what comes before this call. That goes for
+        # the top-level one too, whose targets have no directory in their labels.
+        _targets_source_root(directory)
+        if(relative_dir)
+          string(APPEND directory "/${relative_dir}")
+        elseif(NOT EXISTS "${directory}/CMakeLists.txt")
+          set(directory "${PROJECT_SOURCE_DIR}")
+        endif()
+        set(advice "Check the name, and any if() around the declaration.")
+        if(directory STREQUAL CMAKE_CURRENT_SOURCE_DIR)
+          set(advice "Declare it above ${target}, or correct the name.")
+        elseif(directory STREQUAL PROJECT_SOURCE_DIR)
+          set(advice "Declare it before the directories that use it, or correct the name.")
+        else()
+          _targets_import_subdirectory_real("${target}" "${relative_dir}")
+        endif()
 
-        if(NOT TARGET ${dependency})
-          message(FATAL_ERROR "Targets: import_dependencies: Target ${target}: Failed to import ${dependency} from ${relative_dir}")
+        _targets_property(label GLOBAL PROPERTY "_targets_label_${dependency}")
+        if(NOT TARGET ${dependency} AND NOT label)
+          message(FATAL_ERROR "Targets: '${target}' depends on ${dependency}, but "
+            "${directory}/CMakeLists.txt declares no target ${name}. ${advice}")
         endif()
       endif()
     endif()
   endforeach()
 endfunction()
 
-# Import every subdirectory of dir that holds a CMakeLists.txt, recursively. dir is absolute;
-# each directory found is imported relative to the enclosing project's source root, so it
-# must lie under it.
-#
-# The build directory is skipped. Directories are visited in glob order, so a project whose
-# targets depend on each other relies on import_dependencies() rather than on this ordering.
-function(import_all dir)
-  file(GLOB children RELATIVE "${dir}" "${dir}/*")
-
+# Remember the directories below dir that the build has so far, whoever added them.
+function(_targets_note_directories dir)
+  _targets_property(children DIRECTORY "${dir}" PROPERTY SUBDIRECTORIES)
   foreach(child IN LISTS children)
-    set(child_path "${dir}/${child}")
+    # One that was there the last time can have more of them now.
+    set_property(GLOBAL PROPERTY "_targets_added_${child}" TRUE)
+    _targets_note_directories("${child}")
+  endforeach()
+endfunction()
 
-    if(IS_DIRECTORY "${child_path}")
-      if(NOT "${child_path}" STREQUAL "${CMAKE_BINARY_DIR}")
-        if(EXISTS "${child_path}/CMakeLists.txt")
-          _targets_source_root(source_root)
-          file(RELATIVE_PATH relative_child_path "${source_root}" "${child_path}")
-          import_subdirectory("${relative_child_path}")
-        endif()
+# Import every subdirectory of dir that holds a CMakeLists.txt, recursively. dir is relative to
+# the enclosing project's source root, or an absolute path below it.
+#
+# Build directories are skipped, and so are this library, if the project has a copy of it, and what
+# a directory adds with add_subdirectory(). A directory that calls project() decides by itself what
+# of it belongs to the build. Directories are visited in glob order, so a project whose targets
+# depend on each other relies on import_dependencies() rather than on this ordering.
+function(import_all dir)
+  _targets_source_root(source_root)
+  get_filename_component(dir "${dir}" ABSOLUTE BASE_DIR "${source_root}")
+  if(NOT IS_DIRECTORY "${dir}")
+    message(FATAL_ERROR
+      "Targets: there is no folder ${dir} to import. Labels and imports start at ${source_root}, "
+      "which targets_configure(SOURCE_ROOT <folder>) changes.")
+  endif()
+  _targets_note_directories("${CMAKE_SOURCE_DIR}")
+  _targets_import_below("${dir}")
+endfunction()
 
-        import_all("${child_path}")
+# This reads source_root of import_all().
+function(_targets_import_below dir)
+  get_filename_component(library "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/../.." ABSOLUTE)
+  _targets_glob_path(pattern "${dir}")
+  file(GLOB children "${pattern}/*")
+  foreach(child IN LISTS children)
+    if(NOT IS_DIRECTORY "${child}" OR EXISTS "${child}/CMakeCache.txt"
+       OR child STREQUAL CMAKE_BINARY_DIR OR child STREQUAL library)
+      continue()
+    endif()
+    if(EXISTS "${child}/CMakeLists.txt")
+      _targets_property(added GLOBAL PROPERTY "_targets_added_${child}")
+      if(NOT added)
+        file(RELATIVE_PATH relative_path "${source_root}" "${child}")
+        import_subdirectory("${relative_path}")
+        _targets_note_directories("${child}")
+      endif()
+      get_directory_property(project DIRECTORY "${child}" DEFINITION PROJECT_SOURCE_DIR)
+      if(project STREQUAL child)
+        continue()
       endif()
     endif()
+    _targets_import_below("${child}")
   endforeach()
 endfunction()
