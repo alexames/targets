@@ -224,6 +224,8 @@ class Step:
         with text_file(filename) as file:
             parameters = file.read()
         self.checksum = checksum(parameters)
+        folder, name = os.path.split(self.filename)
+        self.caseless = os.path.exists(f"{folder}/{name.swapcase()}")  # As on Windows and on most Macs
         for line in parameters.split("\n"):
             key, _, value = line.partition("=")
             value = value.translate(SEPARATORS)
@@ -270,6 +272,10 @@ class Step:
                 raise Failure(f"{path} is outside of the build directory {self.binary}")
             if path in self.inputs:
                 raise Failure(f"{path} is an input and an output")
+
+    def key(self, path):
+        """What the names of one file have in common, which can differ in their case."""
+        return fold(path).lower() if self.caseless else fold(path)
 
     def files(self):
         """Every input file, with those of whole folders."""
@@ -376,9 +382,9 @@ class Step:
         rule has made that before. A file that something else has written since is not its own."""
         former = {}
         for path, states in self.made_before(place).items():
-            former.setdefault(fold(path), []).extend(states)
+            former.setdefault(self.key(path), []).extend(states)
         for path in walk(place) if os.path.isdir(place) else [place]:
-            if fold(path) not in former or rewritten(identity(path), former[fold(path)]):
+            if self.key(path) not in former or rewritten(identity(path), former[self.key(path)]):
                 raise Failure(in_the_way(path, result))
 
     def make_way(self, result, place):
@@ -408,7 +414,7 @@ class Step:
                 remove_links(folder)
             foreign = {path: identity(path) for path in walk(folder)
                        if path in others and path not in self.outputs}
-            self.foreign.update((fold(path), state) for path, state in foreign.items())
+            self.foreign.update((self.key(path), state) for path, state in foreign.items())
             write(note, listing(foreign))
 
     def forget_foreign(self):
@@ -422,7 +428,7 @@ class Step:
     def own(self, folder):
         """The files in a folder of the rule that it made, and that nothing else has written since."""
         if self.local:
-            return [path for path in walk(folder) if self.foreign.get(fold(path)) != identity(path)]
+            return [path for path in walk(folder) if self.foreign.get(self.key(path)) != identity(path)]
         made = self.made_in(folder)
         return [path for path in walk(folder) if path in made and not rewritten(identity(path), made[path])]
 
@@ -732,7 +738,7 @@ def run_in_place(step, folder):
                 step.make_way(path, path)
             os.makedirs(os.path.dirname(path), exist_ok=True)
             move(previous[path], path)
-            step.foreign[fold(path)] = identity(path)
+            step.foreign[step.key(path)] = identity(path)
 
     def give_back_all(paths):
         for path in paths:
@@ -773,9 +779,9 @@ def run_in_place(step, folder):
                 if below(result, path) or below(path, result):
                     raise Failure(in_the_way(path, result))
         # What something else has written since the rule made it stays, unless the tool made it again.
-        again = set(map(fold, results))
+        again = set(map(step.key, results))
         for path in step.rewritten:
-            if fold(path) not in again:
+            if step.key(path) not in again:
                 give_back(path)
         for path in results:
             if (path in previous and os.path.islink(path) == os.path.islink(previous[path])

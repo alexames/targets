@@ -419,8 +419,9 @@ class Apart(Base):
                 self.generate(code, "folder=all", *local, arguments=["ab"])
                 self.write(self.here / "all/a", "edited")
                 self.generate(code, "folder=all", *local, arguments=["Ab"])
-                self.assertEqual({name: text for name, text in self.made().items() if text == "made"},
-                                 {"all/A": "made", "all/b": "made"})
+                # A Mac keeps the name of a file that another one replaces.
+                self.assertEqual({name.lower(): text for name, text in self.made().items() if text == "made"},
+                                 {"all/a": "made", "all/b": "made"})
                 run_generator.remove(self.here / "all")
 
     def test_an_edited_result_beside_one_in_a_folder_with_another_case(self):
