@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.16.0] - 2026-12-29
+
 ### Added
 
 - `genrule()` runs a tool to make files, as in Bazel: once, or once for each file of a list, with
@@ -592,7 +594,8 @@ suite up to full coverage across Linux, macOS, and Windows.
 
 - Stale, private-project-specific artifacts `SUMMARY.md` and `INTEGRATION_GUIDE.md` ([#19]).
 
-[Unreleased]: https://github.com/alexames/targets/compare/v0.15.0...HEAD
+[Unreleased]: https://github.com/alexames/targets/compare/v0.16.0...HEAD
+[0.16.0]: https://github.com/alexames/targets/compare/v0.15.0...v0.16.0
 [0.15.0]: https://github.com/alexames/targets/compare/v0.14.0...v0.15.0
 [0.14.0]: https://github.com/alexames/targets/compare/v0.13.0...v0.14.0
 [0.13.0]: https://github.com/alexames/targets/compare/v0.12.0...v0.13.0
