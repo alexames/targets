@@ -7,8 +7,10 @@
 #include "Top_generated.h"
 #include "all_bin.h"
 #include "api/event.pb.h"
+#include "assets_cmake.h"
 #include "empty_txt.h"
 #include "levels/Level_generated.h"
+#include "stamp.h"
 #if SERVICE
 #include "Game/service.grpc.pb.h"
 #endif

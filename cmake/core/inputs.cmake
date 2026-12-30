@@ -503,7 +503,16 @@ function(_targets_check_inputs item)
   # The targets_audit target still checks on demand.
   _targets_checks_includes(checks)
   if(NOT checks)
-    set_property(TARGET "${item}" PROPERTY TARGETS_CHECKED FALSE)
+    # Others take the folders of a project without checks as they are, and an OUTPUT_DIR, which several
+    # can write to. In the folder that only a rule fills, a file that it does not declare is left over.
+    _targets_setting(checks INCLUDE_CHECKS ON)
+    _targets_property(root TARGET "${item}" PROPERTY TARGETS_HEADER_ROOT)
+    file(RELATIVE_PATH place "${CMAKE_CURRENT_BINARY_DIR}" "${root}")
+    set(state FALSE)
+    if(checks AND place MATCHES "^_(embed_binary|(flatbuffer|protobuf)_cpp_library)/")
+      set(state GENERATED)
+    endif()
+    set_property(TARGET "${item}" PROPERTY TARGETS_CHECKED "${state}")
     return()
   endif()
 

@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.16.1] - 2026-12-29
+
+### Fixed
+
+- Including a header that a schema rule no longer makes, because its schema is gone, is an error again. With
+  0.16.0, the one from an earlier build was used (#184).
+- The switches of `targets_configure`, and `-DTARGETS_<setting>`, also take the other words that CMake has
+  for on and off, such as `Y` or `IGNORE`, and any positive whole number (#186).
+- On Linux and macOS, `targets_package` keeps the permission to execute a tool that a program has as `DATA`
+  and that comes from a package in the build directory, such as one of vcpkg (#187).
+
 ## [0.16.0] - 2026-12-29
 
 ### Added
@@ -594,7 +605,8 @@ suite up to full coverage across Linux, macOS, and Windows.
 
 - Stale, private-project-specific artifacts `SUMMARY.md` and `INTEGRATION_GUIDE.md` ([#19]).
 
-[Unreleased]: https://github.com/alexames/targets/compare/v0.16.0...HEAD
+[Unreleased]: https://github.com/alexames/targets/compare/v0.16.1...HEAD
+[0.16.1]: https://github.com/alexames/targets/compare/v0.16.0...v0.16.1
 [0.16.0]: https://github.com/alexames/targets/compare/v0.15.0...v0.16.0
 [0.15.0]: https://github.com/alexames/targets/compare/v0.14.0...v0.15.0
 [0.14.0]: https://github.com/alexames/targets/compare/v0.13.0...v0.14.0

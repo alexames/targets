@@ -35,7 +35,7 @@ cpp_binary(TARGET Game SOURCES main.cpp
   DEFINITIONS "FLATC=$<BOOL:${flatc}>" "PROTOC=$<BOOL:${protoc}>"
     "SERVICE=$<BOOL:${service}>"
   DEPENDENCIES GameSchemas SchemaRules::Game::LevelSchemas TopSchemas SchemaRules::Game::GameProtos
-    Assets FetchedProtos ${service})
+    Assets Shared FetchedProtos ${service})
 file(GENERATE OUTPUT "${PROJECT_BINARY_DIR}/game-$<CONFIG>" CONTENT "$<TARGET_FILE:Game>")
 file(GENERATE OUTPUT "${PROJECT_BINARY_DIR}/binaries.txt"
   CONTENT "$<TARGET_PROPERTY:GameSchemas,FLATBUFFERS_BINARY_SCHEMAS>")

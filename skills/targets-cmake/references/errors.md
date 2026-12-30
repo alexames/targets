@@ -13,7 +13,7 @@ The build checks each `#include` of a project file, see `INCLUDE_CHECKS` in
 | `requires a direct PRIVATE dependency on` ... | Add the library to `DEPENDENCIES PRIVATE` of the target. It may be linked already, through another library. It still has to be listed, because the file includes it directly. |
 | `requires a direct PUBLIC dependency on` ... | The include is in a `PUBLIC` header. Add the library to `DEPENDENCIES PUBLIC`, or move the include into a `.cpp` file if the header does not need it. |
 | `requires a direct dependency on` ... | The same for a program or test, whose list is plain. |
-| `undeclared file` ... | Add the header to `SOURCES` of the target that it belongs to. If it is a leftover that hides a declared header of the same name, delete it. |
+| `undeclared file` ... | Add the header to `SOURCES` of the target that it belongs to. If it is a leftover that hides a declared header of the same name, delete it. If a rule `does not make it any more`, the rule no longer lists the schema or file behind it. Remove the include, or list that again. |
 | `ambiguous include, of` ... | Two dependencies declare a header of this name. Include it with more of its path, or depend on only one of them. |
 | `takes the place of the standard header` ... | The folder of this file is on the include path, so the compiler takes it for a header of C++ or the system. Rename it, or keep the headers in a folder without it. Windows and macOS ignore case: `VERSION` hides `<version>`. |
 | `private file` ... `belongs to` ... | It is under `SOURCES PRIVATE` of another target. Use what that target has under `PUBLIC`. Make the file `PUBLIC` only if it is meant for others. |
@@ -60,7 +60,7 @@ The build checks each `#include` of a project file, see `INCLUDE_CHECKS` in
 | --- | --- |
 | `which requires unexported target` ... | An installed library links a library of the project that is not installed. Add it to `LIBRARIES`, or `INSTALL` to its rule. If the libraries have `INSTALL`, CMake itself reports a target "that is not in any export set". |
 | `but the project sees no target of that name` | A dependency of an installed library is misspelled, or a `find_package()` is missing. If only another directory finds the package, name it under `DEPENDENCIES` of `targets_package()`. |
-| `it is not known which package that comes from` | Find the package with `targets_configure(DEPENDENCIES "fmt CONFIG")`, or name it under `DEPENDENCIES` of `targets_package()`. |
+| `it is not known which package that comes from` | Find the package with `targets_configure(DEPENDENCIES "fmt CONFIG")`, or name it under `DEPENDENCIES` of `targets_package()`. The second way also helps if a project around this one has found it first. If the message names several targets of one package, name it once for each. |
 | `but no PUBLIC include directory of the library holds it` | A public header is outside of `HEADER_DIR`. Move it, or add its directory to `INCLUDES PUBLIC`. |
 | `which has INSTALL or EXPORT and so belongs to the package` ... | Remove `INSTALL` or `EXPORT` from the rule, or give `targets_package()` the `NAME` of the project. |
 | `has two files for` ... | Two programs have different `DATA` files of one name. Remove `INSTALL` from the rule of one of them, and give it a folder with `INTO` in `targets_package()`. |

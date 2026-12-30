@@ -100,10 +100,14 @@ function(_targets_install_file kind folder component source)
   endif()
 endfunction()
 
-# Report whether a file of the project may be executed, which Windows does not record.
+# Report whether a file may be executed, which Windows does not record. What the build makes can be
+# missing now, unlike the files of a package that lies in the build tree.
 function(_targets_is_executable out path)
   set(${out} FALSE PARENT_SCOPE)
   cmake_path(IS_PREFIX CMAKE_BINARY_DIR "${path}" NORMALIZE generated)
+  if(path MATCHES "/(vcpkg_installed|_deps/[^/]+-src)/")
+    set(generated FALSE)
+  endif()
   if(CMAKE_HOST_WIN32 OR generated)
     return()
   endif()

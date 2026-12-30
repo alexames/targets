@@ -9,6 +9,9 @@ list(TRANSFORM scripts PREPEND "${root}/source/")
 file(CHMOD ${scripts} PERMISSIONS OWNER_READ OWNER_WRITE OWNER_EXECUTE GROUP_READ GROUP_EXECUTE)
 file(CHMOD "${root}/source/app/later.txt" PERMISSIONS OWNER_READ OWNER_WRITE)
 set(build "${root}/source/build")
+# A package manager puts its packages there before the project starts.
+file(COPY "${root}/source/app/helper.sh" DESTINATION "${build}/vcpkg_installed/tools")
+file(RENAME "${build}/vcpkg_installed/tools/helper.sh" "${build}/vcpkg_installed/tools/ready.sh")
 
 function(run)
   execute_process(COMMAND ${ARGV} RESULT_VARIABLE result OUTPUT_VARIABLE output ERROR_VARIABLE output)
@@ -44,6 +47,7 @@ else()
   endif()
 endif()
 set(runtime ${app} ${shared} ${plug} bin/helper.sh extra/helper.sh bin/later.txt extra/later.txt
+  bin/ready.sh extra/ready.sh
   bin/helpers/helper.sh "share/Suite Manual/docs/manual.txt" share/Suite/docs/manual.txt
   share/Suite/scripts/run.sh share/Suite/table.txt share/Suite/NOTICES share/notes/notes.txt)
 set(development ${archives} ${links} ${app_library}
@@ -101,7 +105,8 @@ foreach(program IN LISTS app tool)
   run("${root}/moved/${program}")
 endforeach()
 if(NOT CMAKE_HOST_WIN32)
-  foreach(script bin/helper.sh extra/helper.sh bin/helpers/helper.sh share/Suite/scripts/run.sh)
+  foreach(script bin/helper.sh extra/helper.sh bin/ready.sh extra/ready.sh bin/helpers/helper.sh
+      share/Suite/scripts/run.sh)
     run("${root}/moved/${script}")
   endforeach()
   find_program(text NAMES later.txt PATHS "${root}/moved/bin" NO_DEFAULT_PATH)
