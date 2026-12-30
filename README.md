@@ -47,7 +47,7 @@ nothing to compile.
     {
       "kind": "git",
       "repository": "https://github.com/alexames/vcpkg-registry",
-      "baseline": "a39fc22fdd8d342150ef6c08d0520c0b71f91408",
+      "baseline": "43645552d000a6e348011c18f8349a31a08bd44e",
       "packages": ["targets"]
     }
   ]
@@ -66,7 +66,7 @@ CMake finds them through
 [vcpkg's toolchain file](https://learn.microsoft.com/vcpkg/users/buildsystems/cmake-integration):
 `cmake -S . -B build -DCMAKE_TOOLCHAIN_FILE=<vcpkg>/scripts/buildsystems/vcpkg.cmake`.
 
-The `baseline` decides which version you get. This one selects 0.15.0. For the newest, take the last
+The `baseline` decides which version you get. This one selects 0.16.0. For the newest, take the last
 commit of the registry: `git ls-remote https://github.com/alexames/vcpkg-registry HEAD`.
 
 **As a copy.** Put this repository into your project, for example as a submodule, and use these lines
