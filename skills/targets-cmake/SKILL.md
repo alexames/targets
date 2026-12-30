@@ -10,7 +10,7 @@ Targets gives CMake build rules in the style of Bazel. One call with named argum
 target completely. The rules make ordinary CMake targets.
 
 This describes version 0.16. CMake prints the version that a project uses: `Targets: ... loaded (version
-0.16.0)`. In 0.15, `genrule()` is called `targets_codegen()` and has fewer arguments.
+0.16.1)`. In 0.15, `genrule()` is called `targets_codegen()` and has fewer arguments.
 
 | Task | Call | Details |
 | --- | --- | --- |
