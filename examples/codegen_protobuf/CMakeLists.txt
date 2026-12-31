@@ -25,14 +25,16 @@ endif()
 # Generate a C++ library from the message schema.
 protobuf_cpp_library(
     TARGET AddressBookProtos
-    PROTOS proto/addressbook.proto
+    PROTOS
+        proto/addressbook.proto
     PROTO_ROOT_DIR "${CMAKE_CURRENT_SOURCE_DIR}/proto"
 )
 
 # A small consumer that round-trips a generated message.
 cpp_binary(
     TARGET AddressBookApp
-    SOURCES src/main.cpp
+    SOURCES
+        src/main.cpp
     DEPENDENCIES
         AddressBookProtos
     CXX_STANDARD 17
@@ -44,7 +46,8 @@ find_package(gRPC QUIET)
 if(gRPC_FOUND OR TARGET gRPC::grpc_cpp_plugin)
     grpc_cpp_library(
         TARGET GreeterServices
-        PROTOS proto/greeter.proto
+        PROTOS
+            proto/greeter.proto
         PROTO_ROOT_DIR "${CMAKE_CURRENT_SOURCE_DIR}/proto"
     )
     message(STATUS "Example: codegen_protobuf - gRPC found, built GreeterServices")

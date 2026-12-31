@@ -13,22 +13,32 @@ include(Targets)
 genrule(
     TARGET Enums
     TOOL make_enum.py
-    FOR_EACH color.txt shape.txt
-    OUTPUTS <STEM>.h <STEM>.cpp
-    ARGUMENTS <INPUT> <OUTPUTS>
+    FOR_EACH
+        color.txt
+        shape.txt
+    OUTPUTS
+        <STEM>.h
+        <STEM>.cpp
+    ARGUMENTS
+        <INPUT>
+        <OUTPUTS>
 )
 
 # The rule stands for its files. The headers are public here, and the sources are compiled.
 cpp_library(
     TARGET Names
-    SOURCES PUBLIC Enums
+    SOURCES
+        PUBLIC
+            Enums
     CXX_STANDARD 17
 )
 
 cpp_binary(
     TARGET NamesApp
-    SOURCES src/main.cpp
-    DEPENDENCIES Names
+    SOURCES
+        src/main.cpp
+    DEPENDENCIES
+        Names
     CXX_STANDARD 17
 )
 

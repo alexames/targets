@@ -409,6 +409,7 @@ function(_targets_input_map)
     return()
   endif()
 
+  _targets_warn_environment()
   _targets_main_language(language)
   set(content "SYSTEM_ROOTS=${CMAKE_${language}_IMPLICIT_INCLUDE_DIRECTORIES}\n")
   set(checked FALSE)

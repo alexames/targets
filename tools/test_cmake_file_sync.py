@@ -1566,7 +1566,7 @@ class TestSyncPreservesFileListStructure(unittest.TestCase):
         '        alpha',
         '    DEPENDENCIES',
         '        PRIVATE',
-        '            Composer::Core::Core',
+        '            Engine::Core::Core',
         ')',
     ])
 
@@ -1619,7 +1619,7 @@ class TestSyncPreservesFileListStructure(unittest.TestCase):
         self.assertIn('"runtime.json"', updated)
         self.assertIn('FUTURE_KEYWORD', updated)
         self.assertIn('alpha', updated)
-        self.assertIn('Composer::Core::Core', updated)
+        self.assertIn('Engine::Core::Core', updated)
 
     def test_an_entry_shared_with_another_keyword_is_not_removed_from_it(self):
         """DATA may name the same file; only the searched keyword is edited."""

@@ -34,7 +34,7 @@ The build checks each `#include` of a project file, see `INCLUDE_CHECKS` in
 | `offers consumers nothing` | The library has no public file, dependency or setting, and nothing to compile. Usually its sources are missing. |
 | `declares no target` ... | A label under `DEPENDENCIES` is wrong, or the target comes later in the same file. Move it up. |
 | `Directory does not exist` | The part of the label between project and target has to be a directory below `SOURCE_ROOT`. |
-| `Circular dependency detected` | Two directories depend on each other. Move what both need into a third one, or everything into one. |
+| `Circular dependency detected`, `directories import each other in a circle` | Two or more directories depend on each other. Move what both need into a third one, or everything into one. |
 | `which makes files and no library` | A `genrule()` is under `DEPENDENCIES`. List it under `SOURCES` or `DATA`. |
 | `This build loads two versions of Targets` | Projects that are embedded in others bring their own copies. Use the same version in all of them. |
 | `testing is not enabled in` ... | Add `TESTING` to `targets_configure()`. |

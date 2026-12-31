@@ -7,12 +7,18 @@ other projects get from `find_package()`:
 # CMakeLists.txt
 targets_package(
     NAME Engine
-    BINARIES Engine::Player::Player
-    LIBRARIES Engine::Audio::Mixer Engine::Formats::Formats
-    DIRECTORIES Assets
-    EXCLUDE "*.psd"
+    BINARIES
+        Engine::Player::Player
+    LIBRARIES
+        Engine::Audio::Mixer
+        Engine::Formats::Formats
+    DIRECTORIES
+        Assets
+    EXCLUDE
+        "*.psd"
     LICENSE LICENSE
-    ARCHIVES ZIP
+    ARCHIVES
+        ZIP
 )
 ```
 

@@ -22,7 +22,12 @@ The shortest rule puts something ahead of the arguments that it gets, and hands 
 ```cmake
 # A test that needs the simulator and may take a while
 function(simulator_test)
-  cpp_test(SIZE large LABELS simulator ${ARGN})
+  cpp_test(
+    SIZE large
+    LABELS
+      simulator
+    ${ARGN}
+  )
 endfunction()
 ```
 
@@ -125,17 +130,27 @@ function(message_library)
   genrule(
     TARGET ${args_TARGET}_files
     TOOL "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/message_compiler.py"
-    FOR_EACH ${messages}
-    INPUTS ${files}
-    OUTPUTS <DIRECTORY>/<STEM>.h
-    ARGUMENTS <INPUT> <OUTPUT> ${folders}
+    FOR_EACH
+      ${messages}
+    INPUTS
+      ${files}
+    OUTPUTS
+      <DIRECTORY>/<STEM>.h
+    ARGUMENTS
+      <INPUT>
+      <OUTPUT>
+      ${folders}
   )
 
   # Make a library of the results.
   cpp_library(
     TARGET ${args_TARGET}
-    SOURCES PUBLIC ${args_TARGET}_files
-    DEPENDENCIES PUBLIC ${dependencies}
+    SOURCES
+      PUBLIC
+        ${args_TARGET}_files
+    DEPENDENCIES
+      PUBLIC
+        ${dependencies}
     WARNINGS default
     NO_WERROR
   )
@@ -180,7 +195,8 @@ targets_import_all()
 # Source/World/CMakeLists.txt
 message_library(
     TARGET WorldMessages
-    MESSAGES world/position.msg
+    MESSAGES
+        world/position.msg
 )
 ```
 
@@ -201,14 +217,19 @@ A message of one library can import one of another. The call says so in the same
 # Source/Game/CMakeLists.txt
 message_library(
     TARGET GameMessages
-    MESSAGES game/player.msg
-    DEPENDENCIES Space::World::WorldMessages
+    MESSAGES
+        game/player.msg
+    DEPENDENCIES
+        Space::World::WorldMessages
 )
 
 cpp_test(
     TARGET MessagesTest
-    SOURCES messages_test.cpp
-    DEPENDENCIES GameMessages Space::World::WorldMessages
+    SOURCES
+        messages_test.cpp
+    DEPENDENCIES
+        GameMessages
+        Space::World::WorldMessages
 )
 ```
 

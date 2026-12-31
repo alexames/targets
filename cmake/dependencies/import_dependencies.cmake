@@ -121,6 +121,88 @@ function(import_subdirectory subdirectory)
   _targets_import_subdirectory_real("<root>" "${subdirectory}")
 endfunction()
 
+# Remember that the calling directory names a target of another one, whether or not that has to be
+# imported still. Both are relative to the source root. What is outside of it, such as the top-level
+# directory, has no label and cannot be imported.
+function(_targets_note_import target dependency)
+  string(FIND "${dependency}" "${PROJECT_NAME}::" start)
+  if(NOT start EQUAL 0)
+    return()
+  endif()
+  string(REPLACE "::" ";" imported "${dependency}")
+  list(POP_FRONT imported)
+  list(POP_BACK imported)
+  list(JOIN imported "/" imported)
+  _targets_source_root(root)
+  file(RELATIVE_PATH importer "${root}" "${CMAKE_CURRENT_SOURCE_DIR}")
+  if("${imported}" STREQUAL "" OR "${importer}" STREQUAL "" OR importer MATCHES "^[.][.](/|$)"
+      OR IS_ABSOLUTE "${importer}" OR importer STREQUAL imported)
+    return()
+  endif()
+
+  set(key "_targets_imports_${PROJECT_BINARY_DIR}")
+  _targets_property(importers GLOBAL PROPERTY "${key}")
+  if("${importers}" STREQUAL "")
+    cmake_language(DEFER DIRECTORY "${PROJECT_SOURCE_DIR}" CALL _targets_check_imports)
+  endif()
+  if(NOT importer IN_LIST importers)
+    set_property(GLOBAL APPEND PROPERTY "${key}" "${importer}")
+  endif()
+  _targets_property(known GLOBAL PROPERTY "${key}|${importer}")
+  if(NOT imported IN_LIST known)
+    set_property(GLOBAL APPEND PROPERTY "${key}|${importer}" "${imported}")
+    set_property(GLOBAL PROPERTY "${key}|${importer}|${imported}" "${target} needs ${dependency}")
+  endif()
+endfunction()
+
+# Stop if directories import each other, at the end of the project. While they are read, that only
+# shows if one needs a target that the other has not declared yet, so it would depend on the order.
+function(_targets_check_imports)
+  set(key "_targets_imports_${PROJECT_BINARY_DIR}")
+  _targets_property(pending GLOBAL PROPERTY "${key}")
+  # Take away what imports nothing that is left. The rest is in a cycle, or leads to one.
+  set(count -1)
+  list(LENGTH pending left)
+  while(NOT left EQUAL count)
+    set(count ${left})
+    foreach(importer IN LISTS pending)
+      _targets_property(imports GLOBAL PROPERTY "${key}|${importer}")
+      set(next_${importer} "")
+      foreach(imported IN LISTS imports)
+        if(imported IN_LIST pending)
+          set(next_${importer} "${imported}")
+          break()
+        endif()
+      endforeach()
+      if("${next_${importer}}" STREQUAL "")
+        list(REMOVE_ITEM pending "${importer}")
+      endif()
+    endforeach()
+    list(LENGTH pending left)
+  endwhile()
+  if(left EQUAL 0)
+    return()
+  endif()
+
+  list(GET pending 0 importer)
+  set(path "")
+  while(NOT importer IN_LIST path)
+    list(APPEND path "${importer}")
+    set(importer "${next_${importer}}")
+  endwhile()
+  list(FIND path "${importer}" start)
+  list(SUBLIST path ${start} -1 path)
+  set(lines "")
+  foreach(importer IN LISTS path)
+    set(imported "${next_${importer}}")
+    _targets_property(reason GLOBAL PROPERTY "${key}|${importer}|${imported}")
+    string(APPEND lines "  ${importer} imports ${imported}: ${reason}\n")
+  endforeach()
+  message(FATAL_ERROR
+    "Targets: directories import each other in a circle:\n${lines}"
+    "Move what they share into a directory that imports neither of them, or put them together.")
+endfunction()
+
 # Import the subdirectories that declare target's namespaced dependencies, so a target can be
 # named before the CMakeLists that creates it has been processed. dependencies is one
 # semicolon-separated list of labels, quoted at the call site.
@@ -145,6 +227,7 @@ function(import_dependencies target dependencies)
         "Targets: '${target}' depends on ${dependency}, which is a label of Bazel. Here it is "
         "${PROJECT_NAME}::${folders}::${CMAKE_MATCH_2}, if ${CMAKE_MATCH_1} is a folder of SOURCE_ROOT.")
     endif()
+    _targets_note_import("${target}" "${dependency}")
     _targets_property(label GLOBAL PROPERTY "_targets_label_${dependency}")
     if("${dependency}" MATCHES "::" AND NOT TARGET ${dependency} AND NOT label)
       # "MyProject::Core::Math" -> ["MyProject", "Core", "Math"], of which the middle

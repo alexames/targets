@@ -34,8 +34,10 @@ flatbuffer_cpp_library(
 
 cpp_binary(
     TARGET MonsterApp
-    SOURCES src/main.cpp
-    DEPENDENCIES MonsterSchemas
+    SOURCES
+        src/main.cpp
+    DEPENDENCIES
+        MonsterSchemas
     CXX_STANDARD 17
 )
 

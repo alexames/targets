@@ -44,6 +44,33 @@ function(_targets_main_language out)
   endif()
 endfunction()
 
+# Warn about variables of the shell that the compiler or the linker takes as further options. Neither
+# the project nor the command line shows them. INCLUDE and LIB are not among them: every developer
+# prompt of Visual Studio sets those. This runs once, at the end of the configuration.
+function(_targets_warn_environment)
+  _targets_main_language(language)
+  if(MSVC)
+    set(names CL _CL_ LINK _LINK_)
+  elseif("${CMAKE_${language}_COMPILER_ID}" MATCHES "GNU|Clang")
+    set(names CPATH C_INCLUDE_PATH CPLUS_INCLUDE_PATH LIBRARY_PATH)
+  else()
+    return()
+  endif()
+  set(found "")
+  foreach(name IN LISTS names)
+    if(NOT "$ENV{${name}}" STREQUAL "")
+      list(APPEND found "${name}")
+    endif()
+  endforeach()
+  if(found)
+    list(JOIN found ", " found)
+    message(WARNING
+      "Targets: the environment sets ${found}, which can change what the compiler and the linker do. "
+      "A build in another shell can give another result. Unset it, and put what the project needs into "
+      "its rules, for example with INCLUDES, COPTS or LINKOPTS.")
+  endif()
+endfunction()
+
 # Report whether the toolchain can optimize at link time. CMake builds a small project to find
 # out, which takes seconds, so the cache keeps a good answer, as it does for the checks of
 # compiler flags. CONTEXT names the target that asks first.

@@ -9,16 +9,25 @@ the rest.
 genrule(
   TARGET Enums
   TOOL make_enum.py
-  FOR_EACH color.txt shape.txt
-  OUTPUTS <STEM>.h <STEM>.cpp
-  ARGUMENTS <INPUT> <OUTPUTS>
+  FOR_EACH
+    color.txt
+    shape.txt
+  OUTPUTS
+    <STEM>.h
+    <STEM>.cpp
+  ARGUMENTS
+    <INPUT>
+    <OUTPUTS>
 )
 
 cpp_library(
   TARGET Names
   SOURCES
-    PUBLIC  Enums names.h
-    PRIVATE names.cpp
+    PUBLIC
+      Enums
+      names.h
+    PRIVATE
+      names.cpp
 )
 ```
 
@@ -151,8 +160,11 @@ To name one of several inputs, write its full path. The rule translates it for t
 genrule(
   TARGET Report
   TOOL render.py
-  INPUTS data.json template.html
-  OUTPUTS report.html
+  INPUTS
+    data.json
+    template.html
+  OUTPUTS
+    report.html
   ARGUMENTS
     --data "${CMAKE_CURRENT_SOURCE_DIR}/data.json"
     --template "${CMAKE_CURRENT_SOURCE_DIR}/template.html"
@@ -198,11 +210,21 @@ same generated code, put it in one library and depend on that, so it is compiled
 genrule(
   TARGET Pages
   TOOL split.py
-  INPUTS book.md
-  OUTPUT_DIRECTORIES pages
-  ARGUMENTS <INPUT> <OUTPUT_DIRECTORY>
+  INPUTS
+    book.md
+  OUTPUT_DIRECTORIES
+    pages
+  ARGUMENTS
+    <INPUT>
+    <OUTPUT_DIRECTORY>
 )
-cpp_binary(TARGET Reader SOURCES reader.cpp DATA Pages)
+cpp_binary(
+  TARGET Reader
+  SOURCES
+    reader.cpp
+  DATA
+    Pages
+)
 ```
 
 The folder belongs to the rule, and no other rule can write there. A file that the tool no longer makes
@@ -224,11 +246,18 @@ do not need the list:
 ```cmake
 genrule(
   TARGET Shader
-  LOCAL DEPFILE
+  LOCAL
+  DEPFILE
   TOOL glslc
-  INPUTS main.vert
-  OUTPUTS main.spv
-  ARGUMENTS -MD -MF <DEPFILE> <INPUT> -o <OUTPUT>
+  INPUTS
+    main.vert
+  OUTPUTS
+    main.spv
+  ARGUMENTS
+    -MD
+    -MF <DEPFILE>
+    <INPUT>
+    -o <OUTPUT>
 )
 ```
 
@@ -245,8 +274,21 @@ a file that was made before, in any checkout or branch, copies it.
 
 <!-- guide.cmake -->
 ```cmake
-genrule(TARGET Shaders CACHEABLE TOOL compile.py FOR_EACH a.hlsl b.hlsl
-  INPUTS common.hlsli OUTPUTS <STEM>.bin ARGUMENTS <INPUT> <OUTPUT>)
+genrule(
+  TARGET Shaders
+  CACHEABLE
+  TOOL compile.py
+  FOR_EACH
+    a.hlsl
+    b.hlsl
+  INPUTS
+    common.hlsli
+  OUTPUTS
+    <STEM>.bin
+  ARGUMENTS
+    <INPUT>
+    <OUTPUT>
+)
 ```
 
 This pays off for a tool that takes seconds. Starting a small script takes about as long as
@@ -322,11 +364,19 @@ them:
 genrule(
   TARGET ColorSchema
   TOOL make_schema.py
-  INPUTS colors.txt
-  OUTPUTS color.fbs
-  ARGUMENTS <INPUT> <OUTPUT>
+  INPUTS
+    colors.txt
+  OUTPUTS
+    color.fbs
+  ARGUMENTS
+    <INPUT>
+    <OUTPUT>
 )
-flatbuffer_cpp_library(TARGET ColorSchemas SCHEMAS ColorSchema)
+flatbuffer_cpp_library(
+  TARGET ColorSchemas
+  SCHEMAS
+    ColorSchema
+)
 ```
 
 The result is a library like one from `cpp_library()`, with an alias and the settings of the
@@ -347,11 +397,21 @@ function(enum_library)
   genrule(
     TARGET ${args_TARGET}_files
     TOOL "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/make_enum.py"
-    FOR_EACH ${args_ENUMS}
-    OUTPUTS <DIRECTORY>/<STEM>.h <DIRECTORY>/<STEM>.cpp
-    ARGUMENTS <INPUT> <OUTPUTS>
+    FOR_EACH
+      ${args_ENUMS}
+    OUTPUTS
+      <DIRECTORY>/<STEM>.h
+      <DIRECTORY>/<STEM>.cpp
+    ARGUMENTS
+      <INPUT>
+      <OUTPUTS>
   )
-  cpp_library(TARGET ${args_TARGET} SOURCES PUBLIC ${args_TARGET}_files)
+  cpp_library(
+    TARGET ${args_TARGET}
+    SOURCES
+      PUBLIC
+        ${args_TARGET}_files
+  )
 endfunction()
 ```
 

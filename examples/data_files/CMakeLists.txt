@@ -18,8 +18,10 @@ include(Targets)
 # "message.txt" next to DataApp's executable.
 cpp_binary(
     TARGET DataApp
-    SOURCES src/main.cpp
-    DATA data/message.txt
+    SOURCES
+        src/main.cpp
+    DATA
+        data/message.txt
     CXX_STANDARD 17
 )
 

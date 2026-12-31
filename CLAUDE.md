@@ -91,6 +91,9 @@ behavior and existing rule defaults.
 - **Parsed-arg prefix:** `args` for `cpp_target`; keep new rules consistent.
 - **Properties:** read them with `_targets_property()`, which takes the arguments of
   `get_property()`. That command lets a cache variable show through if there is no such property.
+- **Examples** in the documentation put every value of a list argument, such as `SOURCES` or `DEPENDENCIES`,
+  on a line of its own below the keyword. The same goes for `PUBLIC`, `PRIVATE` and platform keywords. An
+  argument with a single value stays on one line with it.
 - **Always quote paths** and use `IN LISTS` in `foreach` to tolerate empty elements.
 - **Validate inputs** with clear `FATAL_ERROR` messages naming the rule and argument.
 - **Version:** Keep cmake/TargetsVersion.cmake, both vcpkg manifests and the release
