@@ -582,13 +582,20 @@ function(_targets_check_inputs item)
   set(map "${CMAKE_BINARY_DIR}/_targets/inputs-$<CONFIG>.txt")
   set(policy "${CMAKE_CURRENT_BINARY_DIR}/_targets/${item}/policy-$<CONFIG>.txt")
   list(FILTER private EXCLUDE REGEX "[$]<TARGET_OBJECTS:")
-  # The result depends on the records of all targets that this one reaches, which the check finds out.
+  # The result depends on the records of all targets that this one reaches, which the check finds
+  # out. Where it cannot tell the build system, any change of the map checks everything again.
   _targets_input_record_file(record "${item}")
+  set(depfile DEPFILE "${policy}.d")
+  _targets_takes_depfile(takes_depfile)
+  if(NOT takes_depfile)
+    set(record "${map}")
+    set(depfile "")
+  endif()
   add_custom_command(OUTPUT "${policy}"
     COMMAND "${python}" -I -S -B "${tools}/check_inputs.py" "${map}" "${item}" "${policy}"
     DEPENDS "${tools}/check_inputs.py" "${tools}/compile_checked.py" "${record}"
       ${private} ${headers}
-    DEPFILE "${policy}.d"
+    ${depfile}
     COMMENT "Checking the includes of ${item}"
     VERBATIM)
   add_custom_target("_check_inputs_${item}" DEPENDS "${policy}")

@@ -1487,7 +1487,8 @@ project does this. In a read-only checkout, an outdated skill is a warning.
 
 ## Requirements
 
-- **CMake 3.25.**
+- **CMake 3.25.** With Makefiles and a version before 3.28, `genrule(DEPFILE)` has no effect in a
+  directory with a space in its name, and says so.
 - **Python 3.8** for the build. On Windows, it does not have to be on `PATH`. Set `TARGETS_PYTHON` to use
   another one than CMake finds. A vcpkg port that should build on computers without Python gets one from
   `vcpkg_find_acquire_program(PYTHON3)`, for the option `-DTARGETS_PYTHON=${PYTHON3}`.

@@ -484,7 +484,7 @@ class StageFiles(unittest.TestCase):
         self.entries = []
         self.stage()
         text = (self.root / "lists/main.d").read_text(encoding="utf-8")
-        self.assertRegex(text, r"main\.staged: \n$")  # CMake 3.20 needs the space.
+        self.assertRegex(text, r"main\.staged: \\\n  \S.*/stage_files\.py \n$")  # CMake 3.26 drops an empty list.
 
     def test_depfile_names_the_folder_of_a_file(self):
         # Something older can take its place, which the time of the file does not tell. The build gives

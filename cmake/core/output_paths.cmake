@@ -62,6 +62,17 @@ function(_targets_config_suffix OUT_VAR)
   set(${OUT_VAR} "${suffix}" PARENT_SCOPE)
 endfunction()
 
+# Report whether the custom commands of this directory can have a DEPFILE. Up to CMake 3.27, a Makefile for
+# a directory with a space in its name has no rule for the file.
+function(_targets_takes_depfile OUT_VAR)
+  file(RELATIVE_PATH folder "${CMAKE_BINARY_DIR}" "${CMAKE_CURRENT_BINARY_DIR}")
+  set(result TRUE)
+  if(CMAKE_VERSION VERSION_LESS 3.28 AND CMAKE_GENERATOR MATCHES "Makefiles" AND folder MATCHES " ")
+    set(result FALSE)
+  endif()
+  set(${OUT_VAR} "${result}" PARENT_SCOPE)
+endfunction()
+
 # Report whether a search for CMakeLists.txt files leaves a folder out: a build tree, this library, a
 # hidden folder such as .git, and those in ARGN, which are absolute.
 function(_targets_skips_folder out folder)
