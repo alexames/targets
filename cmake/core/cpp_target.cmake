@@ -422,9 +422,6 @@ endfunction()
 # it. TARGET names an existing compiled target -- a static, shared, module or object library,
 # or an executable.
 #
-# Every rule that creates a compiled target calls this; the common_target_defaults_coverage
-# test fails a rule that does not.
-#
 # Call this after the target's own COPTS: a debug-info flag it injects must be the last one on
 # the command line to take effect.
 #
