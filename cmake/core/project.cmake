@@ -144,22 +144,12 @@ endfunction()
 # Report what the enclosing project uses for a setting of targets_configure(). -DTARGETS_<key> on
 # the command line wins over the call. ARGN is the default.
 #
-# The project can have a variable of that name for something else, so only the cache counts. Some
-# settings were variables up to 0.15, two of them with another name, and still are, where the project
-# does not call targets_configure() for them. An empty entry of the cache is what a cleared field of
-# cmake-gui leaves.
+# The project can have a variable of that name for something else, so only the cache counts. An empty
+# entry of the cache is what a cleared field of cmake-gui leaves.
 #
 # Variables reach subdirectories, and so projects that are embedded there. The settings of a
 # call carry the build directory of its project to keep them apart.
 function(_targets_setting out key)
-  set(former "")
-  if(key STREQUAL "EDIT_AND_CONTINUE")
-    set(former TARGETS_MSVC_EDIT_AND_CONTINUE)
-  elseif(key STREQUAL "TEST_FRAMEWORK")
-    set(former TARGETS_TESTING_FRAMEWORK)
-  elseif(key MATCHES "^(STAGE_RUNTIME_DLLS|SCAN_FOR_MODULES)$")
-    set(former "TARGETS_${key}")
-  endif()
   set(value "${TARGETS_${key}}")  # Otherwise, CMake would report the option as unused.
   set(value "${ARGN}")
   if(NOT "$CACHE{TARGETS_${key}}" STREQUAL "")
@@ -173,37 +163,21 @@ function(_targets_setting out key)
       endif()
       set(value ${word})
     endif()
-  elseif(former AND NOT "$CACHE{${former}}" STREQUAL "")
-    set(value "$CACHE{${former}}")
   elseif(DEFINED "_targets_${PROJECT_BINARY_DIR}_${key}")
     set(value "${_targets_${PROJECT_BINARY_DIR}_${key}}")
-  elseif(former AND NOT "${${former}}" STREQUAL "")
-    set(value "${${former}}")
   elseif(DEFINED TARGETS_DEFAULT_${key})
     set(value "${TARGETS_DEFAULT_${key}}")
   endif()
   set(${out} "${value}" PARENT_SCOPE)
 endfunction()
 
-# Up to 0.15, option() wrote these defaults into the cache of a build tree, where they would now
-# pass for a choice of the user and win over targets_configure().
-function(_targets_forget_former_defaults)
-  foreach(entry "TARGETS_MSVC_EDIT_AND_CONTINUE;ON;^Inject MSVC /ZI"
-      "TARGETS_STAGE_RUNTIME_DLLS;ON;^Copy dependency runtime DLLs"
-      "TARGETS_SCAN_FOR_MODULES;OFF;^Leave module-import scanning")
-    list(POP_FRONT entry variable default help)
-    # Read it on every system, or CMake reports an option as unused that only some of them need.
-    string(REPLACE "MSVC_" "" key "${variable}")
-    set(value "${${variable}}${${key}}")
-    if(DEFINED CACHE{${variable}} AND "$CACHE{${variable}}" STREQUAL default)
-      _targets_property(description CACHE ${variable} PROPERTY HELPSTRING)
-      if(description MATCHES "${help}")
-        unset(${variable} CACHE)
-      endif()
-    endif()
+# Read the settings that only some systems need, or CMake reports them as unused on the others.
+function(_targets_use_settings)
+  foreach(key EDIT_AND_CONTINUE STAGE_RUNTIME_DLLS SCAN_FOR_MODULES)
+    set(value "${TARGETS_${key}}")
   endforeach()
 endfunction()
-_targets_forget_former_defaults()
+_targets_use_settings()
 
 # Turn on the folders of targets, which the IDE generators ignore otherwise. This counts for the
 # whole build, so a project that is embedded in another one leaves the choice to the parent.

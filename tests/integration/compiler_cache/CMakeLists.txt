@@ -476,19 +476,10 @@ elseif(SCENARIO STREQUAL "former")
   if(step STREQUAL "first")
     write_ccache(program bin 4.14)
     targets_enable_compiler_cache(PROGRAM "${program}")
-  elseif(step STREQUAL "0.15")
-    # What this version wrote
-    set(TARGETS_COMPILER_CACHE "${CMAKE_COMMAND}" CACHE FILEPATH
-      "Compiler cache wired in by targets_enable_compiler_cache()" FORCE)
-    foreach(language C CXX)
-      set(CMAKE_${language}_COMPILER_LAUNCHER "${CMAKE_COMMAND}" -E env
-        "CCACHE_BASEDIR=${CMAKE_SOURCE_DIR}" "CCACHE_NOHASHDIR=1" "${CMAKE_COMMAND}" CACHE STRING
-        "Compiler launcher set by targets_enable_compiler_cache()" FORCE)
-    endforeach()
   elseif(step STREQUAL "second")
     assert_no_launcher("former")
   else()
-    foreach(step first second 0.15 second)
+    foreach(step first second)
       execute_process(COMMAND "${CMAKE_COMMAND}" -G "${CMAKE_GENERATOR}"
         "-DCMAKE_MAKE_PROGRAM=${CMAKE_MAKE_PROGRAM}" -DSCENARIO=former -Dstep=${step}
         -S "${CMAKE_CURRENT_LIST_DIR}" -B "${CMAKE_BINARY_DIR}/tree"
@@ -579,8 +570,7 @@ elseif(SCENARIO STREQUAL "modes")
   unset(CMAKE_C_COMPILER_LAUNCHER)
   unset(CMAKE_C_COMPILER_LAUNCHER CACHE)
 
-  # A changed setting reaches a launcher that an earlier configure installed, also one of 0.15,
-  # which had the program in the cache under this name.
+  # A changed setting reaches a launcher that an earlier configure installed.
   set(TARGETS_COMPILER_CACHE "${new}" CACHE FILEPATH
     "Compiler cache wired in by targets_enable_compiler_cache()" FORCE)
   foreach(language C CXX)

@@ -89,14 +89,6 @@ if(SCENARIO STREQUAL "accepted")
   endforeach()
   message(FATAL_ERROR "VISIBILITY_OK")
 
-elseif(SCENARIO STREQUAL "headers")
-  # The deprecated spelling of a public file list resolves against HEADER_DIR on every rule.
-  cpp_binary(TARGET Headers SOURCE_DIR "${source_dir}" HEADER_DIR "${header_dir}"
-    SOURCES main.cpp HEADERS pub.hpp)
-  expect_private(Headers SOURCES "${source_dir}/main.cpp")
-  expect_private(Headers SOURCES "${header_dir}/pub.hpp")
-  message(FATAL_ERROR "VISIBILITY_OK")
-
 elseif(SCENARIO STREQUAL "keyword")
   # RULE puts the value of LIST under KEYWORD.
   set(sources SOURCES main.cpp)
@@ -114,8 +106,11 @@ elseif(SCENARIO STREQUAL "late_keyword")
 
 elseif(SCENARIO STREQUAL "library")
   # A library with a value of LIST that has no keyword.
-  cpp_library(TARGET Declared SOURCE_DIR "${source_dir}" SOURCES PRIVATE main.cpp
-    ${LIST} ${${LIST}_VALUE})
+  set(sources SOURCES PRIVATE main.cpp)
+  if(LIST STREQUAL "SOURCES")
+    set(sources "")
+  endif()
+  cpp_library(TARGET Declared SOURCE_DIR "${source_dir}" ${sources} ${LIST} ${${LIST}_VALUE})
   message(FATAL_ERROR "ACCEPTED")
 
 elseif(SCENARIO STREQUAL "interface")

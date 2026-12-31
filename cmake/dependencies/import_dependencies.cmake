@@ -13,13 +13,9 @@ include("${CMAKE_CURRENT_LIST_DIR}/../core/properties.cmake")
 # tree resolves its imports against its OWN Source directory -- a value frozen at
 # module-include time would be the first project's, and a Targets project embedded via
 # add_subdirectory/FetchContent would then look for its subdirectories in the wrong tree.
-# An explicit TARGETS_SOURCE_DIR / TARGETS_BINARY_DIR set by the consumer still wins;
-# otherwise each derives from the *enclosing* project.
 function(_targets_source_root out_var)
   if(DEFINED _targets_${PROJECT_BINARY_DIR}_SOURCE_ROOT)
     set(${out_var} "${_targets_${PROJECT_BINARY_DIR}_SOURCE_ROOT}" PARENT_SCOPE)
-  elseif(TARGETS_SOURCE_DIR)
-    set(${out_var} "${TARGETS_SOURCE_DIR}" PARENT_SCOPE)
   else()
     set(${out_var} "${PROJECT_SOURCE_DIR}/Source" PARENT_SCOPE)
   endif()
@@ -28,8 +24,6 @@ endfunction()
 function(_targets_binary_root out_var)
   if(DEFINED _targets_${PROJECT_BINARY_DIR}_BINARY_ROOT)
     set(${out_var} "${_targets_${PROJECT_BINARY_DIR}_BINARY_ROOT}" PARENT_SCOPE)
-  elseif(TARGETS_BINARY_DIR)
-    set(${out_var} "${TARGETS_BINARY_DIR}" PARENT_SCOPE)
   else()
     set(${out_var} "${PROJECT_BINARY_DIR}/Source" PARENT_SCOPE)
   endif()

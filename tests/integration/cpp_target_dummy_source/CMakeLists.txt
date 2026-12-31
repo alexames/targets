@@ -1,4 +1,4 @@
-# Configure-mode regression test for the placeholder translation unit cpp_target() injects.
+# Configure-mode regression test for the placeholder translation unit of the C++ rules.
 #
 # Every library these rules create is a compiled one, so a consumer sees the same usage
 # requirements however it reached the target. A library with nothing of its own to compile
@@ -19,10 +19,10 @@ project(TestCppTargetDummySource LANGUAGES CXX)
 list(APPEND CMAKE_MODULE_PATH "${CMAKE_CURRENT_LIST_DIR}/../../../cmake")
 include(Targets)
 
-# (1) Header-only library: HEADERS but no SOURCES -> STATIC carrying the placeholder TU.
+# (1) Header-only library: only public headers -> STATIC carrying the placeholder TU.
 cpp_library(
   TARGET HeaderOnlyLib
-  HEADERS header_only.h
+  SOURCES PUBLIC header_only.h
 )
 
 get_target_property(_ho_type HeaderOnlyLib TYPE)

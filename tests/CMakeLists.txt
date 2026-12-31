@@ -83,17 +83,7 @@ set_tests_properties(cpp_target_valid_visibility PROPERTIES
   PASS_REGULAR_EXPRESSION "VALID_OK"
   FAIL_REGULAR_EXPRESSION "valid:")
 
-# The banner message(DEPRECATION) prints. Matching the banner rather than the message text
-# is what proves a report is the kind -Werror=deprecated promotes to a configure error; the
-# text alone would match a STATUS message just as well. CMake 4.4 renamed it -- "CMake
-# Deprecation Warning at" became "CMake Warning (deprecated) at" when CMP0218 reworked
-# diagnostics -- so an expression carrying one spelling tests nothing on half the CMake
-# versions this project supports.
-set(_targets_deprecation_banner
-  "CMake[ \t]+(Deprecation[ \t]+Warning|Warning[ \t]+[(]deprecated[)])[ \t]+at")
-
-# SOURCES spelling. SOURCES takes either PUBLIC/PRIVATE groups or the deprecated
-# bare list, told apart by its first entry; anything between the two is rejected. Each
+# SOURCES of a library takes PUBLIC/PRIVATE groups, and rejects an entry ahead of them. Each
 # negative scenario halts with its own "was accepted" message if the call it makes goes
 # through, and the FAIL expression matches that -- a PASS expression alone makes CTest ignore
 # the exit code, so a diagnostic demoted from FATAL_ERROR to a warning would otherwise still
@@ -111,59 +101,6 @@ set_tests_properties(cpp_target_sources_mixed_spelling_rejected PROPERTIES
   FAIL_REGULAR_EXPRESSION "was[ \t\r\n]+accepted")
 
 add_test(
-  NAME cpp_target_sources_grouped_with_headers_rejected
-  COMMAND "${CMAKE_COMMAND}"
-    -DSCENARIO=sources_grouped_with_headers
-    -S "${CMAKE_CURRENT_LIST_DIR}/integration/cpp_target_arg_validation"
-    -B "${CMAKE_CURRENT_BINARY_DIR}/integration/cpp_target_arg_validation_grouped_headers"
-)
-set_tests_properties(cpp_target_sources_grouped_with_headers_rejected PROPERTIES
-  PASS_REGULAR_EXPRESSION "two[ \t\r\n]+spellings[ \t\r\n]+of[ \t\r\n]+the[ \t\r\n]+same"
-  FAIL_REGULAR_EXPRESSION "was[ \t\r\n]+accepted")
-
-# The deprecated spelling has to keep working unchanged, and has to say it is deprecated.
-# Both facts come from one scenario, read by two tests. Every assertion in that scenario
-# names it ("sources_legacy: ..."), which its own halt does not, so the FAIL expression
-# tells a tripped assertion from the halt the PASS expression is looking for.
-add_test(
-  NAME cpp_target_sources_legacy_configures
-  COMMAND "${CMAKE_COMMAND}"
-    -DSCENARIO=sources_legacy
-    -S "${CMAKE_CURRENT_LIST_DIR}/integration/cpp_target_arg_validation"
-    -B "${CMAKE_CURRENT_BINARY_DIR}/integration/cpp_target_arg_validation_sources_legacy"
-)
-set_tests_properties(cpp_target_sources_legacy_configures PROPERTIES
-  PASS_REGULAR_EXPRESSION "LEGACY_SOURCES_OK"
-  FAIL_REGULAR_EXPRESSION "sources_legacy:")
-
-add_test(
-  NAME cpp_target_sources_legacy_deprecated
-  COMMAND "${CMAKE_COMMAND}"
-    -DSCENARIO=sources_legacy
-    -S "${CMAKE_CURRENT_LIST_DIR}/integration/cpp_target_arg_validation"
-    -B "${CMAKE_CURRENT_BINARY_DIR}/integration/cpp_target_arg_validation_legacy_deprecated"
-)
-set_tests_properties(cpp_target_sources_legacy_deprecated PROPERTIES
-  PASS_REGULAR_EXPRESSION "${_targets_deprecation_banner}[^\n]*cpp_target[.]cmake"
-  FAIL_REGULAR_EXPRESSION "sources_legacy:")
-
-# How many reports a configure produces, which is the point of the once-per-configure guard
-# and is what a CTest regex cannot tell: a regex says a report appeared, not that a consumer
-# with hundreds of targets got one rather than hundreds. The script drives two configures of
-# a two-legacy-target scenario -- one plain, one with TARGETS_WARN_ALL_LEGACY_SOURCES=ON --
-# and counts the banners in each. Its assertions are all FATAL_ERROR, so the exit code
-# decides and no PASS expression may be attached.
-add_test(
-  NAME cpp_target_legacy_warning_volume
-  COMMAND "${CMAKE_COMMAND}"
-    "-DFIXTURE_DIR=${CMAKE_CURRENT_LIST_DIR}/integration/cpp_target_arg_validation"
-    "-DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/integration/cpp_target_legacy_warning_volume"
-    -P "${CMAKE_CURRENT_LIST_DIR}/integration/cpp_target_arg_validation/legacy_warning_volume.cmake"
-)
-
-# The grouped spelling reaches the same place and must not report itself deprecated, so the
-# deprecation banner joins the tripped-assertion phrase in the FAIL expression.
-add_test(
   NAME cpp_target_sources_grouped
   COMMAND "${CMAKE_COMMAND}"
     -DSCENARIO=sources_grouped
@@ -172,7 +109,7 @@ add_test(
 )
 set_tests_properties(cpp_target_sources_grouped PROPERTIES
   PASS_REGULAR_EXPRESSION "GROUPED_SOURCES_OK"
-  FAIL_REGULAR_EXPRESSION "sources_grouped:;${_targets_deprecation_banner}")
+  FAIL_REGULAR_EXPRESSION "sources_grouped:")
 
 
 # Source grouping robustness. A generated source/header in
@@ -216,8 +153,8 @@ if(CMAKE_GENERATOR MATCHES "Visual Studio")
   )
 endif()
 
-# The placeholder translation unit cpp_target() injects. A library with nothing
-# of its own to compile -- HEADERS but no SOURCES, or neither -- must be a STATIC library
+# The placeholder translation unit of the C++ rules. A library with nothing
+# of its own to compile -- only headers, or nothing -- must be a STATIC library
 # carrying the shipped dummy.cpp. A FATAL_ERROR in any assertion fails the test.
 add_test(
   NAME cpp_target_dummy_source
@@ -251,7 +188,7 @@ add_test(
 add_test(
   NAME cpp_target_msvc_flags_no_edit_continue
   COMMAND "${CMAKE_COMMAND}"
-    -DTARGETS_MSVC_EDIT_AND_CONTINUE=OFF
+    -DTARGETS_EDIT_AND_CONTINUE=OFF
     -S "${CMAKE_CURRENT_LIST_DIR}/integration/cpp_target_msvc_flags"
     -B "${CMAKE_CURRENT_BINARY_DIR}/integration/cpp_target_msvc_flags_no_edit_continue"
 )
@@ -1251,7 +1188,7 @@ add_test(
 # The scenarios that need CMP0141 NEW, where MSVC_DEBUG_INFORMATION_FORMAT is the route.
 # Registered only when the CMake running them knows that policy, since the fixture sets it
 # explicitly. Besides the property itself they pin the two ways the override stands down: a
-# format the project named for itself is kept, while TARGETS_MSVC_EDIT_AND_CONTINUE=OFF is
+# format the project named for itself is kept, while TARGETS_EDIT_AND_CONTINUE=OFF is
 # not an opt-out, having only ever governed /ZI.
 if(CMAKE_VERSION VERSION_GREATER_EQUAL 3.25)
   foreach(scenario property user_format)
@@ -1284,7 +1221,7 @@ if(CMAKE_VERSION VERSION_GREATER_EQUAL 3.25)
     COMMAND "${CMAKE_COMMAND}"
       -DSCENARIO=launcher_edit_and_continue_off
       -DDEBUG_FORMAT_POLICY=NEW
-      -DTARGETS_MSVC_EDIT_AND_CONTINUE=OFF
+      -DTARGETS_EDIT_AND_CONTINUE=OFF
       -S "${CMAKE_CURRENT_LIST_DIR}/integration/cpp_target_debug_format"
       -B "${CMAKE_CURRENT_BINARY_DIR}/integration/cpp_target_debug_format_edit_and_continue_off"
   )
@@ -1355,8 +1292,6 @@ foreach(_case
     "public_linkopts;PUBLIC_LINKOPTS_OK"
     "platform_public_file;PLATFORM_PUBLIC_FILE_OK"
     "platform_private_tu;PLATFORM_PRIVATE_TU_OK"
-    "legacy_headers;LEGACY_HEADERS_OK"
-    "platform_legacy_headers;PLATFORM_LEGACY_HEADERS_OK"
     "private_dependencies;PRIVATE_DEPENDENCIES_OK"
     "binary_nothing_public;BINARY_OK")
   list(GET _case 0 _scenario)
@@ -1384,12 +1319,6 @@ endfunction()
 
 add_visibility_test(accepted accepted VISIBILITY_OK)
 set_tests_properties(visibility_accepted PROPERTIES
-  FAIL_REGULAR_EXPRESSION "VISIBILITY_ASSERT;${_targets_deprecation_banner}")
-add_visibility_test(headers headers VISIBILITY_OK)
-set_tests_properties(visibility_headers PROPERTIES FAIL_REGULAR_EXPRESSION "VISIBILITY_ASSERT")
-add_visibility_test(headers_deprecated headers
-  "cpp_binary:[ \t\r\n]+'Headers'[ \t\r\n]+declares[ \t\r\n]+its[ \t\r\n]+files[ \t\r\n]+with[ \t\r\n]+HEADERS")
-set_tests_properties(visibility_headers_deprecated PROPERTIES
   FAIL_REGULAR_EXPRESSION "VISIBILITY_ASSERT")
 
 foreach(list SOURCES INCLUDES DEFINITIONS COMPILE_FEATURES COPTS LINKOPTS DEPENDENCIES
@@ -1403,9 +1332,8 @@ foreach(list SOURCES INCLUDES DEFINITIONS COMPILE_FEATURES COPTS LINKOPTS DEPEND
       set_tests_properties(visibility_${name} PROPERTIES FAIL_REGULAR_EXPRESSION "ACCEPTED")
     endforeach()
   endforeach()
-  # A library still takes SOURCES without a keyword, as a deprecated spelling, and what it
-  # precompiles is private by default.
-  if(NOT list MATCHES "^(SOURCES|PRECOMPILE_HEADERS)$")
+  # What a library precompiles is private by default.
+  if(NOT list STREQUAL "PRECOMPILE_HEADERS")
     add_visibility_test(cpp_library_${list} library
       "cpp_library:[ \t\r\n]+'Declared'[ \t\r\n]+lists[ \t\r\n]+${list}[ \t\r\n]+ahead[ \t\r\n]+of"
       -DLIST=${list})
@@ -1419,8 +1347,8 @@ add_visibility_test(interface interface "has[ \t\r\n]+'Dependency'[ \t\r\n]+afte
 set_tests_properties(visibility_interface PROPERTIES FAIL_REGULAR_EXPRESSION "ACCEPTED")
 
 foreach(mode ON OFF)
-  add_test(NAME package_roundtrip_legacy_${mode} COMMAND "${CMAKE_COMMAND}"
-    "-Dwork=${CMAKE_CURRENT_BINARY_DIR}/packages" "-Dlegacy=${mode}"
+  add_test(NAME package_roundtrip_exports_${mode} COMMAND "${CMAKE_COMMAND}"
+    "-Dwork=${CMAKE_CURRENT_BINARY_DIR}/packages" "-Dexports=${mode}"
     -P "${CMAKE_CURRENT_LIST_DIR}/integration/roadmap/run.cmake")
 endforeach()
 
@@ -1438,7 +1366,7 @@ foreach(scenario IN LISTS scenarios)
 endforeach()
 # Some settings have an effect on one system only. That is no reason for a warning elsewhere.
 add_test(NAME configure_order COMMAND "${CMAKE_COMMAND}" -Dscenario=order
-  -DTARGETS_MSVC_EDIT_AND_CONTINUE=OFF -DTARGETS_EDIT_AND_CONTINUE=OFF -DTARGETS_STAGE_RUNTIME_DLLS=OFF
+  -DTARGETS_EDIT_AND_CONTINUE=OFF -DTARGETS_STAGE_RUNTIME_DLLS=OFF
   -S "${CMAKE_CURRENT_LIST_DIR}/integration/configure"
   -B "${CMAKE_CURRENT_BINARY_DIR}/configure_order")
 set_tests_properties(configure_order PROPERTIES

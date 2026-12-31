@@ -44,8 +44,7 @@ cpp_library(
 - **Still CMake.** Rules make ordinary targets. vcpkg, `find_package()`, IDEs and the `target_*()`
   commands work with them.
 
-Targets is not at version 1.0 yet, so a new minor version can contain breaking changes. The
-[changelog](CHANGELOG.md) and the [migration guide](docs/MIGRATION.md) describe them.
+Targets is not at version 1.0 yet, so a new minor version can contain breaking changes.
 
 ## When to use it
 
@@ -342,7 +341,7 @@ All of this is also a [website](https://alexames.github.io/targets/) with a sear
 - [What the rules do for you](docs/FEATURES.md): checked inputs, caches, defaults, and how to change them
 - [Generating files](docs/GENERATED_FILES.md): `genrule()`, from a first script to shared results
 - [Writing your own rules](docs/CUSTOM_RULES.md): a rule like the one for FlatBuffers, step by step
-- [Migration](docs/MIGRATION.md): from plain CMake, from Bazel, and from older versions of Targets
+- [Migration](docs/MIGRATION.md): from plain CMake and from Bazel
 - [Examples](https://github.com/alexames/targets/tree/main/examples): a small project for each feature
 
 ## Contributing

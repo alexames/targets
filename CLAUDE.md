@@ -59,7 +59,7 @@ call.
   the checks, caches and defaults, and `docs/CUSTOM_RULES.md` has a complete rule that a test builds. Keep README, the
   guides, the skill in `skills/targets-cmake` and examples current. `tests/published` compares
   the signatures with the rules, checks links and calls, and builds the complete examples.
-- `mkdocs.yml` and `website/` make a website of README.md, CHANGELOG.md and `docs/`. List a new page under `nav`.
+- `mkdocs.yml` and `website/` make a website of README.md and `docs/`. List a new page under `nav`.
 - `CMakeLists.txt` installs the modules, tools, skills and docs. The overlay port
   in ports/targets uses that installation and vcpkg config fixup. Exercise both the
   direct install and the port with a consumer when changing the layout.
@@ -77,7 +77,7 @@ python -B -m unittest discover -s tools
 
 CI covers Windows (Visual Studio and Ninja), Linux, macOS, the minimum versions of CMake and
 Python, and real schema compilers and Google Test. Guard newer features. Preserve native CMake
-behavior and existing rule defaults.
+behavior.
 
 ## Conventions
 
@@ -97,7 +97,8 @@ behavior and existing rule defaults.
 - **Always quote paths** and use `IN LISTS` in `foreach` to tolerate empty elements.
 - **Validate inputs** with clear `FATAL_ERROR` messages naming the rule and argument.
 - **Version:** Keep cmake/TargetsVersion.cmake, both vcpkg manifests and the release
-  tag synchronized. Defer incompatible defaults to a separately reviewed release.
+  tag synchronized. Up to 1.0, change defaults and remove old names without a transition: the owner
+  is the only user. There is no changelog until then.
 
 ## When you add a new rule
 

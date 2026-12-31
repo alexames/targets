@@ -1,16 +1,8 @@
-# Configure-mode regression tests for cpp_target argument validation.
+# Configure-mode regression tests for the validation of arguments of the C++ rules.
 #
-# A list entry placed before the first PUBLIC/PRIVATE keyword of a library's
-# visibility-taking argument (INCLUDES/DEFINITIONS/DEPENDENCIES) would be silently dropped,
-# and an unknown or misspelled argument ignored outright; cpp_target rejects both with a
-# FATAL_ERROR.
-#
-# SOURCES is the one library list that also accepts values outside a PUBLIC/PRIVATE group,
-# because the bare list is the deprecated spelling it has to keep honoring. The two readings
-# are told apart by the first entry alone, so a list that opens bare and names an access
-# keyword later is neither. The scenarios below pin that rejection, the rejection of a call
-# that spells its public files both ways at once, and that each accepted spelling resolves
-# what it was given.
+# A list entry placed before the first PUBLIC/PRIVATE keyword of a library's visibility-taking
+# argument would be silently dropped, and an unknown or misspelled argument ignored outright. The
+# rules reject both with a FATAL_ERROR.
 #
 # Every scenario that turns on a visibility keyword declares a library, because this is the
 # library grammar. An executable takes plain lists, which
@@ -110,9 +102,7 @@ elseif(SCENARIO STREQUAL "valid")
   # VALID_OK to confirm the assertions above were reached and passed.
   message(FATAL_ERROR "VALID_OK: PUBLIC/PRIVATE visibility split verified")
 elseif(SCENARIO STREQUAL "sources_mixed")
-  # A SOURCES list that opens bare and then names PUBLIC belongs to neither spelling: read
-  # as a bare list the keyword becomes a file name, read as a grouped one the entries ahead
-  # of it are the pre-keyword entries the access check rejects.
+  # Nothing says who may include the entry ahead of the first keyword.
   cpp_library(
     TARGET MixedSourcesLib
     SOURCE_DIR "${CMAKE_CURRENT_BINARY_DIR}"
@@ -121,45 +111,7 @@ elseif(SCENARIO STREQUAL "sources_mixed")
       PUBLIC "${_hdr}"
   )
   message(FATAL_ERROR "sources_mixed: a half-grouped SOURCES list was accepted")
-elseif(SCENARIO STREQUAL "sources_grouped_with_headers")
-  # Grouped SOURCES and HEADERS are two spellings of the same public file list, and nothing
-  # in the call says which one the author meant to keep.
-  cpp_library(
-    TARGET GroupedAndHeadersLib
-    SOURCE_DIR "${CMAKE_CURRENT_BINARY_DIR}"
-    SOURCES
-      PRIVATE "${_src}"
-    HEADERS "${_hdr}"
-  )
-  message(FATAL_ERROR
-    "sources_grouped_with_headers: both spellings in one call were accepted")
-elseif(SCENARIO STREQUAL "sources_legacy")
-  # The deprecated spelling must keep resolving both lists exactly as it did.
-  cpp_library(
-    TARGET LegacySourcesLib
-    SOURCE_DIR "${CMAKE_CURRENT_BINARY_DIR}"
-    SOURCES "${_src}"
-    HEADERS "${_hdr}"
-  )
-  assert_target_files(LegacySourcesLib "sources_legacy" "${_src}" "${_hdr}")
-  message(FATAL_ERROR "LEGACY_SOURCES_OK: the bare spelling still resolves both lists")
-elseif(SCENARIO STREQUAL "legacy_volume")
-  # Two targets on the deprecated spelling, so legacy_warning_volume.cmake can count how
-  # many reports one configure produces. Nothing here asserts that count -- a configure
-  # cannot see its own diagnostics -- so this scenario only has to reach its halt.
-  cpp_library(
-    TARGET LegacyVolumeLibOne
-    SOURCE_DIR "${CMAKE_CURRENT_BINARY_DIR}"
-    SOURCES "${_src}"
-  )
-  cpp_library(
-    TARGET LegacyVolumeLibTwo
-    SOURCE_DIR "${CMAKE_CURRENT_BINARY_DIR}"
-    SOURCES "${_src}"
-  )
-  message(FATAL_ERROR "LEGACY_VOLUME_OK: two targets used the deprecated spelling")
 elseif(SCENARIO STREQUAL "sources_grouped")
-  # The grouped spelling must reach the same place, and must not report itself deprecated.
   # A source file is as legal under PUBLIC as a header is: a template implementation that
   # consumers include belongs there.
   cpp_library(

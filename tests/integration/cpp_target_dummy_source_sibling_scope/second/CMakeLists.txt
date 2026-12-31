@@ -5,7 +5,7 @@ include(Targets)
 
 cpp_library(
   TARGET SecondHeaderOnlyLib
-  HEADERS second.h
+  SOURCES PUBLIC second.h
 )
 
 get_target_property(_sources SecondHeaderOnlyLib SOURCES)

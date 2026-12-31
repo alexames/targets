@@ -37,7 +37,7 @@ file(WRITE "${source}/CMakeLists.txt" "${prelude}add_subdirectory(embedded)\ntar
 file(WRITE "${source}/Source/One/CMakeLists.txt" "message(STATUS \"found One\")\n")
 file(WRITE "${source}/more/Two/CMakeLists.txt" "message(STATUS \"found Two\")\n")
 
-# What version 0.15 left behind, a skill of the project, and a list that leads out of the folder.
+# What an earlier version left behind, a skill of the project, and a list that leads out of the folder.
 set(claude "${source}/.claude/skills")
 set(old targets-author/SKILL.md targets-author/references/a.md targets-audit/SKILL.md targets-model.md)
 foreach(path ${old} targets-audit/notes.txt mine/SKILL.md ../../../outside/a.txt)
@@ -93,12 +93,11 @@ if(UNIX)
   endforeach()
 endif()
 
-# Another folder, and the function of version 0.15, which writes to the build directory.
+# Another folder.
 file(WRITE "${source}/CMakeLists.txt"
-  "${prelude}targets_deploy_skills(DESTINATION tools/skills)\ntargets_deploy_claude_skills()\n")
+  "${prelude}targets_deploy_skills(DESTINATION tools/skills)\n")
 configure()
 expect("${source}/tools/skills" ${all})
-expect("${work}/build/.claude/skills" ${all})
 
 # There is no source directory before project().
 file(WRITE "${source}/CMakeLists.txt" "cmake_minimum_required(VERSION 3.20)\n

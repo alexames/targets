@@ -41,31 +41,6 @@ function(_targets_at_end_of_project command)
   _targets_at_end_of("${PROJECT_BINARY_DIR}" ${command} ${ARGN})
 endfunction()
 
-# Remove the config that version 0.15 of Targets has left in the build directory. It would pass for
-# one that the project makes itself.
-function(_targets_remove_former_config file)
-  if(PROJECT_BINARY_DIR STREQUAL PROJECT_SOURCE_DIR)
-    return()
-  endif()
-  # INSTALL and EXPORT made it from the first of these, and targets_package() from the second. Each has
-  # only these commands. A project can have a template of its own with the first name.
-  set(former_commands "if|add_library|add_executable|endif|check_required_components|include[(]\"[$]")
-  foreach(template "${file}.cmake.in" "${file}.in")
-    set(commands "${former_commands}")
-    string(APPEND former_commands "|include|find_dependency")
-    if(EXISTS "${template}" AND EXISTS "${file}.cmake")
-      file(READ "${template}" former)
-      string(REPLACE "@PACKAGE_INIT@" "" former "${former}")
-      file(READ "${file}.cmake" text)
-      string(FIND "${text}" "${former}" start)
-      string(REGEX REPLACE "\n *(${commands})[^\n]*" "" rest "${former}")
-      if("${rest}" MATCHES "^\n*$" AND NOT start EQUAL -1)
-        file(REMOVE "${template}" "${file}.cmake" "${file}Version.cmake")
-      endif()
-    endif()
-  endforeach()
-endfunction()
-
 # Make item part of what find_package(package) loads. install(TARGETS) has put it into the export
 # set already. The config follows at the end of the project.
 function(_targets_export item set)
@@ -84,7 +59,6 @@ function(_targets_export item set)
     set_property(GLOBAL PROPERTY "${config}_PROJECT_VERSION" "${PROJECT_VERSION}")
     set_property(GLOBAL PROPERTY "${config}_FOLDER" "${folder}")
     set(file "${PROJECT_BINARY_DIR}/${package}Config")
-    _targets_remove_former_config("${file}")
     install(FILES "${file}.cmake" DESTINATION "${folder}" COMPONENT "${dev}")
     install(FILES "${file}Version.cmake" DESTINATION "${folder}" COMPONENT "${dev}" OPTIONAL)
     _targets_at_end_of_project(_targets_write_version "${package}")
@@ -132,47 +106,26 @@ function(_targets_export_name out item)
   set(${out} "${name}" PARENT_SCOPE)
 endfunction()
 
-# Report commands that keep other names of the libraries in ARGN working: the one that a library
-# has in the project if EXPORT_NAME is another, and the names that earlier versions gave to those
-# with INSTALL. Up to 0.12, every target of a set had the namespace of the first one. Up to 0.15,
-# EXPORT_NAME replaced only the last part of the name.
+# Report commands that give the libraries in ARGN the name that they have in the project as well, if
+# EXPORT_NAME is another.
 function(_targets_other_names out)
   set(text "")
   foreach(item IN LISTS ARGN)
     _targets_export_name(name "${item}")
     _targets_property(alias TARGET "${item}" PROPERTY TARGETS_ALIAS)
-    string(REGEX REPLACE "::[^:]+$" "" namespace "${alias}")
     _targets_name_in_project(label "${alias}")
-    _targets_property(set TARGET "${item}" PROPERTY TARGETS_EXPORT_SET)
-    set(others "")
-    if(alias AND NOT label STREQUAL name)
-      set(others "${package}::${label}")
-      if(set)
-        list(APPEND others "${namespace}::${name}")
-      endif()
+    if(NOT alias OR label STREQUAL name)
+      continue()
     endif()
-    if(set AND "${first_${set}}" STREQUAL "")
-      set("first_${set}" "${namespace}")
-    elseif(set AND NOT "${first_${set}}" STREQUAL namespace)
-      set(former "${name}")
-      if(label STREQUAL name)
-        set(former "${item}")  # The project has not set EXPORT_NAME.
-      endif()
-      list(APPEND others "${first_${set}}::${former}")
-    endif()
-    list(REMOVE_DUPLICATES others)
     get_target_property(kind "${item}" TYPE)
     set(command add_library)
     if(kind STREQUAL "EXECUTABLE")
       set(command add_executable)
     endif()
-    foreach(other IN LISTS others)
-      if(NOT other STREQUAL "${package}::${name}")
-        # Older versions of CMake have no aliases for what a package provides.
-        string(APPEND text "if(NOT TARGET ${other} AND NOT CMAKE_VERSION VERSION_LESS 3.18)\n"
-          "  ${command}(${other} ALIAS ${package}::${name})\nendif()\n")
-      endif()
-    endforeach()
+    # Older versions of CMake have no aliases for what a package provides.
+    string(APPEND text
+      "if(NOT TARGET ${package}::${label} AND NOT CMAKE_VERSION VERSION_LESS 3.18)\n"
+      "  ${command}(${package}::${label} ALIAS ${package}::${name})\nendif()\n")
   endforeach()
   set(${out} "${text}" PARENT_SCOPE)
 endfunction()

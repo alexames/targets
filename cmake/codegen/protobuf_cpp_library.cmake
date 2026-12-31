@@ -28,7 +28,7 @@ define_property(TARGET PROPERTY PROTOBUF_IMPORT_DIRS
 #                   protoc's primary -I. Default: CMAKE_CURRENT_LIST_DIR.
 #   IMPORT_DIRS: Additional directories added to protoc's -I search path, for schemas that no
 #                library of this project declares.
-#   NAMESPACE_ROOT: Root for the namespace alias / IDE folder, as in cpp_target().
+#   NAMESPACE_ROOT: Root for the namespace alias / IDE folder, as in cpp_library().
 #   DEPENDENCIES: Other proto library targets this one links and imports from. Linked PUBLIC.
 #   FLAGS: Additional flags passed through to protoc (added to the ones this rule builds).
 #

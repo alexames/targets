@@ -227,13 +227,7 @@ function(cpp_test)
 
   # Parse the keywords of a test together with those that every rule has. LABELS and ARGS would
   # otherwise take in a keyword behind them.
-  set(test_options ALLOW_NO_TESTS)
-  set(test_values SIZE TIMEOUT)
-  if(NOT TARGETS_LEGACY_KEYWORDS)
-    list(APPEND test_options NO_MAIN)
-    list(APPEND test_values FRAMEWORK)
-  endif()
-  _targets_parse_cpp_rule(0 EXECUTABLE "${test_options}" "${test_values}" "LABELS;ARGS")
+  _targets_parse_cpp_rule(0 EXECUTABLE "ALLOW_NO_TESTS;NO_MAIN" "SIZE;TIMEOUT;FRAMEWORK" "LABELS;ARGS")
 
   # CMake reads whether testing is enabled at the end of the directory. A project that another one
   # embeds leaves that to its parent.

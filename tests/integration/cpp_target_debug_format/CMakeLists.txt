@@ -77,7 +77,7 @@ file(WRITE "${source}" "int dbgfmt_symbol() { return 0; }\n")
 cpp_library(
   TARGET DebugFormatLib
   SOURCE_DIR "${CMAKE_CURRENT_BINARY_DIR}"
-  SOURCES "${source}"
+  SOURCES PRIVATE "${source}"
 )
 
 get_target_property(options DebugFormatLib COMPILE_OPTIONS)
@@ -101,7 +101,7 @@ if(SCENARIO MATCHES "lto")
   cpp_library(
     TARGET DebugFormatLtoLib
     SOURCE_DIR "${CMAKE_CURRENT_BINARY_DIR}"
-    SOURCES "${source}"
+    SOURCES PRIVATE "${source}"
     LTO
   )
   get_target_property(lto_options DebugFormatLtoLib COMPILE_OPTIONS)

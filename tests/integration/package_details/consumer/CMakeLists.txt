@@ -13,10 +13,9 @@ if(NOT Alone_only)
   find_package(Parts 1.0 CONFIG REQUIRED)
 endif()
 find_package(Names 1.0 CONFIG REQUIRED)
-# The names of today, of 0.15 and of 0.12
-foreach(name Names::core::Core Names::Extra Names::core::Extra Names::core::CoreExtra
-    Names::audio::mixer::Mixer Names::core::Mixer
-    Names::effects Names::audio::mixer::effects Names::audio::mixer::Effects Names::core::effects)
+# The names of the package, and those that the project uses
+foreach(name Names::core::Core Names::Extra Names::core::CoreExtra Names::audio::mixer::Mixer
+    Names::effects Names::audio::mixer::Effects)
   if(NOT TARGET ${name})
     message(SEND_ERROR "The package Names has no ${name}")
   endif()
@@ -45,7 +44,7 @@ endif()
 set(CMAKE_SIZEOF_VOID_P "${bytes}")
 add_executable(Use main.cpp)
 target_link_libraries(Use PRIVATE Headers::Plain Headers::Varying First::Alone Second::Above
-  Needs::Needy Parts::Common Parts::Lonely Names::core::effects Embedding::Listed Guessing::Guessed
+  Needs::Needy Parts::Common Parts::Lonely Names::effects Embedding::Listed Guessing::Guessed
   Own::Own Own::own::Inner Own::Native Headers::Moved Middle::Middle Finding::Renamed Finding::Wide
   Later::Spread Listing::Listing Nested::Nested Modular::Modular)
 if(CMAKE_VERSION VERSION_GREATER_EQUAL 3.21)

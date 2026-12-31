@@ -182,34 +182,6 @@ elseif(SCENARIO STREQUAL "platform_private_tu")
   endif()
   message(FATAL_ERROR "PLATFORM_PRIVATE_TU_OK")
 
-elseif(SCENARIO STREQUAL "legacy_headers")
-  # The deprecated spelling: every HEADERS entry is public, so it is an interface.
-  cpp_library(
-    TARGET LegacyHeadersOnly
-    HEADER_DIR "${_public_dir}"
-    HEADERS
-      "pub.hpp"
-  )
-  if(NOT TARGET LegacyHeadersOnly)
-    message(FATAL_ERROR "LegacyHeadersOnly was not created")
-  endif()
-  message(FATAL_ERROR "LEGACY_HEADERS_OK")
-
-elseif(SCENARIO STREQUAL "platform_legacy_headers")
-  # The deprecated spelling behind a sentinel for another platform. Platform filtering empties
-  # the list here, so only the raw declaration shows that an interface was declared at all.
-  cpp_library(
-    TARGET PlatformLegacyHeaders
-    HEADER_DIR "${_public_dir}"
-    HEADERS
-      LINUX
-        "pub.hpp"
-  )
-  if(NOT TARGET PlatformLegacyHeaders)
-    message(FATAL_ERROR "PlatformLegacyHeaders was not created")
-  endif()
-  message(FATAL_ERROR "PLATFORM_LEGACY_HEADERS_OK")
-
 elseif(SCENARIO STREQUAL "private_dependencies")
   # A private dependency reaches the consumer's link line as a LINK_ONLY usage requirement, so
   # a library that only forwards one is not inert.

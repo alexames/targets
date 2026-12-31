@@ -1108,17 +1108,17 @@ class Shared(Base):
         self.run_cached()
         others = [self.cache / name for name in ("ccache", "a" * 64, "0" * 63, "b" * 65)]
         interrupted = self.cache / ("c" * 64 + ".123")
-        former = self.cache / ("d" * 64)
+        finished = self.cache / ("d" * 64)
         month_ago = time.time() - 31 * run_generator.DAY
-        for folder in (*others, interrupted, former):
-            self.write(folder / ("complete" if folder == former else "file"), "")
+        for folder in (*others, interrupted, finished):
+            self.write(folder / ("manifest" if folder == finished else "file"), "")
             os.utime(folder, (month_ago, month_ago))
         os.utime(self.cache / "tidied", (month_ago, month_ago))
         self.input.write_text("2")
         self.run_cached()
         self.assertEqual([path.name for path in others if not path.exists()], [])
         self.assertFalse(interrupted.exists())
-        self.assertFalse(former.exists())
+        self.assertFalse(finished.exists())
 
     def test_cache_that_cannot_be_written(self):
         self.write(self.root / "file", "")

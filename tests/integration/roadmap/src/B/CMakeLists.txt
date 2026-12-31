@@ -1,5 +1,5 @@
 set(flags "")
-if(legacy)
+if(exports)
   set(flags EXPORT BaseTargets)
 endif()
 file(WRITE "${PROJECT_BINARY_DIR}/second.cpp" "int second(){return 2;}\n")

@@ -49,7 +49,7 @@ file(WRITE "${_src}" "int scanlib_symbol() { return 0; }\n")
 cpp_library(
   TARGET ScanLib
   SOURCE_DIR "${CMAKE_CURRENT_BINARY_DIR}"
-  SOURCES "${_src}"
+  SOURCES PRIVATE "${_src}"
 )
 
 set(_main "${CMAKE_CURRENT_BINARY_DIR}/scanapp.cpp")

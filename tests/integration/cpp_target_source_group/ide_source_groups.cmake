@@ -1,4 +1,4 @@
-# Read back the IDE source groups cpp_target() assigns. source_group() sets no property a
+# Read back the IDE source groups that the C++ rules assign. source_group() sets no property a
 # configure-time assertion can read, so the only place its result surfaces is the
 # .vcxproj.filters file a Visual Studio generator writes -- which is why this runs the
 # configure itself instead of being a scenario of the fixture.

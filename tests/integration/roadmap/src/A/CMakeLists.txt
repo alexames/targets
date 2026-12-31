@@ -2,7 +2,7 @@ file(WRITE "${PROJECT_BINARY_DIR}/include/first.h" "int first();\n")
 file(WRITE "${PROJECT_BINARY_DIR}/include/secret.txt" "not public")
 file(WRITE "${PROJECT_BINARY_DIR}/first.cpp" "int first(){return 42;}\n")
 set(flags "")
-if(legacy)
+if(exports)
   set(flags EXPORT BaseTargets)
 endif()
 # A header outside HEADER_DIR keeps every name that INCLUDES PUBLIC gives it.

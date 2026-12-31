@@ -2,7 +2,6 @@
 project(Own VERSION 1.0 LANGUAGES CXX)
 include(CMakePackageConfigHelpers)
 add_library(odd::odd INTERFACE IMPORTED)
-# This looks almost like what version 0.15 of Targets left in the same place.
 file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/OwnConfig.cmake.in" "@PACKAGE_INIT@
 include(CMakeFindDependencyMacro)
 add_library(odd::odd INTERFACE IMPORTED)

@@ -130,9 +130,6 @@ expect("short" "${root}/short" ${basic})
 foreach(file EngineConfig EngineConfigVersion EngineTargets EngineTargets-release)
   file(READ "${root}/simple/lib/cmake/Engine/${file}.cmake" one)
   file(READ "${root}/short/lib/cmake/Engine/${file}.cmake" other)
-  # INSTALL keeps the names of an older version, too.
-  string(REGEX REPLACE "if[(]NOT TARGET [^\n]+\n  add_library[(][^\n]+ ALIAS [^\n]+\nendif[(][)]\n" ""
-    other "${other}")
   if(NOT one STREQUAL other)
     message(FATAL_ERROR "${file}.cmake differs:\n${one}\n${other}")
   endif()

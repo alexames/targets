@@ -8,7 +8,7 @@
 #
 # On non-MSVC toolchains (the Linux/macOS CI legs) the MSVC block is skipped, so the test
 # asserts none of the flags are present. The edit-and-continue opt-out is covered by a
-# second CTest entry that configures this project with -DTARGETS_MSVC_EDIT_AND_CONTINUE=OFF.
+# second CTest entry that configures this project with -DTARGETS_EDIT_AND_CONTINUE=OFF.
 
 cmake_minimum_required(VERSION 3.20)
 project(TestCppTargetMsvcFlags LANGUAGES CXX)
@@ -30,7 +30,7 @@ file(WRITE "${_src}" "int flaglib_symbol() { return 0; }\n")
 cpp_library(
   TARGET FlagLib
   SOURCE_DIR "${CMAKE_CURRENT_BINARY_DIR}"
-  SOURCES "${_src}"
+  SOURCES PRIVATE "${_src}"
 )
 
 # An executable exercises the /SAFESEH:NO path, which applies only to linked images

@@ -16,7 +16,6 @@ nav:
   - Generating files: GENERATED_FILES.md
   - Writing your own rules: CUSTOM_RULES.md
   - Migration: MIGRATION.md
-  - Changelog: CHANGELOG.md
 
 theme:
   name: material

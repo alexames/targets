@@ -35,7 +35,7 @@ if(SCENARIO STREQUAL "export_header")
     TARGET ExportHeaderLib
     SHARED
     SOURCE_DIR "${CMAKE_CURRENT_BINARY_DIR}"
-    SOURCES "${_src}"
+    SOURCES PRIVATE "${_src}"
     EXPORT_HEADER
   )
   get_target_property(_vis ExportHeaderLib CXX_VISIBILITY_PRESET)
@@ -57,7 +57,7 @@ elseif(SCENARIO STREQUAL "export_all_symbols")
     TARGET ExportAllLib
     SHARED
     SOURCE_DIR "${CMAKE_CURRENT_BINARY_DIR}"
-    SOURCES "${_src}"
+    SOURCES PRIVATE "${_src}"
     WINDOWS_EXPORT_ALL_SYMBOLS
   )
   get_target_property(_all ExportAllLib WINDOWS_EXPORT_ALL_SYMBOLS)
@@ -71,7 +71,7 @@ elseif(SCENARIO STREQUAL "conflict")
     TARGET ConflictLib
     SHARED
     SOURCE_DIR "${CMAKE_CURRENT_BINARY_DIR}"
-    SOURCES "${_src}"
+    SOURCES PRIVATE "${_src}"
     EXPORT_HEADER
     WINDOWS_EXPORT_ALL_SYMBOLS
   )

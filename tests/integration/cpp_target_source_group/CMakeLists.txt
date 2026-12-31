@@ -1,4 +1,4 @@
-# Configure-mode regression tests for cpp_target()'s file grouping.
+# Configure-mode regression tests for the file grouping of the C++ rules.
 #
 # source_group(TREE <root> FILES <files>) reports an error for any file that is not
 # located under <root>. cpp_target passed every source and header through it, so a
@@ -33,14 +33,13 @@ if(SCENARIO STREQUAL "out_of_root")
 
   # SOURCE_DIR/HEADER_DIR default to this list dir (and its Include/ subdir), so in_tree.*
   # are under the roots while the generated files are not. A clean configure proves the
-  # out-of-root files skipped source_group(TREE ...) instead of failing it. The deprecated
-  # spelling is deliberate here: it keeps a call in the suite that still uses it.
+  # out-of-root files skipped source_group(TREE ...) instead of failing it.
   cpp_library(
     TARGET SourceGroupLib
-    SOURCES
+    SOURCES PRIVATE
       in_tree.cpp
       "${generated_source}"
-    HEADERS
+    PUBLIC
       in_tree.h
       "${generated_header}"
   )

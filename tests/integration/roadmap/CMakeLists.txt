@@ -25,7 +25,7 @@ if(NOT EXISTS "${data}")
 endif()
 targets_resources(TARGET Runner FILES "${data}" DESTINATION data)
 file(GENERATE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/runner-$<CONFIG>" CONTENT "$<TARGET_FILE_DIR:Runner>")
-if(legacy)
+if(exports)
   cpp_library(TARGET Third SOURCES PUBLIC first.h HEADER_DIR "${CMAKE_CURRENT_BINARY_DIR}/include" EXPORT MoreTargets)
 else()
   find_package(Threads REQUIRED)
@@ -50,7 +50,7 @@ cpp_library(TARGET Objects OBJECT SOURCES PRIVATE "${PROJECT_BINARY_DIR}/second.
 cpp_test(TARGET Simple FRAMEWORK none SOURCES "${PROJECT_BINARY_DIR}/main.cpp"
   WORKING_DIRECTORY "$<TARGET_FILE_DIR:Runner>" LABELS simple)
 targets_test(NAME script COMMAND "${CMAKE_COMMAND}" -E true TIMEOUT 10 RESOURCE_LOCK script)
-targets_codegen(TARGET CopyFile TOOL "${CMAKE_COMMAND}" INPUTS "${data}" OUTPUTS copied.txt
+genrule(TARGET CopyFile TOOL "${CMAKE_COMMAND}" INPUTS "${data}" OUTPUTS copied.txt
   ARGUMENTS -E copy_if_different "${data}" copied.txt)
 add_dependencies(Runner CopyFile)
 targets_validate(NO_CYCLES NO_TEST_DEPENDENCIES NO_UNRESOLVED_DEPENDENCIES NO_ABSOLUTE_INSTALL_PATHS)
@@ -60,13 +60,3 @@ string(JSON rule GET "${json}" Simple TARGETS_RULE 0)
 if(NOT rule STREQUAL "TEST")
   message(FATAL_ERROR "missing test metadata")
 endif()
-
-# Values coinciding with new keywords can still be passed in unchanged lists.
-set(TARGETS_LEGACY_KEYWORDS ON)
-cpp_library(TARGET OldApi SOURCES PRIVATE "${PROJECT_BINARY_DIR}/second.cpp"
-  DEFINITIONS PRIVATE OBJECT COMPILE_FEATURES NO_LTO)
-get_target_property(defs OldApi COMPILE_DEFINITIONS)
-if(NOT defs STREQUAL "OBJECT;COMPILE_FEATURES;NO_LTO")
-  message(FATAL_ERROR "Legacy keyword values changed: ${defs}")
-endif()
-unset(TARGETS_LEGACY_KEYWORDS)
