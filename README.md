@@ -270,6 +270,8 @@ Copilot, Cursor and others read. Install it in one of these ways:
 
 ## Documentation
 
+All of this is also a [website](https://alexames.github.io/targets/) with a search.
+
 - [API reference](docs/API.md): every rule with its arguments, and the
   [requirements](docs/API.md#requirements)
 - [What the rules do for you](docs/FEATURES.md): hermetic builds, caches, defaults, and how to change them

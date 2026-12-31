@@ -12,6 +12,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - [What the rules do for you](docs/FEATURES.md) explains hermetic builds, the caches and the defaults.
 - [Writing your own rules](docs/CUSTOM_RULES.md) builds a rule like `flatbuffer_cpp_library` step by step. The
   reference has an example for every rule.
+- A [website](https://alexames.github.io/targets/) with the documentation.
 
 ## [0.16.1] - 2026-12-29
 

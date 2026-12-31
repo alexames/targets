@@ -59,6 +59,7 @@ call.
   the checks, caches and defaults, and `docs/CUSTOM_RULES.md` has a complete rule that a test builds. Keep README, the
   guides, the skill in `skills/targets-cmake` and examples current. `tests/published` compares
   the signatures with the rules, checks links and calls, and builds the complete examples.
+- `mkdocs.yml` and `website/` make a website of README.md, CHANGELOG.md and `docs/`. List a new page under `nav`.
 - `CMakeLists.txt` installs the modules, tools, skills and docs. The overlay port
   in ports/targets uses that installation and vcpkg config fixup. Exercise both the
   direct install and the port with a consumer when changing the layout.

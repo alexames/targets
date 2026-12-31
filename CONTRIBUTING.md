@@ -18,6 +18,7 @@ nothing to compile.
 | `tools/` | Python scripts that run during a build, others for maintenance, and their tests |
 | `docs/` | The reference and the guides |
 | `skills/` | The skill for coding agents |
+| `mkdocs.yml`, `website/` | What makes the website out of the README and `docs/` |
 | `examples/` | A small project for each feature |
 | `tests/` | The test suite |
 | `ports/targets/` | The port for vcpkg |
@@ -57,6 +58,13 @@ python -B -m unittest discover -s tools
 - The documentation is tested as well: links, signatures and examples. The complete examples are
   built. They begin with a comment that names their file. What the text does not show is in
   `tests/published`.
+
+The website shows the same files. A push to `main` publishes it. To look at it before that:
+
+```sh
+pip install -r website/requirements.txt
+mkdocs serve --strict
+```
 
 CI runs all of this on Linux, macOS and Windows, there with Visual Studio and with Ninja, and with
 the oldest CMake and Python that Targets supports. One job replaces the stand-ins with real schema
