@@ -74,7 +74,7 @@ of its own, because it would otherwise replace the real one everywhere.
 
 [Declared build inputs](API.md#declared-build-inputs) has the exact rules, such as what counts for
 packages and for libraries that no rule made. `cmake --build build --target targets_audit` checks the
-whole project at once.
+whole project at once, and lists dependencies that no include needs.
 
 ### Tools see only their inputs
 
