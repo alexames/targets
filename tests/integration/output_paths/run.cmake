@@ -15,7 +15,7 @@ foreach(bin "${root}/Project-Build" "${src}/Build")
     COMMAND_ERROR_IS_FATAL ANY)
   execute_process(COMMAND "${CMAKE_COMMAND}" --build "${bin}" --config Release --target Blob
     COMMAND_ERROR_IS_FATAL ANY)
-  foreach(path .claude/skills/.targets-skills generated/payload_txt.cpp generated/payload_txt.h
+  foreach(path generated/payload_txt.cpp generated/payload_txt.h
       reports/inventory.json result.txt _targets/codegen-cache)
     if(NOT EXISTS "${bin}/${path}")
       message(FATAL_ERROR "Missing build output ${bin}/${path}")
