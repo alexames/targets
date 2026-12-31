@@ -26,7 +26,8 @@ add_subdirectory(greeter)
 # executable automatically, so running it from the build tree just works.
 cpp_binary(
     TARGET GreeterApp
-    SOURCES app/main.cpp
+    SOURCES
+        app/main.cpp
     DEPENDENCIES
         Greeter
     CXX_STANDARD 17

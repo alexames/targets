@@ -108,6 +108,25 @@ function(_targets_discover_gtest target folder)
   cmake_language(EVAL CODE "gtest_discover_tests([==[${target}]==] TEST_LIST [==[${target}_TESTS]==]
     WORKING_DIRECTORY [==[${folder}]==]${arguments})")
 
+  # With PRE_TEST, ctest itself writes the list of tests when it starts, before any RESOURCE_LOCK
+  # counts. Two that start at the same time would write it together, and register tests twice.
+  if("${CMAKE_GTEST_DISCOVER_TESTS_DISCOVERY_MODE}" STREQUAL "PRE_TEST"
+      OR arguments MATCHES "^ DISCOVERY_MODE PRE_TEST")
+    _targets_property(files DIRECTORY PROPERTY TEST_INCLUDE_FILES)
+    list(POP_BACK files file)
+    set(base "${CMAKE_CURRENT_BINARY_DIR}/${target}_discovery")
+    # Without a lock, such as in a folder that is read-only, this works as it does in CMake.
+    _targets_write_if_different("${base}.cmake"
+      "file(LOCK [==[${base}.lock]==] RESULT_VARIABLE _targets_locked)
+include([==[${file}]==])
+if(_targets_locked EQUAL 0)
+  file(LOCK [==[${base}.lock]==] RELEASE)
+endif()
+")
+    set_property(DIRECTORY PROPERTY TEST_INCLUDE_FILES ${files} "${base}.cmake")
+    return()
+  endif()
+
   # Up to CMake 4.4, every build writes the same list of tests, whatever its configuration is, so
   # that ctest -C Debug runs the program that was built last. Give each configuration its list. With
   # CMAKE_CROSS_CONFIGS, several write it at the same time, which leaves nothing to rely on.

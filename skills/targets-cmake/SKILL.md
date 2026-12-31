@@ -34,11 +34,15 @@ cpp_library(
         PRIVATE
             mixer.cpp
             detail/ring_buffer.h
-            WINDOWS wasapi.cpp
-            DEFAULT silence.cpp
+            WINDOWS
+                wasapi.cpp
+            DEFAULT
+                silence.cpp
     DEPENDENCIES
-        PUBLIC  Engine::Formats::Formats
-        PRIVATE fmt::fmt
+        PUBLIC
+            Engine::Formats::Formats
+        PRIVATE
+            fmt::fmt
 )
 ```
 
@@ -67,9 +71,14 @@ of each public class and function.
 # Source/Player/CMakeLists.txt
 cpp_binary(
     TARGET Player
-    SOURCES main.cpp options.h options.cpp
-    DEPENDENCIES Engine::Audio::Mixer
-    DATA playlist.txt
+    SOURCES
+        main.cpp
+        options.h
+        options.cpp
+    DEPENDENCIES
+        Engine::Audio::Mixer
+    DATA
+        playlist.txt
 )
 ```
 
@@ -77,11 +86,15 @@ cpp_binary(
 # Source/Audio/CMakeLists.txt
 cpp_test(
     TARGET MixerTest
-    SOURCES mixer_test.cpp
-    DEPENDENCIES Mixer
-    DATA test_sounds
+    SOURCES
+        mixer_test.cpp
+    DEPENDENCIES
+        Mixer
+    DATA
+        test_sounds
     SIZE small
-    LABELS audio
+    LABELS
+        audio
 )
 ```
 

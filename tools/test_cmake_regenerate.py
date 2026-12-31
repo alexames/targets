@@ -172,7 +172,7 @@ class TestTargetRegistry(unittest.TestCase):
 
     def test_register_targets(self):
         """Should find targets by header, by label and by plain name."""
-        registry = TargetRegistry(namespace="Composer")
+        registry = TargetRegistry(namespace="Engine")
         core = library("CoreLib", "Core", ["Core/api.h", "Core/impl.h"])
         utils = library("UtilsLib", "Utils", ["Utils/helpers.h"])
         tool = library("mytool", "Tools", ["util.h"], CppBinary)
@@ -183,13 +183,13 @@ class TestTargetRegistry(unittest.TestCase):
         self.assertEqual({header: targets for header, targets in registry.by_header.items()},
                          {"Core/api.h": [core], "Core/impl.h": [core],
                           "Utils/helpers.h": [utils], "util.h": [tool]})
-        self.assertEqual(registry.meaning("Composer::Core::CoreLib"), [core])
+        self.assertEqual(registry.meaning("Engine::Core::CoreLib"), [core])
         self.assertEqual(registry.meaning("UtilsLib"), [utils])
-        self.assertEqual(registry.meaning("Composer::Core::UtilsLib"), [])
+        self.assertEqual(registry.meaning("Engine::Core::UtilsLib"), [])
 
     def test_register_flatbuffer_target(self):
         """Should register both the schema and the header of a schema library."""
-        registry = TargetRegistry(namespace="Composer")
+        registry = TargetRegistry(namespace="Engine")
         target = FlatbuffersCppTarget(cmake_lists_path="Schemas", target="MySchema",
                                       schemas=["types.fbs", "game/map.fbs"], dependencies=[])
         self.assertEqual(registry.get_headers(target), [
@@ -202,7 +202,7 @@ class TestTargetRegistry(unittest.TestCase):
 
     def test_registers_headers_as_parsed(self):
         """A header is unquoted where it is parsed, and never again. A variable stays as it is."""
-        registry = TargetRegistry(namespace="Composer")
+        registry = TargetRegistry(namespace="Engine")
         registry.register_target(library("Lib", None, ["[[quoted/header.h]]", "${GENERATED_DIR}/impl.h"]))
         self.assertEqual(list(registry.by_header), ["[[quoted/header.h]]", "${GENERATED_DIR}/impl.h"])
 
@@ -223,7 +223,7 @@ class TestLabels(unittest.TestCase):
 
     def label(self, path, project=None, source_dir="Source", **others):
         """The label of the library Lib below the scanned directory."""
-        registry = TargetRegistry(source_root=self.root / source_dir, namespace="Composer")
+        registry = TargetRegistry(source_root=self.root / source_dir, namespace="Engine")
         return registry.label(library("Lib", path, project=project, **others))
 
     def project(self, name="App", source_root="Source"):
@@ -233,12 +233,12 @@ class TestLabels(unittest.TestCase):
 
     def test_third_party_returns_target_name(self):
         """The target of a package keeps its name."""
-        self.assertEqual(TargetRegistry(namespace="Composer").label(
+        self.assertEqual(TargetRegistry(namespace="Engine").label(
             library("spdlog::spdlog", third_party=True)), "spdlog::spdlog")
 
     def test_folders_below_the_source_root(self):
         """The label has the name of the project and the folders below its source root."""
-        self.assertEqual(self.label("Core/Utils"), "Composer::Core::Utils::Lib")
+        self.assertEqual(self.label("Core/Utils"), "Engine::Core::Utils::Lib")
         self.assertEqual(self.label("Core/Utils", self.project()), "App::Core::Utils::Lib")
         self.assertEqual(self.label(None, self.project()), "App::Lib")
         # Which directory the script scans makes no difference.
@@ -253,7 +253,7 @@ class TestLabels(unittest.TestCase):
 
     def test_what_only_cmake_can_tell(self):
         """The arguments of the script replace it."""
-        self.assertEqual(self.label("Core", self.project(name=None)), "Composer::Core::Lib")
+        self.assertEqual(self.label("Core", self.project(name=None)), "Engine::Core::Lib")
         self.assertEqual(self.label("Core", self.project(source_root=None)), "App::Core::Lib")
 
     def test_namespace_root(self):
@@ -321,7 +321,7 @@ class TestAnalyzeTargetDirectories(unittest.TestCase):
         self.tmp = tempfile.TemporaryDirectory()
         self.root = Path(self.tmp.name)
         self.addCleanup(self.tmp.cleanup)
-        self.registry = TargetRegistry(namespace="Composer", source_root=self.root)
+        self.registry = TargetRegistry(namespace="Engine", source_root=self.root)
         self._declare('Dep/CMakeLists.txt', '''
 cpp_library(
     TARGET Dep
@@ -354,7 +354,7 @@ cpp_library(
         self._write('Lib/Lib.hpp', '#include "Dep/Dep.hpp"\n')
 
         found = analyze_target_dependencies(lib, self.registry)
-        self.assertEqual((found.public, found.private), ({'Composer::Dep::Dep'}, set()))
+        self.assertEqual((found.public, found.private), ({'Engine::Dep::Dep'}, set()))
 
     def test_a_source_dir_target_has_its_sources_read(self):
         lib = self._declare('Lib/CMakeLists.txt', '''
@@ -369,7 +369,7 @@ cpp_library(
         self._write('Lib/Private/Lib.cpp', '#include "Dep/Dep.hpp"\n')
 
         found = analyze_target_dependencies(lib, self.registry)
-        self.assertEqual((found.public, found.private), (set(), {'Composer::Dep::Dep'}))
+        self.assertEqual((found.public, found.private), (set(), {'Engine::Dep::Dep'}))
 
     def test_an_unresolvable_header_dir_keeps_the_declared_dependencies(self):
         lib = self._declare('Lib/CMakeLists.txt', '''
@@ -383,7 +383,7 @@ cpp_library(
             "Lib.cpp"
     DEPENDENCIES
         PUBLIC
-            Composer::Dep
+            Engine::Dep
 )
 ''')[0]
         self._write('Lib/Include/Lib.hpp', '#include "Other/Other.hpp"\n')
@@ -393,7 +393,7 @@ cpp_library(
         with contextlib.redirect_stderr(stderr):
             regenerated, found = regenerate_target(lib, self.registry)
         self.assertIs(regenerated, lib)
-        self.assertEqual(regenerated.public_dependencies, ['Composer::Dep'])
+        self.assertEqual(regenerated.public_dependencies, ['Engine::Dep'])
         self.assertEqual(found.unknown, set())
         self.assertIn('Lib: HEADER_DIR cannot be resolved', stderr.getvalue())
 
@@ -411,9 +411,9 @@ cpp_library(
             "Lib.cpp"
     DEPENDENCIES
         PUBLIC
-            Composer::${NAME}
+            Engine::${NAME}
         PRIVATE
-            $<$<PLATFORM_ID:Windows>:Composer::Win>
+            $<$<PLATFORM_ID:Windows>:Engine::Win>
             "$<$<CONFIG:Debug>:a b>"
             "$<$<PLATFORM_ID:Windows>:ws2_32;winmm>"
             "${LIBS}"
@@ -430,10 +430,10 @@ cpp_library(
 
         rewritten_text = cmake_path.read_text(encoding='utf-8')
         rewritten = parse_targets(rewritten_text)[0]
-        self.assertEqual(rewritten.public_dependencies, ['Composer::${NAME}'])
+        self.assertEqual(rewritten.public_dependencies, ['Engine::${NAME}'])
         self.assertEqual(sorted(rewritten.private_dependencies), sorted([
-            'Composer::Dep::Dep',
-            '$<$<PLATFORM_ID:Windows>:Composer::Win>',
+            'Engine::Dep::Dep',
+            '$<$<PLATFORM_ID:Windows>:Engine::Win>',
             '$<$<CONFIG:Debug>:a b>',
             '$<$<PLATFORM_ID:Windows>:ws2_32;winmm>',
             '${LIBS}',
@@ -453,7 +453,7 @@ flatbuffer_cpp_library(
     SCHEMAS
         "Thing.fbs"
     DEPENDENCIES
-        Composer::${NAME}
+        Engine::${NAME}
         ${PROJECT}_Base
 )
 ''')[0]
@@ -461,7 +461,7 @@ flatbuffer_cpp_library(
 
         regenerated, _ = regenerate_target(schemas, self.registry)
         self.assertEqual(sorted(regenerated.dependencies),
-                         ['${PROJECT}_Base', 'Composer::${NAME}'])
+                         ['${PROJECT}_Base', 'Engine::${NAME}'])
 
 
 class TestDependenciesRange(unittest.TestCase):
@@ -476,7 +476,7 @@ class TestDependenciesRange(unittest.TestCase):
         self.tmp = tempfile.TemporaryDirectory()
         self.root = Path(self.tmp.name)
         self.addCleanup(self.tmp.cleanup)
-        self.registry = TargetRegistry(namespace="Composer", source_root=self.root)
+        self.registry = TargetRegistry(namespace="Engine", source_root=self.root)
         self.write('Dep/Include/Dep/Dep.hpp', '')
         dep = self.write('Dep/CMakeLists.txt',
                          'cpp_library(TARGET Dep SOURCES PUBLIC "Dep/Dep.hpp")\n')
@@ -572,13 +572,13 @@ class TestDependenciesRange(unittest.TestCase):
                         '            "Lib.cpp"\n'
                         '    DEPENDENCIES\n'
                         '        PRIVATE\n'
-                        '            Composer::Gone::Gone\n'
+                        '            Engine::Gone::Gone\n'
                         + block + ')\n')
                 rewritten = self.rewrite(text)
                 self.assertTrue(rewritten.endswith(block + ')\n'), rewritten)
-                self.assertNotIn('Composer::Gone::Gone', rewritten)
+                self.assertNotIn('Engine::Gone::Gone', rewritten)
                 self.assertEqual(parse_targets(rewritten)[0].private_dependencies,
-                                 ['Composer::Dep::Dep'])
+                                 ['Engine::Dep::Dep'])
 
     def test_an_executable_gets_a_plain_list(self):
         for rule in ('cpp_binary', 'cpp_test'):
@@ -588,13 +588,13 @@ class TestDependenciesRange(unittest.TestCase):
                         f'{rule}(\n'
                         '    TARGET Main\n'
                         '    SOURCES Lib.cpp\n'
-                        f'    DEPENDENCIES {keyword}Composer::Gone::Gone\n'
+                        f'    DEPENDENCIES {keyword}Engine::Gone::Gone\n'
                         ')\n')
-                    self.assertIn('    DEPENDENCIES\n        Composer::Dep::Dep\n', rewritten)
+                    self.assertIn('    DEPENDENCIES\n        Engine::Dep::Dep\n', rewritten)
                     self.assertNotIn('PRIVATE', rewritten)
 
     def test_the_layout_of_a_call_decides_that_of_the_block(self):
-        dep = 'Composer::Dep::Dep'
+        dep = 'Engine::Dep::Dep'
         for text, expected in (
                 # Nothing to add or remove leaves the text alone.
                 (f'cpp_library(TARGET Lib SOURCES PRIVATE Lib.cpp DEPENDENCIES PRIVATE  {dep} )\n',
@@ -603,9 +603,9 @@ class TestDependenciesRange(unittest.TestCase):
                  f'cpp_library(TARGET Lib SOURCES PRIVATE Lib.cpp DEPENDENCIES PRIVATE {dep})\n'),
                 ('cpp_binary(TARGET Lib SOURCES Lib.cpp DATA pages.txt)\n',
                  f'cpp_binary(TARGET Lib SOURCES Lib.cpp DATA pages.txt DEPENDENCIES {dep})\n'),
-                ('cpp_test(TARGET Lib DEPENDENCIES Composer::Gone::Gone SOURCES Lib.cpp)\n',
+                ('cpp_test(TARGET Lib DEPENDENCIES Engine::Gone::Gone SOURCES Lib.cpp)\n',
                  f'cpp_test(TARGET Lib DEPENDENCIES {dep} SOURCES Lib.cpp)\n'),
-                ('cpp_binary(\n  TARGET Lib\n  SOURCES Lib.cpp\n  DEPENDENCIES Composer::Gone::Gone)\n',
+                ('cpp_binary(\n  TARGET Lib\n  SOURCES Lib.cpp\n  DEPENDENCIES Engine::Gone::Gone)\n',
                  f'cpp_binary(\n  TARGET Lib\n  SOURCES Lib.cpp\n  DEPENDENCIES\n      {dep})\n'),
                 ('cpp_binary(\n  TARGET Lib\n  SOURCES Lib.cpp)\n',
                  f'cpp_binary(\n  TARGET Lib\n  SOURCES Lib.cpp\n  DEPENDENCIES\n      {dep})\n'),
@@ -618,14 +618,14 @@ class TestDependenciesRange(unittest.TestCase):
 
     def test_a_block_that_gets_empty_goes(self):
         for text, expected in (
-                ('cpp_binary(TARGET App SOURCES App.cpp DEPENDENCIES Composer::Gone::Gone)\n',
+                ('cpp_binary(TARGET App SOURCES App.cpp DEPENDENCIES Engine::Gone::Gone)\n',
                  'cpp_binary(TARGET App SOURCES App.cpp)\n'),
-                ('cpp_binary(\n  TARGET App\n  DEPENDENCIES\n    Composer::Gone::Gone\n  SOURCES App.cpp\n)\n',
+                ('cpp_binary(\n  TARGET App\n  DEPENDENCIES\n    Engine::Gone::Gone\n  SOURCES App.cpp\n)\n',
                  'cpp_binary(\n  TARGET App\n  SOURCES App.cpp\n)\n'),
-                ('cpp_binary(\n  TARGET App\n  SOURCES App.cpp\n  DEPENDENCIES Composer::Gone::Gone)\n',
+                ('cpp_binary(\n  TARGET App\n  SOURCES App.cpp\n  DEPENDENCIES Engine::Gone::Gone)\n',
                  'cpp_binary(\n  TARGET App\n  SOURCES App.cpp)\n'),
                 # The end of the call must not become a part of the comment.
-                ('cpp_binary(\n  TARGET App\n  SOURCES App.cpp  # only\n  DEPENDENCIES Composer::Gone::Gone)\n',
+                ('cpp_binary(\n  TARGET App\n  SOURCES App.cpp  # only\n  DEPENDENCIES Engine::Gone::Gone)\n',
                  'cpp_binary(\n  TARGET App\n  SOURCES App.cpp  # only\n)\n')):
             with self.subTest(text=text):
                 self.assertEqual(self.rewrite(text), expected)
@@ -638,13 +638,13 @@ class TestDependenciesRange(unittest.TestCase):
         parse_cmake_directory(others, self.root, self.registry)
         rewritten = self.rewrite(
             'cpp_library(\n    TARGET Lib\n    SOURCES PRIVATE Lib.cpp\n    DEPENDENCIES\n'
-            '        PUBLIC fmt::fmt Composer::Other::Messages\n'
-            '        PRIVATE ws2_32 Composer::Other::Plain Composer::Gone::Gone\n)\n')
+            '        PUBLIC fmt::fmt Engine::Other::Messages\n'
+            '        PRIVATE ws2_32 Engine::Other::Plain Engine::Gone::Gone\n)\n')
         lib = parse_targets(rewritten)[0]
         # What stays keeps its order, which can matter to a linker.
-        self.assertEqual(lib.public_dependencies, ['fmt::fmt', 'Composer::Other::Messages'])
+        self.assertEqual(lib.public_dependencies, ['fmt::fmt', 'Engine::Other::Messages'])
         self.assertEqual(lib.private_dependencies,
-                         ['ws2_32', 'Composer::Other::Plain', 'Composer::Dep::Dep'])
+                         ['ws2_32', 'Engine::Other::Plain', 'Engine::Dep::Dep'])
 
     def test_dependencies_for_some_platforms_stay_as_declared(self):
         for words in ('WINDOWS winlib::winlib', 'LITERAL WINDOWS'):
@@ -667,7 +667,7 @@ class TestDependenciesRange(unittest.TestCase):
         self.assertIn('Lib.cpp DEPENDENCIES PRIVATE Mine)', cmake_path.read_text(encoding='utf-8'))
 
     def test_an_include_counts_however_it_is_written(self):
-        text = 'cpp_library(TARGET Lib SOURCES PRIVATE Lib.cpp DEPENDENCIES PRIVATE Composer::Dep::Dep)\n'
+        text = 'cpp_library(TARGET Lib SOURCES PRIVATE Lib.cpp DEPENDENCIES PRIVATE Engine::Dep::Dep)\n'
         for include in ('\ufeff#include "Dep/Dep.hpp"', '#if 1\n  #  include <Dep/Dep.hpp>\n#endif',
                         '#include "../Dep/Include/Dep/Dep.hpp"', '#import "Dep/Dep.hpp"',
                         # An include directory can shorten the name.
@@ -678,7 +678,7 @@ class TestDependenciesRange(unittest.TestCase):
                 self.assertEqual(stderr.getvalue(), '')
 
     def test_a_header_that_its_library_does_not_list_counts(self):
-        text = 'cpp_library(TARGET Lib SOURCES PRIVATE Lib.cpp DEPENDENCIES PRIVATE Composer::Dep::Dep)\n'
+        text = 'cpp_library(TARGET Lib SOURCES PRIVATE Lib.cpp DEPENDENCIES PRIVATE Engine::Dep::Dep)\n'
         self.write('Dep/Include/Dep/New.hpp', '')
         self.assertEqual(self.rewrite(text, source='#include "Dep/New.hpp"\n'), text)
         self.assertNotIn('DEPENDENCIES', self.rewrite(text, source='#include "Dep/Nowhere.hpp"\n',
@@ -688,7 +688,7 @@ class TestDependenciesRange(unittest.TestCase):
         self.write('Lib/pch.h', '#include "Dep/Dep.hpp"\n')
         for header in ('Dep/Dep.hpp', '<Dep/Dep.hpp>', 'pch.h'):
             text = (f'cpp_library(TARGET Lib SOURCES PRIVATE Lib.cpp PRECOMPILE_HEADERS PRIVATE {header} '
-                    'DEPENDENCIES PRIVATE Composer::Dep::Dep)\n')
+                    'DEPENDENCIES PRIVATE Engine::Dep::Dep)\n')
             with self.subTest(header=header):
                 self.assertEqual(self.rewrite(text, source=''), text)
 
@@ -700,11 +700,11 @@ class TestDependenciesRange(unittest.TestCase):
                 ('Lib.cpp gone.cpp', ''), ('Lib.cpp Made', ''), ('Lib.cpp', '#include DEP_HEADER\n'),
                 ('Lib.cpp', 'import widgets;\n'), ('Lib.cpp', '#include "hidden.h"\n')):
             text = (f'genrule(TARGET Made TOOL make.py OUTPUTS made.cpp)\n'
-                    f'cpp_library(TARGET Lib SOURCES PRIVATE {sources} DEPENDENCIES PUBLIC Composer::Dep::Dep)\n')
+                    f'cpp_library(TARGET Lib SOURCES PRIVATE {sources} DEPENDENCIES PUBLIC Engine::Dep::Dep)\n')
             stderr = io.StringIO()
             with self.subTest(sources=sources, source=source), contextlib.redirect_stderr(stderr):
                 self.assertEqual(self.rewrite(text, source=source, prune=True), text)
-                self.assertIn('Lib: No include needs Composer::Dep::Dep, but this tool cannot tell what ',
+                self.assertIn('Lib: No include needs Engine::Dep::Dep, but this tool cannot tell what ',
                               stderr.getvalue())
 
     def test_each_of_two_calls_with_one_name_gets_its_own(self):
@@ -712,7 +712,7 @@ class TestDependenciesRange(unittest.TestCase):
         text = ('if(WIN32)\n  cpp_binary(TARGET App SOURCES Win.cpp)\nelse()\n'
                 '  cpp_binary(TARGET App SOURCES Lib.cpp)\nendif()\n')
         self.assertEqual(self.rewrite(text),
-                         text.replace('Lib.cpp)', 'Lib.cpp DEPENDENCIES Composer::Dep::Dep)'))
+                         text.replace('Lib.cpp)', 'Lib.cpp DEPENDENCIES Engine::Dep::Dep)'))
 
     def test_a_call_in_a_function_is_left_alone(self):
         text = ('function(add_tool name)\n'
@@ -720,19 +720,19 @@ class TestDependenciesRange(unittest.TestCase):
         self.assertEqual(self.rewrite(text), text)
 
     def test_a_comment_in_the_block_keeps_it(self):
-        for block in ('    # The order matters.\n    Composer::Gone::Gone\n', '    Composer::Gone::Gone  # Old\n'):
+        for block in ('    # The order matters.\n    Engine::Gone::Gone\n', '    Engine::Gone::Gone  # Old\n'):
             text = f'cpp_binary(\n  TARGET App\n  SOURCES Lib.cpp\n  DEPENDENCIES\n{block})\n'
             stderr = io.StringIO()
             with self.subTest(block=block), contextlib.redirect_stderr(stderr):
                 self.assertEqual(self.rewrite(text), text)
                 self.assertIn('App: its DEPENDENCIES hold a comment, so its dependencies are left as '
-                              'declared. Add Composer::Dep::Dep. Remove Composer::Gone::Gone.',
+                              'declared. Add Engine::Dep::Dep. Remove Engine::Gone::Gone.',
                               stderr.getvalue())
 
     def test_a_comment_behind_the_block_stays(self):
         text = ('cpp_binary(\n  TARGET App\n  SOURCES Lib.cpp\n  DEPENDENCIES\n      fmt::fmt\n{}'
                 '  # std::format needs GCC >= 13 -> WINDOWS\n  COPTS -g\n)\n')
-        self.assertEqual(self.rewrite(text.format('')), text.format('      Composer::Dep::Dep\n'))
+        self.assertEqual(self.rewrite(text.format('')), text.format('      Engine::Dep::Dep\n'))
 
     def test_targets_of_a_package(self):
         for package, targets, declared, expected in (
@@ -787,7 +787,7 @@ class TestDependenciesRange(unittest.TestCase):
         """A dependency spelled like a keyword and a keyword this tool does
         not know read alike; either way the values after it are not the
         regenerated block's."""
-        for ending in ('            X11\n            Composer::Dep::Dep\n',
+        for ending in ('            X11\n            Engine::Dep::Dep\n',
                        '    FUTURE_KEYWORD\n        alpha\n'):
             with self.subTest(ending=ending.split()[0]):
                 text = ('cpp_library(\n'
@@ -797,7 +797,7 @@ class TestDependenciesRange(unittest.TestCase):
                         '            "Lib.cpp"\n'
                         '    DEPENDENCIES\n'
                         '        PUBLIC\n'
-                        '            Composer::Gone::Gone\n'
+                        '            Engine::Gone::Gone\n'
                         + ending + ')\n')
                 stderr = io.StringIO()
                 with contextlib.redirect_stderr(stderr):
@@ -809,7 +809,7 @@ class TestDependenciesRange(unittest.TestCase):
     def test_a_second_dependencies_block_leaves_the_call_as_declared(self):
         text = ('cpp_library(\n'
                 '    TARGET Lib\n'
-                '    DEPENDENCIES PRIVATE Composer::Gone::Gone\n'
+                '    DEPENDENCIES PRIVATE Engine::Gone::Gone\n'
                 '    SOURCES PRIVATE "Lib.cpp"\n'
                 '    DEPENDENCIES PRIVATE "${EXTRA_LIBS}"\n'
                 ')\n')
@@ -826,7 +826,7 @@ class TestDependenciesRange(unittest.TestCase):
                 '    SCHEMAS\n'
                 '        "Thing.fbs"\n'
                 '    DEPENDENCIES\n'
-                '        Composer::Gone::Gone\n'
+                '        Engine::Gone::Gone\n'
                 '    FLAGS\n'
                 '        --gen-object-api\n'
                 ')\n')
@@ -838,7 +838,7 @@ class TestDependenciesRange(unittest.TestCase):
         write_cmake_lists(cmake_path, tokens, [(targets[0], regenerated)],
                           self.registry)
         rewritten = cmake_path.read_text(encoding='utf-8')
-        self.assertNotIn('Composer::Gone::Gone', rewritten)
+        self.assertNotIn('Engine::Gone::Gone', rewritten)
         self.assertTrue(
             rewritten.endswith('    FLAGS\n        --gen-object-api\n)\n'),
             rewritten)

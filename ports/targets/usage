@@ -7,20 +7,26 @@ Targets provides build rules for C++ in the style of Bazel:
     cpp_library(
         TARGET MyLib
         SOURCES
-            PUBLIC  mylib/mylib.h
-            PRIVATE src/mylib.cpp
+            PUBLIC
+                mylib/mylib.h
+            PRIVATE
+                src/mylib.cpp
     )
 
     cpp_binary(
         TARGET MyApp
-        SOURCES src/main.cpp
-        DEPENDENCIES MyLib
+        SOURCES
+            src/main.cpp
+        DEPENDENCIES
+            MyLib
     )
 
     targets_package(
         NAME MyPackage
-        LIBRARIES MyLib
-        BINARIES MyApp
+        LIBRARIES
+            MyLib
+        BINARIES
+            MyApp
     )
 
 Other rules are cpp_test(), genrule(), embed_binary(), and those for FlatBuffers, Protobuf and

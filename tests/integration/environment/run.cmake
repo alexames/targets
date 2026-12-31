@@ -1,0 +1,42 @@
+# A variable of the shell that changes compiles gets one warning, whatever the number of targets.
+foreach(name CL _CL_ LINK _LINK_ CPATH C_INCLUDE_PATH CPLUS_INCLUDE_PATH LIBRARY_PATH)
+  unset(ENV{${name}})
+endforeach()
+file(REMOVE_RECURSE "${work}")
+
+function(configure out)
+  execute_process(COMMAND "${CMAKE_COMMAND}" -G "${generator}" "-Drepo=${repo}"
+    -S "${CMAKE_CURRENT_LIST_DIR}" -B "${work}"
+    RESULT_VARIABLE result OUTPUT_VARIABLE output ERROR_VARIABLE output)
+  if(NOT result EQUAL 0)
+    message(FATAL_ERROR "${output}")
+  endif()
+  string(REGEX REPLACE "[ \t\r\n]+" " " output "${output}")
+  set(${out} "${output}" PARENT_SCOPE)
+endfunction()
+
+configure(output)
+if(output MATCHES "the environment sets")
+  message(FATAL_ERROR "There is nothing to warn about:\n${output}")
+endif()
+
+# The other two belong to the other kind of compiler, and one that is empty does nothing.
+if(output MATCHES "KIND=msvc")
+  set(expected "CL, _LINK_")
+  set(ENV{CL} "/DFROM_THE_SHELL")
+  set(ENV{_LINK_} "/NOLOGO")
+  set(ENV{CPATH} "${work}")
+elseif(output MATCHES "KIND=gnu")
+  set(expected "CPATH, LIBRARY_PATH")
+  set(ENV{CPATH} "${work}")
+  set(ENV{LIBRARY_PATH} "${work}")
+  set(ENV{CL} "/DFROM_THE_SHELL")
+else()
+  message(FATAL_ERROR "${output}")
+endif()
+set(ENV{CPLUS_INCLUDE_PATH} "")
+configure(output)
+string(REGEX MATCHALL "the environment sets [^.]*which" warnings "${output}")
+if(NOT warnings STREQUAL "the environment sets ${expected}, which")
+  message(FATAL_ERROR "Expected one warning about ${expected}:\n${output}")
+endif()

@@ -126,11 +126,16 @@ Since 0.14.0, every build [checks the declared inputs](API.md#declared-build-inp
    cpp_library(
        TARGET Parser
        SOURCES
-           PUBLIC  parser.h                    # includes a header of Tokens
-           PRIVATE parser.cpp parser_impl.h    # includes a header of Logging
+           PUBLIC
+               parser.h         # includes a header of Tokens
+           PRIVATE
+               parser.cpp       # includes a header of Logging
+               parser_impl.h
        DEPENDENCIES
-           PUBLIC  Tokens
-           PRIVATE Logging
+           PUBLIC
+               Tokens
+           PRIVATE
+               Logging
    )
    ```
 
@@ -202,24 +207,30 @@ cpp_library(
             parser.cpp
             tokens.cpp
             tokens.h
-            WINDOWS files_win32.cpp
-            DEFAULT files_posix.cpp
+            WINDOWS
+                files_win32.cpp
+            DEFAULT
+                files_posix.cpp
     DEFINITIONS
-        PUBLIC PARSER_VERSION=2
+        PUBLIC
+            PARSER_VERSION=2
     DEPENDENCIES
         PUBLIC
             fmt::fmt
         PRIVATE
             spdlog::spdlog
-            WINDOWS shlwapi
+            WINDOWS
+                shlwapi
     CXX_STANDARD 20
     FOLDER Libraries
 )
 
 cpp_test(
     TARGET ParserTest
-    SOURCES test/parser_test.cpp
-    DEPENDENCIES Parser
+    SOURCES
+        test/parser_test.cpp
+    DEPENDENCIES
+        Parser
 )
 ```
 
@@ -254,10 +265,14 @@ The rules differ from the commands of CMake in these points:
   cpp_library(
       TARGET Parser
       SOURCES
-          PUBLIC  parser/parser.h "${CMAKE_CURRENT_BINARY_DIR}/config.h"
-          PRIVATE parser.cpp
+          PUBLIC
+              parser/parser.h
+              "${CMAKE_CURRENT_BINARY_DIR}/config.h"
+          PRIVATE
+              parser.cpp
       INCLUDES
-          PUBLIC "${CMAKE_CURRENT_BINARY_DIR}"
+          PUBLIC
+              "${CMAKE_CURRENT_BINARY_DIR}"
   )
   ```
 

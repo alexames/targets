@@ -15,12 +15,17 @@ targets_configure(SOURCE_ROOT Source HEADER_DIR . CXX_STANDARD 17)
 # Hello::Welcome::Welcome after find_package(Hello 1.0 CONFIG REQUIRED).
 targets_package(
     NAME Hello
-    LIBRARIES PackagingExample::Welcome::Welcome
-    BINARIES PackagingExample::App::HelloApp
-    DIRECTORIES Phrases
-    EXCLUDE "*.draft"
+    LIBRARIES
+        PackagingExample::Welcome::Welcome
+    BINARIES
+        PackagingExample::App::HelloApp
+    DIRECTORIES
+        Phrases
+    EXCLUDE
+        "*.draft"
     README README.md
-    ARCHIVES ZIP
+    ARCHIVES
+        ZIP
 )
 
 message(STATUS "Example: packaging - Created the package Hello")

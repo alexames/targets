@@ -9,14 +9,22 @@
 genrule(
     TARGET FormatFiles
     TOOL make_enum.py
-    FOR_EACH audio.txt container.txt
-    OUTPUTS formats/<STEM>.h formats/<STEM>.cpp
-    ARGUMENTS <INPUT> <OUTPUTS>
+    FOR_EACH
+        audio.txt
+        container.txt
+    OUTPUTS
+        formats/<STEM>.h
+        formats/<STEM>.cpp
+    ARGUMENTS
+        <INPUT>
+        <OUTPUTS>
 )
 
 cpp_library(
     TARGET Formats
-    SOURCES PUBLIC FormatFiles
+    SOURCES
+        PUBLIC
+            FormatFiles
 )
 ```
 
@@ -78,20 +86,25 @@ These rules make a library in one call. Their files can be names of rules, too.
 ```cmake
 flatbuffer_cpp_library(
     TARGET GameSchemas
-    SCHEMAS schemas/player.fbs schemas/world.fbs
+    SCHEMAS
+        schemas/player.fbs
+        schemas/world.fbs
     SCHEMA_ROOT_DIR schemas              # include "player.fbs" starts here
-    DEPENDENCIES Engine::Core::CoreSchemas   # libraries whose schemas these include
+    DEPENDENCIES
+        Engine::Core::CoreSchemas        # libraries whose schemas these include
 )
 
 protobuf_cpp_library(                    # grpc_cpp_library() adds the services
     TARGET AddressBookProtos
-    PROTOS proto/addressbook.proto
+    PROTOS
+        proto/addressbook.proto
     PROTO_ROOT_DIR proto                 # import "addressbook.proto" starts here
 )
 
 embed_binary(                            # #include "logo_png.h": assets::logo_png_data, logo_png_size
     TARGET Logo
-    FILES logo.png
+    FILES
+        logo.png
     NAMESPACE assets
 )
 ```
@@ -113,10 +126,20 @@ function(enum_library)
   genrule(
     TARGET ${args_TARGET}_files
     TOOL "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/make_enum.py"
-    FOR_EACH ${args_ENUMS}
-    OUTPUTS <STEM>.h <STEM>.cpp
-    ARGUMENTS <INPUT> <OUTPUTS>
+    FOR_EACH
+      ${args_ENUMS}
+    OUTPUTS
+      <STEM>.h
+      <STEM>.cpp
+    ARGUMENTS
+      <INPUT>
+      <OUTPUTS>
   )
-  cpp_library(TARGET ${args_TARGET} SOURCES PUBLIC ${args_TARGET}_files)
+  cpp_library(
+      TARGET ${args_TARGET}
+      SOURCES
+          PUBLIC
+              ${args_TARGET}_files
+  )
 endfunction()
 ```

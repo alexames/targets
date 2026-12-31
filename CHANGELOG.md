@@ -14,6 +14,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - [Writing your own rules](docs/CUSTOM_RULES.md) builds a rule like `flatbuffer_cpp_library` step by step. The
   reference has an example for every rule.
 - A [website](https://alexames.github.io/targets/) with the documentation.
+- Configuring warns about variables of the shell that change compiles, such as `CL`, `LINK` or `CPATH`.
+- `targets_get_imports()` tells which directories a directory imports.
+
+### Changed
+
+- **Breaking:** Directories that import each other in a circle are an error. Before, that depended on the order
+  of their targets.
+
+### Fixed
+
+- With `TEST_DISCOVERY PRE_TEST`, two runs of `ctest` that start at the same time in one build directory no
+  longer register tests twice.
 
 ## [0.16.1] - 2026-12-29
 
@@ -408,7 +420,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the build tree -- so a status line among a hundred others is not enough notice. The most
   common cause is a shell whose `PATH` predates the ccache install, which no amount of
   correct configuration on the machine fixes. `REQUIRED` still turns the same case into a
-  `FATAL_ERROR` ([Composer#1367]).
+  `FATAL_ERROR`.
 - `cpp_binary` and `cpp_test` imply `PRIVATE` on every list that takes a visibility --
   `SOURCES`, `INCLUDES`, `DEFINITIONS`, `DEPENDENCIES`, `COPTS` and `LINKOPTS`. Nothing links
   a leaf target, so it has no consumer for a public entry to reach, and the keyword could
@@ -507,7 +519,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   Makefile generators and Ninja run one), because a build that caches nothing while
   reporting success is worse than an uncached build. `PROGRAM` picks the binary, `BASE_DIR`
   overrides the rewrite root (default `CMAKE_SOURCE_DIR`), and `REQUIRED` turns a missing
-  binary into a configure error ([Composer#1353]).
+  binary into a configure error.
 
 - CI installs ccache on all three test-suite runners, and the CTest suite gains
   `compiler_cache_cross_checkout`: a build-mode test that compiles one source from two
@@ -515,8 +527,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the entry the first build stored. The rest of the compiler-cache coverage asserts on
   launcher properties, which every generator accepts whether or not it runs one, so only
   a real compile distinguishes a working cache from a silently ignored launcher. A
-  missing ccache, Ninja, or MSVC developer environment is reported as a skip
-  ([Composer#1357]).
+  missing ccache, Ninja, or MSVC developer environment is reported as a skip.
 
 ### Changed
 
@@ -527,7 +538,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   compile cache. A target that genuinely uses modules re-enables scanning with
   `set_target_properties(<t> PROPERTIES CXX_SCAN_FOR_MODULES ON)`, a consumer who sets
   `CMAKE_CXX_SCAN_FOR_MODULES` keeps their choice, and the new `TARGETS_SCAN_FOR_MODULES`
-  option restores CMake's own default project-wide ([Composer#1355]).
+  option restores CMake's own default project-wide.
 - On MSVC, Debug targets now get embedded debug info (`/Z7`, through
   `MSVC_DEBUG_INFORMATION_FORMAT Embedded`) instead of edit-and-continue (`/ZI`) whenever a
   compiler launcher is configured. ccache refuses any translation unit compiled with `/Zi` or
@@ -537,7 +548,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   injected exactly as before. Other configurations keep CMake's default debug format, and a
   project that sets `CMAKE_MSVC_DEBUG_INFORMATION_FORMAT` keeps its own. Where the format
   comes from `CMAKE_CXX_FLAGS_DEBUG` instead of the property (CMake older than 3.25, or
-  `CMP0141 OLD`), `/Z7` is appended to override it ([Composer#1354]).
+  `CMP0141 OLD`), `/Z7` is appended to override it.
 
 ## [0.10.1] - 2026-07-03
 
@@ -659,8 +670,3 @@ suite up to full coverage across Linux, macOS, and Windows.
 [#82]: https://github.com/alexames/targets/issues/82
 [#83]: https://github.com/alexames/targets/issues/83
 [#84]: https://github.com/alexames/targets/issues/84
-[Composer#1353]: https://github.com/alexames/Composer/issues/1353
-[Composer#1354]: https://github.com/alexames/Composer/issues/1354
-[Composer#1355]: https://github.com/alexames/Composer/issues/1355
-[Composer#1357]: https://github.com/alexames/Composer/issues/1357
-[Composer#1367]: https://github.com/alexames/Composer/issues/1367

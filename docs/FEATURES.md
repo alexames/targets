@@ -112,6 +112,20 @@ folders of shared libraries, because `flatc` and `protoc` can need them.
 
 `LOCAL` gives up all of this for one rule. It is for tools that only work in place.
 
+### Variables of the shell
+
+Some variables of the shell add options to every compile or link, and nothing in the project shows it.
+Configuring warns if one of these is set:
+
+| Compiler | Variables |
+| --- | --- |
+| MSVC, clang-cl | `CL`, `_CL_`, `LINK`, `_LINK_` |
+| GCC, Clang | `CPATH`, `C_INCLUDE_PATH`, `CPLUS_INCLUDE_PATH`, `LIBRARY_PATH` |
+
+Unset them, and put what the project needs into its rules. The build still gets the variables. The warning looks
+at the shell that configures, so it does not notice one that is only set when you build. It says nothing about
+`INCLUDE` and `LIB`, which every developer prompt of Visual Studio sets.
+
 ### Results stay in the build directory
 
 A rule with an output path outside of the build directory is an error. Two consequences:
@@ -136,8 +150,8 @@ These checks find mistakes. A hermetic build would need more:
 - There is no sandbox of the operating system. A tool can read and write any file by its full path, use the
   network, or look at the clock.
 - Only the tools of rules that generate files get a private folder. Compilers and linkers run as in any other
-  build with CMake, with the variables of your shell. Some of these change the result, such as `CPATH`,
-  `INCLUDE` or `CL`.
+  build with CMake, with the variables of your shell. Some of these change the result. There is only
+  [a warning](#variables-of-the-shell) about the usual ones.
 - The configure step is not checked. A `CMakeLists.txt` can read any file and run any program.
 - The compiler, the SDK and the packages are those that CMake finds on the computer. No rule pins their
   versions.
@@ -207,10 +221,16 @@ genrule(
     TARGET Shaders
     CACHEABLE
     TOOL compile_shader.py
-    FOR_EACH sky.hlsl water.hlsl
-    INPUTS common.hlsli
-    OUTPUTS <STEM>.bin
-    ARGUMENTS <INPUT> <OUTPUT>
+    FOR_EACH
+        sky.hlsl
+        water.hlsl
+    INPUTS
+        common.hlsli
+    OUTPUTS
+        <STEM>.bin
+    ARGUMENTS
+        <INPUT>
+        <OUTPUT>
 )
 ```
 

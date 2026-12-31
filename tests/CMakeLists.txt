@@ -1471,6 +1471,14 @@ add_error_test(configure unknown_dependency "known/CMakeLists.txt declares no ta
 # Only a warning, at the end of the directory.
 add_error_test(configure in_function "does not have the settings of the call, because that is inside of a function")
 
+add_test(NAME imports_valid COMMAND "${CMAKE_COMMAND}" -Dscenario=valid "-Drepo=${PROJECT_SOURCE_DIR}"
+  -S "${CMAKE_CURRENT_LIST_DIR}/integration/imports" -B "${CMAKE_CURRENT_BINARY_DIR}/imports_valid")
+add_error_test(imports circle "A imports B/Inner: Second needs Imports::B::Inner::Middle")
+add_error_test(imports unknown "there is no directory Nowhere in")
+add_test(NAME environment_warning COMMAND "${CMAKE_COMMAND}" "-Drepo=${PROJECT_SOURCE_DIR}"
+  "-Dgenerator=${CMAKE_GENERATOR}"
+  "-Dwork=${CMAKE_CURRENT_BINARY_DIR}/environment"
+  -P "${CMAKE_CURRENT_LIST_DIR}/integration/environment/run.cmake")
 add_test(NAME genrule COMMAND "${CMAKE_COMMAND}" "-Drepo=${PROJECT_SOURCE_DIR}"
   "-Dwork=${CMAKE_CURRENT_BINARY_DIR}/genrule"
   -P "${CMAKE_CURRENT_LIST_DIR}/integration/genrule/run.cmake")

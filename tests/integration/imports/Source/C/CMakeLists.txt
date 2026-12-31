@@ -1,0 +1,5 @@
+if(scenario STREQUAL "circle")
+  cpp_library(TARGET Last INTERFACE DEPENDENCIES PUBLIC Imports::A::First)
+else()
+  cpp_library(TARGET Last INTERFACE DEFINITIONS PUBLIC HAS_LAST)
+endif()

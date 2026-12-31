@@ -11,10 +11,13 @@ find_package(Targets CONFIG REQUIRED)
 targets_configure(
     CXX_STANDARD 20
     WARNINGS strict
-    DEFINITIONS WINDOWS NOMINMAX
+    DEFINITIONS
+        WINDOWS
+            NOMINMAX
     COMPILER_CACHE AUTO
     TESTING
-    DEPENDENCIES "fmt CONFIG"
+    DEPENDENCIES
+        "fmt CONFIG"
 )
 targets_import_all()
 ```
@@ -71,7 +74,8 @@ targets_test(
     NAME player_help
     COMMAND Player --help
     TIMEOUT 10
-    LABELS smoke
+    LABELS
+        smoke
 )
 ```
 

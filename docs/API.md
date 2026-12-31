@@ -86,11 +86,15 @@ cpp_library(
             audio/mixer.h
         PRIVATE
             mixer.cpp
-            WINDOWS wasapi.cpp
-            LINUX   alsa.cpp
+            WINDOWS
+                wasapi.cpp
+            LINUX
+                alsa.cpp
     DEPENDENCIES
-        PUBLIC  Engine::Core::Core
-        PRIVATE spdlog::spdlog
+        PUBLIC
+            Engine::Core::Core
+        PRIVATE
+            spdlog::spdlog
 )
 ```
 
@@ -165,9 +169,15 @@ cpp_binary(
 ```cmake
 cpp_binary(
     TARGET Player
-    SOURCES main.cpp options.h options.cpp
-    DATA settings.json sounds
-    DEPENDENCIES Engine::Audio::Mixer
+    SOURCES
+        main.cpp
+        options.h
+        options.cpp
+    DATA
+        settings.json
+        sounds
+    DEPENDENCIES
+        Engine::Audio::Mixer
 )
 ```
 
@@ -206,11 +216,15 @@ cpp_test(
 ```cmake
 cpp_test(
     TARGET MixerTest
-    SOURCES mixer_test.cpp
-    DATA test_sounds
-    DEPENDENCIES Engine::Audio::Mixer
+    SOURCES
+        mixer_test.cpp
+    DATA
+        test_sounds
+    DEPENDENCIES
+        Engine::Audio::Mixer
     SIZE small
-    LABELS audio
+    LABELS
+        audio
 )
 ```
 
@@ -265,9 +279,15 @@ genrule(
 genrule(
     TARGET Enums
     TOOL make_enum.py
-    FOR_EACH color.txt shape.txt
-    OUTPUTS <STEM>.h <STEM>.cpp
-    ARGUMENTS <INPUT> <OUTPUTS>
+    FOR_EACH
+        color.txt
+        shape.txt
+    OUTPUTS
+        <STEM>.h
+        <STEM>.cpp
+    ARGUMENTS
+        <INPUT>
+        <OUTPUTS>
 )
 ```
 
@@ -322,7 +342,8 @@ flatbuffer_cpp_library(
         schemas/player.fbs
         schemas/world.fbs
     SCHEMA_ROOT_DIR schemas
-    DEPENDENCIES Engine::Core::CoreSchemas
+    DEPENDENCIES
+        Engine::Core::CoreSchemas
 )
 ```
 
@@ -363,15 +384,18 @@ find_package(gRPC REQUIRED)
 
 protobuf_cpp_library(
     TARGET AddressBookProtos
-    PROTOS proto/addressbook.proto
+    PROTOS
+        proto/addressbook.proto
     PROTO_ROOT_DIR proto
 )
 
 grpc_cpp_library(
     TARGET GreeterServices
-    PROTOS proto/greeter.proto
+    PROTOS
+        proto/greeter.proto
     PROTO_ROOT_DIR proto
-    DEPENDENCIES AddressBookProtos
+    DEPENDENCIES
+        AddressBookProtos
 )
 ```
 
@@ -405,7 +429,8 @@ embed_binary(
 ```cmake
 embed_binary(
     TARGET EmbeddedAssets
-    FILES assets/logo.png
+    FILES
+        assets/logo.png
     NAMESPACE my_app::assets
 )
 ```
@@ -443,8 +468,10 @@ targets_resources(
 ```cmake
 targets_resources(
     TARGET Player
-    FILES settings.json
-    DIRECTORIES assets/sounds
+    FILES
+        settings.json
+    DIRECTORIES
+        assets/sounds
     DESTINATION data
 )
 ```
@@ -511,10 +538,14 @@ find_package(Targets 0.16 CONFIG REQUIRED)
 targets_configure(
     CXX_STANDARD 20
     WARNINGS strict
-    DEFINITIONS WINDOWS NOMINMAX
+    DEFINITIONS
+        WINDOWS
+            NOMINMAX
     COMPILER_CACHE AUTO
     TESTING
-    DEPENDENCIES "fmt CONFIG" "GTest CONFIG"
+    DEPENDENCIES
+        "fmt CONFIG"
+        "GTest CONFIG"
 )
 targets_import_all()
 ```
@@ -554,7 +585,7 @@ Every setting is optional. A switch stands alone, or takes `ON` or `OFF`, such a
 | --- | --- | --- |
 | `TESTING` | off | Enables CTest, and tests unless `-DBUILD_TESTING=OFF` is given. `OFF` leaves out the tests of this project, and of those that it embeds, in any case. `TESTING ${PROJECT_IS_TOP_LEVEL}` does that where another project embeds this one (from CMake 3.21 on). |
 | `TEST_FRAMEWORK` | `gtest` | |
-| `TEST_DISCOVERY` | that of CMake | When the cases of Google Test are listed: `POST_BUILD` runs each program at the end of its build, `PRE_TEST` when `ctest` starts. Use `PRE_TEST` if you build for another system and have no `CROSSCOMPILING_EMULATOR`. |
+| `TEST_DISCOVERY` | that of CMake | When the cases of Google Test are listed: `POST_BUILD` runs each program at the end of its build, `PRE_TEST` when `ctest` starts, one `ctest` at a time. Use `PRE_TEST` if you build for another system and have no `CROSSCOMPILING_EMULATOR`. |
 
 All lists accept [platform keywords](#platform-conditional-entries).
 
@@ -587,8 +618,8 @@ directories below `SOURCE_ROOT`, and the name of the target.
 | `Source/Audio/Codecs` | `TARGET Ogg` | `Engine::Audio::Codecs::Ogg` |
 
 A label under `DEPENDENCIES`, or among the files or targets of another rule, imports the directory
-that it names, so nobody has to keep `add_subdirectory()` calls in order. Two directories should not
-import each other. Within one `CMakeLists.txt`, declare a target before you use it.
+that it names, so nobody has to keep `add_subdirectory()` calls in order. Directories that import each
+other in a circle are an error, even if no target depends on itself. Within one `CMakeLists.txt`, declare a target before you use it.
 
 The name of the project is that of the enclosing `project()`, not of the top-level one. A project
 keeps its labels when another one embeds it.
@@ -624,7 +655,12 @@ set_folder_for_targets(
 ```
 
 ```cmake
-set_folder_for_targets(FOLDER ThirdParty TARGETS zlib png)
+set_folder_for_targets(
+    FOLDER ThirdParty
+    TARGETS
+        zlib
+        png
+)
 ```
 
 ### `targets_enable_compiler_cache()`
@@ -736,7 +772,8 @@ targets_test(
     COMMAND Player --no-such-option
     EXPECTED_FAILURE
     TIMEOUT 10
-    LABELS smoke
+    LABELS
+        smoke
 )
 ```
 
@@ -809,13 +846,20 @@ cpp_library(
             files/files.h
         PRIVATE
             files.cpp
-            WINDOWS files_win32.cpp
-            LINUX   files_posix.cpp inotify.cpp
-            MACOS   files_posix.cpp fsevents.mm
-            DEFAULT files_stub.cpp
+            WINDOWS
+                files_win32.cpp
+            LINUX
+                files_posix.cpp
+                inotify.cpp
+            MACOS
+                files_posix.cpp
+                fsevents.mm
+            DEFAULT
+                files_stub.cpp
     DEPENDENCIES
         PRIVATE
-            WINDOWS shlwapi
+            WINDOWS
+                shlwapi
 )
 ```
 
@@ -844,10 +888,13 @@ that, which work in the lists of files, folders, options, definitions and target
 cpp_library(
     TARGET Tracing
     SOURCES
-        PUBLIC  tracing/tracing.h
-        PRIVATE "$<IF:$<CONFIG:Debug>,tracing.cpp;buffer.cpp,tracing_stub.cpp>"
+        PUBLIC
+            tracing/tracing.h
+        PRIVATE
+            "$<IF:$<CONFIG:Debug>,tracing.cpp;buffer.cpp,tracing_stub.cpp>"
     DEPENDENCIES
-        PRIVATE $<$<CONFIG:Debug>:fmt::fmt>
+        PRIVATE
+            $<$<CONFIG:Debug>:fmt::fmt>
 )
 ```
 
@@ -928,8 +975,10 @@ cpp_library(
     SHARED
     EXPORT_HEADER
     SOURCES
-        PUBLIC  greeter/greeter.h
-        PRIVATE greeter.cpp
+        PUBLIC
+            greeter/greeter.h
+        PRIVATE
+            greeter.cpp
 )
 ```
 
@@ -995,7 +1044,12 @@ Targets turns that off, because it has no argument for module interfaces. For a 
 modules, turn it on again:
 
 ```cmake
-cpp_library(TARGET Widgets SOURCES PRIVATE widgets.cpp)
+cpp_library(
+    TARGET Widgets
+    SOURCES
+        PRIVATE
+            widgets.cpp
+)
 target_sources(Widgets PUBLIC FILE_SET CXX_MODULES FILES widgets.ixx)
 set_target_properties(Widgets PROPERTIES CXX_SCAN_FOR_MODULES ON)
 ```
@@ -1083,8 +1137,10 @@ project(MyProject VERSION 1.2.0)
 cpp_library(
     TARGET MyLib
     SOURCES
-        PUBLIC mylib/mylib.h
-        PRIVATE src/mylib.cpp
+        PUBLIC
+            mylib/mylib.h
+        PRIVATE
+            src/mylib.cpp
     INSTALL
 )
 ```
@@ -1144,16 +1200,23 @@ data, and libraries for other projects. One call describes all of it.
 ```cmake
 targets_package(
     NAME Engine
-    LIBRARIES Engine::Core::Core Engine::Audio::Mixer
+    LIBRARIES
+        Engine::Core::Core
+        Engine::Audio::Mixer
     BINARIES
         Engine::Player::Player
-        INTO tools Engine::Packer::Packer
-    FILES Engine::Shaders::Compiled
-    DIRECTORIES Assets
-    EXCLUDE "*.psd"
+        INTO tools
+            Engine::Packer::Packer
+    FILES
+        Engine::Shaders::Compiled
+    DIRECTORIES
+        Assets
+    EXCLUDE
+        "*.psd"
     LICENSE LICENSE
     README README.md
-    ARCHIVES ZIP
+    ARCHIVES
+        ZIP
 )
 ```
 
@@ -1240,7 +1303,10 @@ targets_package_files(
 ```cmake
 targets_package_files(
     PACKAGE Engine
-    FILES INTO share/Engine/presets loud.json quiet.json
+    FILES
+        INTO share/Engine/presets
+            loud.json
+            quiet.json
 )
 ```
 
@@ -1272,8 +1338,12 @@ targets_distribution(
 ```cmake
 targets_distribution(
     NAME EngineSuite
-    PACKAGES Engine EngineTools
-    GENERATORS ZIP DEB
+    PACKAGES
+        Engine
+        EngineTools
+    GENERATORS
+        ZIP
+        DEB
     CONTACT "jane@example.com"
     LICENSE LICENSE
 )
@@ -1319,6 +1389,25 @@ targets_get_dependencies(
 
 The targets that this one links, by the names that they were created with. Generator expressions are
 not evaluated.
+
+```cmake
+targets_get_imports(
+    DIRECTORY <dir>
+    OUTPUT <variable>
+    [TRANSITIVE]
+)
+```
+
+The directories whose targets this one names in [labels](#labels-and-directories), all relative to
+`SOURCE_ROOT`. A project can use it to keep parts of itself apart:
+
+```cmake
+targets_import_all()
+targets_get_imports(DIRECTORY Game OUTPUT imports TRANSITIVE)
+if("Editor" IN_LIST imports)
+  message(FATAL_ERROR "The game must not need the editor.")
+endif()
+```
 
 ```cmake
 targets_get_file_owner(

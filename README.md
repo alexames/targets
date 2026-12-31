@@ -6,17 +6,30 @@
 [![Release](https://img.shields.io/github/v/tag/alexames/targets?label=release&sort=semver)](https://github.com/alexames/targets/tags)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
+Targets finds the dependencies that you forgot to declare. Say `mixer.cpp` includes `core/log.h`, but its
+library `Mixer` lists only `Formats`, which happens to use `Core`. Plain CMake builds that, until somebody
+changes `Formats`. Targets stops, and names the line and the missing dependency:
+
+```
+Source/Audio/mixer.cpp(3): error: Mixer includes core/log.h: Source/Core/Include/core/log.h
+requires a direct PRIVATE dependency on Engine::Core::Core
+```
+
 One call says everything about a target:
 
 ```cmake
 cpp_library(
     TARGET Mixer
     SOURCES
-        PUBLIC  audio/mixer.h
-        PRIVATE mixer.cpp
+        PUBLIC
+            audio/mixer.h
+        PRIVATE
+            mixer.cpp
     DEPENDENCIES
-        PUBLIC  Engine::Formats::Formats
-        PRIVATE fmt::fmt
+        PUBLIC
+            Engine::Formats::Formats
+        PRIVATE
+            fmt::fmt
 )
 ```
 
@@ -33,6 +46,21 @@ cpp_library(
 
 Targets is not at version 1.0 yet, so a new minor version can contain breaking changes. The
 [changelog](CHANGELOG.md) and the [migration guide](docs/MIGRATION.md) describe them.
+
+## When to use it
+
+Targets is made for applications and repositories with many C++ libraries of their own, for code that is
+generated during the build, and for teams that work in several checkouts. Something else fits better if
+
+- the project has only a few targets. Plain CMake is enough for those.
+- you publish a library that others build from source. They would need Targets and Python, too.
+- most of the code is in C++20 modules. The checks follow `#include`, not `import`, and such compiles are
+  [not cached](docs/API.md#targets_enable_compiler_cache).
+- you need builds that are isolated from the computer. See
+  [what the checks do not promise](#checked-inputs-caches-and-reproducible-builds).
+
+The checks take time. In a test with 100 small libraries on Windows, configuring again took about 14 seconds
+instead of 8, and a compile about 25 milliseconds longer.
 
 ## Install
 
@@ -107,7 +135,8 @@ targets_configure(
     WARNINGS strict
     COMPILER_CACHE AUTO
     TESTING
-    DEPENDENCIES "fmt CONFIG"
+    DEPENDENCIES
+        "fmt CONFIG"
 )
 targets_import_all()
 ```
@@ -133,17 +162,23 @@ cpp_library(
         PRIVATE
             mixer.cpp
             detail/ring_buffer.h
-            WINDOWS wasapi.cpp
-            DEFAULT silence.cpp
+            WINDOWS
+                wasapi.cpp
+            DEFAULT
+                silence.cpp
     DEPENDENCIES
-        PUBLIC  Engine::Formats::Formats
-        PRIVATE fmt::fmt
+        PUBLIC
+            Engine::Formats::Formats
+        PRIVATE
+            fmt::fmt
 )
 
 cpp_test(
     TARGET MixerTest
-    SOURCES mixer_test.cpp
-    DEPENDENCIES Mixer
+    SOURCES
+        mixer_test.cpp
+    DEPENDENCIES
+        Mixer
     SIZE small
 )
 ```
@@ -154,9 +189,14 @@ Nobody links a program, so its lists are plain:
 # Source/Player/CMakeLists.txt
 cpp_binary(
     TARGET Player
-    SOURCES main.cpp options.h options.cpp
-    DEPENDENCIES Engine::Audio::Mixer
-    DATA playlist.txt
+    SOURCES
+        main.cpp
+        options.h
+        options.cpp
+    DEPENDENCIES
+        Engine::Audio::Mixer
+    DATA
+        playlist.txt
 )
 ```
 
@@ -179,14 +219,21 @@ cpp_binary(
 genrule(
     TARGET FormatFiles
     TOOL make_enum.py
-    INPUTS audio.txt
-    OUTPUTS formats/audio.h formats/audio.cpp
-    ARGUMENTS <INPUT> <OUTPUTS>
+    INPUTS
+        audio.txt
+    OUTPUTS
+        formats/audio.h
+        formats/audio.cpp
+    ARGUMENTS
+        <INPUT>
+        <OUTPUTS>
 )
 
 cpp_library(
     TARGET Formats
-    SOURCES PUBLIC FormatFiles
+    SOURCES
+        PUBLIC
+            FormatFiles
 )
 ```
 
@@ -208,10 +255,14 @@ One call describes what to ship:
 # CMakeLists.txt
 targets_package(
     NAME Engine
-    BINARIES Engine::Player::Player
-    LIBRARIES Engine::Audio::Mixer Engine::Formats::Formats
+    BINARIES
+        Engine::Player::Player
+    LIBRARIES
+        Engine::Audio::Mixer
+        Engine::Formats::Formats
     LICENSE LICENSE
-    ARCHIVES ZIP
+    ARCHIVES
+        ZIP
 )
 ```
 
@@ -250,6 +301,7 @@ another machine. `LOCAL` turns this off for a rule.
 - There is no sandbox of the operating system. A tool can still read and write any file by its full path,
   and use the network.
 - Compilers, linkers and tests are not isolated. They see the whole computer and the variables of your shell.
+  Targets warns about some that change compiles, such as `CL` and `CPATH`.
 - The compiler, the SDK and the packages are those that CMake finds. Targets does not pin their versions.
 - A `CMakeLists.txt` can read any file and run any program while CMake configures.
 

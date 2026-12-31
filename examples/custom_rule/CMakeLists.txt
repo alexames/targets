@@ -21,7 +21,14 @@ function(script_bundle)
   targets_register("${bundle_TARGET}" SCRIPT)
 endfunction()
 
-script_bundle(TARGET Scripts FILES hello.lua DEFINITIONS PUBLIC HAVE_SCRIPTS)
+script_bundle(
+  TARGET Scripts
+  FILES
+    hello.lua
+  DEFINITIONS
+    PUBLIC
+      HAVE_SCRIPTS
+)
 get_target_property(folder CustomRule::Scripts FOLDER)
 get_target_property(defs Scripts INTERFACE_COMPILE_DEFINITIONS)
 if(NOT folder STREQUAL "CustomRule" OR NOT defs STREQUAL "HAVE_SCRIPTS")
