@@ -4,20 +4,21 @@
 include_guard(GLOBAL)
 include("${CMAKE_CURRENT_LIST_DIR}/../core/expressions.cmake")
 include("${CMAKE_CURRENT_LIST_DIR}/../core/output_paths.cmake")
+include("${CMAKE_CURRENT_LIST_DIR}/../core/project.cmake")
 include("${CMAKE_CURRENT_LIST_DIR}/../core/properties.cmake")
 
 # Report in out_var the root that maps a namespaced label to a subdirectory: the source tree
 # for _targets_source_root, the matching binary tree for _targets_binary_root.
 #
 # Both are recomputed on every call rather than cached, so each project in a multi-project
-# tree resolves its imports against its OWN Source directory -- a value frozen at
+# tree resolves its imports against its OWN source root -- a value frozen at
 # module-include time would be the first project's, and a Targets project embedded via
 # add_subdirectory/FetchContent would then look for its subdirectories in the wrong tree.
 function(_targets_source_root out_var)
   if(DEFINED _targets_${PROJECT_BINARY_DIR}_SOURCE_ROOT)
     set(${out_var} "${_targets_${PROJECT_BINARY_DIR}_SOURCE_ROOT}" PARENT_SCOPE)
   else()
-    set(${out_var} "${PROJECT_SOURCE_DIR}/Source" PARENT_SCOPE)
+    set(${out_var} "${PROJECT_SOURCE_DIR}" PARENT_SCOPE)
   endif()
 endfunction()
 
@@ -25,7 +26,7 @@ function(_targets_binary_root out_var)
   if(DEFINED _targets_${PROJECT_BINARY_DIR}_BINARY_ROOT)
     set(${out_var} "${_targets_${PROJECT_BINARY_DIR}_BINARY_ROOT}" PARENT_SCOPE)
   else()
-    set(${out_var} "${PROJECT_BINARY_DIR}/Source" PARENT_SCOPE)
+    set(${out_var} "${PROJECT_BINARY_DIR}" PARENT_SCOPE)
   endif()
 endfunction()
 
@@ -276,11 +277,13 @@ endfunction()
 # Import every subdirectory of dir that holds a CMakeLists.txt, recursively. dir is relative to
 # the enclosing project's source root, or an absolute path below it.
 #
-# Build directories are skipped, and so are this library, if the project has a copy of it, and what
-# a directory adds with add_subdirectory(). A directory that calls project() decides by itself what
+# This skips the folders of EXCLUDE, which are relative to dir, what _targets_skips_folder() names, and
+# what a directory adds with add_subdirectory(). A label can still import them. A directory that calls project() decides by itself what
 # of it belongs to the build. Directories are visited in glob order, so a project whose targets
 # depend on each other relies on import_dependencies() rather than on this ordering.
 function(import_all dir)
+  cmake_parse_arguments(PARSE_ARGV 1 import "" "" "EXCLUDE")
+  _targets_check(import_all import EXCLUDE)
   _targets_source_root(source_root)
   get_filename_component(dir "${dir}" ABSOLUTE BASE_DIR "${source_root}")
   if(NOT IS_DIRECTORY "${dir}")
@@ -289,17 +292,20 @@ function(import_all dir)
       "which targets_configure(SOURCE_ROOT <folder>) changes.")
   endif()
   _targets_note_directories("${CMAKE_SOURCE_DIR}")
+  _targets_excluded_folders(excluded "${dir}" ${import_EXCLUDE})
   _targets_import_below("${dir}")
 endfunction()
 
-# This reads source_root of import_all().
+# This reads source_root and excluded of import_all().
 function(_targets_import_below dir)
-  get_filename_component(library "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/../.." ABSOLUTE)
   _targets_glob_path(pattern "${dir}")
   file(GLOB children "${pattern}/*")
   foreach(child IN LISTS children)
-    if(NOT IS_DIRECTORY "${child}" OR EXISTS "${child}/CMakeCache.txt"
-       OR child STREQUAL CMAKE_BINARY_DIR OR child STREQUAL library)
+    if(NOT IS_DIRECTORY "${child}")
+      continue()
+    endif()
+    _targets_skips_folder(skipped "${child}" ${excluded})
+    if(skipped)
       continue()
     endif()
     if(EXISTS "${child}/CMakeLists.txt")

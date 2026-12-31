@@ -1,7 +1,6 @@
 # Configure-mode test for C++20 module-scanning suppression.
 #
-# cpp_target defaults CXX_STANDARD to 23. Under CMP0155 NEW, CMake then dependency-scans every
-# translation unit to discover module imports and order module compilation. Targets exposes no
+# Under CMP0155 NEW, CMake dependency-scans every C++20 translation unit to discover module imports and order module compilation. Targets exposes no
 # way to declare a module interface unit, so that scan can never find one, and cpp_target sets
 # CXX_SCAN_FOR_MODULES OFF on every compiled target. This project reads the property back off a
 # library and an executable.
@@ -23,6 +22,7 @@ project(TestCppTargetScanForModules LANGUAGES CXX)
 
 list(APPEND CMAKE_MODULE_PATH "${CMAKE_CURRENT_LIST_DIR}/../../../cmake")
 include(Targets)
+targets_configure(CXX_STANDARD 20)
 
 cmake_policy(GET CMP0155 _cmp0155)
 if(NOT _cmp0155 STREQUAL "NEW")

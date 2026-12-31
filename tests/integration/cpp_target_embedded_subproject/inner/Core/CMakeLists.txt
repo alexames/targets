@@ -1,4 +1,4 @@
-# Defines a target under the inner project's Source/Core directory. With the namespace
+# Defines a target under the inner project's Core directory. With the namespace
 # root defaulting to ${PROJECT_SOURCE_DIR}/Source (the inner project), the alias and IDE
 # folder must be derived as Inner::Core::InnerLib and "Inner/Core" -- keyed off the inner
 # PROJECT_NAME, never the outer CMAKE_PROJECT_NAME ("Outer").
@@ -10,7 +10,7 @@
 # It also depends on Inner::Sub::HelperLib, which is defined in a sibling subdirectory and
 # must be auto-imported. Auto-import both matches on the enclosing project name (Inner) and
 # resolves the target's subdirectory against the enclosing project's source root
-# (inner/Source/Sub). Before the fix, the label root (Inner) never matched the top-level
+# (inner/Sub). Before the fix, the label root (Inner) never matched the top-level
 # CMAKE_PROJECT_NAME (Outer), so the dependency was silently skipped; and even a match
 # would have resolved against the frozen top-level source root.
 

@@ -112,7 +112,7 @@ cpp_library(
 | `DEFINITIONS` | Preprocessor definitions, such as `NAME` or `NAME=1`. |
 | `COPTS`, `LINKOPTS` | Options for the compiler and the linker. `PRIVATE` linker options of a static library have no effect, because only what links it runs a linker. |
 | `COMPILE_FEATURES` | Names for `target_compile_features()`, such as `cxx_std_20`. A `PUBLIC` one makes consumers use at least that standard. |
-| `CXX_STANDARD` | Default: that of the [project](#project-settings), then `CMAKE_CXX_STANDARD`, then 23. |
+| `CXX_STANDARD` | Default: that of the [project](#project-settings), then `CMAKE_CXX_STANDARD`, then 17. |
 | `WARNINGS`, `WERROR`, `SANITIZERS`, `LTO` | See [warnings, sanitizers and LTO](#warnings-sanitizers-and-lto). |
 | `NO_WERROR`, `NO_LTO`, `NO_PIC`, `NO_DEFAULT_FLAGS` | Leave out a setting of the project, or all of its compiler and linker options. |
 | `PRECOMPILE_HEADERS` | Headers to compile only once, such as `<vector>` or `common.h`. `PUBLIC` ones also for those who link the library in this build. |
@@ -120,7 +120,7 @@ cpp_library(
 
 | Where it goes | |
 | --- | --- |
-| `HEADER_DIR` | Where relative `PUBLIC` files are. Default: that of the project, or else `Include`. |
+| `HEADER_DIR` | Where relative `PUBLIC` files are. Default: that of the project, or else the directory of the `CMakeLists.txt`. |
 | `SOURCE_DIR` | Where relative `PRIVATE` files are. Default: the directory of the `CMakeLists.txt`. |
 | `INSTALL`, `EXPORT` | See [installing](#installing--exporting-libraries). |
 | `EXPORT_HEADER`, `WINDOWS_EXPORT_ALL_SYMBOLS` | How a [shared library](#shared-libraries-on-windows) offers its symbols. |
@@ -552,14 +552,14 @@ Every setting is optional. A switch stands alone, or takes `ON` or `OFF`, such a
 
 | Layout | Default | |
 | --- | --- | --- |
-| `SOURCE_ROOT` | `Source` | Where [labels](#labels-and-directories) and IDE folders start, and `targets_import_all()`. |
-| `BINARY_ROOT` | `Source` in the build directory | The build directories of imported directories. |
-| `HEADER_DIR` | `Include` | Where `PUBLIC` files are, relative to each `CMakeLists.txt`. `.` keeps them beside the sources. |
+| `SOURCE_ROOT` | the directory of the project | Where [labels](#labels-and-directories) and IDE folders start, and `targets_import_all()`. |
+| `BINARY_ROOT` | the build directory of the project | The build directories of imported directories. |
+| `HEADER_DIR` | `.` | Where `PUBLIC` files are, relative to each `CMakeLists.txt`, such as `include`. |
 | `DEPENDENCIES` | | Runs `find_package(<entry> REQUIRED)` for each entry. Quote one with arguments. |
 
 | Compiling | Default | |
 | --- | --- | --- |
-| `CXX_STANDARD` | `CMAKE_CXX_STANDARD`, or else 23 | |
+| `CXX_STANDARD` | `CMAKE_CXX_STANDARD`, or else 17 | |
 | `DEFINITIONS`, `COPTS`, `LINKOPTS` | | Private to each target, ahead of its own. |
 | `WARNINGS` | `default` | See [warnings, sanitizers and LTO](#warnings-sanitizers-and-lto). |
 | `WERROR`, `SANITIZERS`, `LTO` | off | The same. |
@@ -610,8 +610,8 @@ directories below `SOURCE_ROOT`, and the name of the target.
 
 | `CMakeLists.txt` in | declares | Label |
 | --- | --- | --- |
-| `Source/Audio` | `TARGET Mixer` | `Engine::Audio::Mixer` |
-| `Source/Audio/Codecs` | `TARGET Ogg` | `Engine::Audio::Codecs::Ogg` |
+| `Audio` | `TARGET Mixer` | `Engine::Audio::Mixer` |
+| `Audio/Codecs` | `TARGET Ogg` | `Engine::Audio::Codecs::Ogg` |
 
 A label under `DEPENDENCIES`, or among the files or targets of another rule, imports the directory
 that it names, so nobody has to keep `add_subdirectory()` calls in order. Directories that import each
@@ -622,18 +622,20 @@ keeps its labels when another one embeds it.
 
 | Function | |
 | --- | --- |
-| `targets_import_all()` | Import every directory below `SOURCE_ROOT` that has a `CMakeLists.txt`, except for build directories. This is what most projects need. A directory with a `project()` adds those below it by itself. |
-| `import_all(<dir>)` | The same for a directory in there. |
+| `targets_import_all([EXCLUDE <dir>...])` | Import every directory below `SOURCE_ROOT` that has a `CMakeLists.txt`, except for build trees, hidden directories such as `.git`, and those of `EXCLUDE`, which are relative to `SOURCE_ROOT`. This is what most projects need. A directory with a `project()` adds those below it by itself. |
+| `import_all(<dir> [EXCLUDE <dir>...])` | The same for a directory in there, to which `EXCLUDE` is relative. |
 | `import_subdirectory(<dir>)` | Import one directory, relative to `SOURCE_ROOT`, unless that has happened. |
 | `import_dependencies(<target> "<label>;...")` | Import what these labels name. The rules call it for you. |
 
 `find_targets()` adds all directories below `DIRECTORY` that have a `CMakeLists.txt`, in no particular
-order. With `NAME`, it adds only those that also have a file of that name:
+order. It skips the same ones as `targets_import_all()`. With `NAME`, it adds only those that also have a
+file of that name:
 
 ```cmake
 find_targets(
     [DIRECTORY <dir>]
     [NAME <file>]
+    [EXCLUDE <dir>...]
 )
 ```
 
@@ -821,7 +823,7 @@ joins a build unnoticed.
 
 | Entry | is relative to | Include it as |
 | --- | --- | --- |
-| `PUBLIC audio/mixer.h` | `HEADER_DIR` (`Include`) | `#include "audio/mixer.h"`, in this target and in all that link it |
+| `PUBLIC audio/mixer.h` | `HEADER_DIR` (`.`) | `#include "audio/mixer.h"`, in this target and in all that link it |
 | `PRIVATE mixer.cpp detail/ring.h` | `SOURCE_DIR` (`.`) | `#include "detail/ring.h"`, in this target only |
 
 - Headers are used where they are. Nothing is copied.

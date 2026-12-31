@@ -9,7 +9,7 @@ project(PackagingExample VERSION 1.0.0 LANGUAGES CXX)
 list(APPEND CMAKE_MODULE_PATH "${CMAKE_CURRENT_LIST_DIR}/../../cmake")
 include(Targets)
 
-targets_configure(SOURCE_ROOT Source HEADER_DIR . CXX_STANDARD 17)
+targets_configure(SOURCE_ROOT Source)
 
 # The labels import the directories below Source. Other projects can use the library as
 # Hello::Welcome::Welcome after find_package(Hello 1.0 CONFIG REQUIRED).

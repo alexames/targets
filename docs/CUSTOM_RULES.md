@@ -44,9 +44,8 @@ CMakeLists.txt
 cmake/
     message_compiler.py     the tool
     message_library.cmake   the rule
-Source/
-    World/                  a library with a message
-    Game/                   one whose message uses that of World, and a test
+World/                      a library with a message
+Game/                       one whose message uses that of World, and a test
 ```
 
 ### 1. The tool
@@ -187,12 +186,12 @@ project(Space LANGUAGES CXX)
 find_package(Targets CONFIG REQUIRED)
 include(cmake/message_library.cmake)
 
-targets_configure(HEADER_DIR . CXX_STANDARD 17 TESTING TEST_FRAMEWORK none)
+targets_configure(TESTING TEST_FRAMEWORK none)
 targets_import_all()
 ```
 
 ```cmake
-# Source/World/CMakeLists.txt
+# World/CMakeLists.txt
 message_library(
     TARGET WorldMessages
     MESSAGES
@@ -201,7 +200,7 @@ message_library(
 ```
 
 ```
-# Source/World/world/position.msg
+# World/world/position.msg
 x int
 y int
 ```
@@ -214,7 +213,7 @@ of their own. The rule works wherever its folder is.
 A message of one library can import one of another. The call says so in the same way as for C++:
 
 ```cmake
-# Source/Game/CMakeLists.txt
+# Game/CMakeLists.txt
 message_library(
     TARGET GameMessages
     MESSAGES
@@ -234,14 +233,14 @@ cpp_test(
 ```
 
 ```
-# Source/Game/game/player.msg
+# Game/game/player.msg
 import world/position.msg
 name text
 position Position
 ```
 
 ```cpp
-// Source/Game/messages_test.cpp
+// Game/messages_test.cpp
 #include "game/player.h"
 #include "world/position.h"
 

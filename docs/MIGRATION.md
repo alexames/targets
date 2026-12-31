@@ -135,7 +135,7 @@ The rules differ from the commands of CMake in these points:
 | `genrule` | [`genrule()`](GENERATED_FILES.md#coming-from-bazel-or-from-add_custom_command) |
 | `cc_proto_library`, `cc_grpc_library` | `protobuf_cpp_library()`, `grpc_cpp_library()` |
 | `pkg_tar`, `pkg_zip` | [`targets_package()`](API.md#targets_package) |
-| `//audio:mixer` | `Engine::Audio::Mixer` for the target `Mixer` in `Source/Audio` of the project `Engine` |
+| `//audio:mixer` | `Engine::Audio::Mixer` for the target `Mixer` in `Audio` of the project `Engine` |
 | `.bazelrc`, `MODULE.bazel` | [`targets_configure()`](API.md#project-settings), and vcpkg for the packages |
 | `BUILD` | `CMakeLists.txt` |
 | `bazel build //...`, `bazel test //...` | `cmake --build build`, `ctest --test-dir build` |
@@ -143,7 +143,7 @@ The rules differ from the commands of CMake in these points:
 
 - Includes start at the top of the workspace in Bazel, and at the `HEADER_DIR` of a library in Targets. To
   keep the lines `#include "audio/mixer.h"` and the directories as they are, write
-  `targets_configure(SOURCE_ROOT . HEADER_DIR "${CMAKE_CURRENT_SOURCE_DIR}")` in the top-level file, and name
+  `targets_configure(HEADER_DIR "${CMAKE_CURRENT_SOURCE_DIR}")` in the top-level file, and name
   the headers from there: `SOURCES PUBLIC audio/mixer.h PRIVATE mixer.cpp` in `audio/CMakeLists.txt`.
   Generated ones need the folder, too: `OUTPUTS audio/version.h` for a `genrule()`, and
   `PROTO_ROOT_DIR ..` for the schemas of a folder.

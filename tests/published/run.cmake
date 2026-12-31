@@ -27,7 +27,7 @@ function(build name project)
   if(project MATCHES "^(usage|rules)$")
     set(tools "")
   elseif(project STREQUAL "engine")
-    set(tools "${source}/Source/Formats")
+    set(tools "${source}/Formats")
   else()
     set(tools "${source}")
     file(COPY "${repo}/examples/generated_files/color.txt" "${repo}/examples/generated_files/shape.txt"

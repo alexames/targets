@@ -5,7 +5,7 @@
 `genrule()` runs a tool during the build. The name of the rule then stands for the files that it makes.
 
 ```cmake
-# Source/Formats/CMakeLists.txt
+# Formats/CMakeLists.txt
 genrule(
     TARGET FormatFiles
     TOOL make_enum.py

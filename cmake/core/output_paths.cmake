@@ -86,3 +86,26 @@ function(_targets_depfile OUT_VAR PATH)
   endif()
   set(${OUT_VAR} "${PATH}" PARENT_SCOPE)
 endfunction()
+
+# Report whether a search for CMakeLists.txt files leaves a folder out: a build tree, this library, a
+# hidden folder such as .git, and those in ARGN, which are absolute.
+function(_targets_skips_folder out folder)
+  get_filename_component(library "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/../.." ABSOLUTE)
+  if(folder MATCHES "/[.][^/]*$" OR EXISTS "${folder}/CMakeCache.txt" OR folder STREQUAL library
+     OR folder STREQUAL CMAKE_BINARY_DIR OR folder IN_LIST ARGN)
+    set(${out} TRUE PARENT_SCOPE)
+  else()
+    set(${out} FALSE PARENT_SCOPE)
+  endif()
+endfunction()
+
+# Report the folders that EXCLUDE names, relative to the one that is searched, as absolute paths.
+function(_targets_excluded_folders out dir)
+  set(folders "")
+  foreach(folder IN LISTS ARGN)
+    cmake_path(ABSOLUTE_PATH folder BASE_DIRECTORY "${dir}" NORMALIZE)
+    string(REGEX REPLACE "/$" "" folder "${folder}")
+    list(APPEND folders "${folder}")
+  endforeach()
+  set(${out} "${folders}" PARENT_SCOPE)
+endfunction()

@@ -25,7 +25,7 @@ This describes version 0.16. CMake prints the version that a project uses: `Targ
 ## Libraries
 
 ```cmake
-# Source/Audio/CMakeLists.txt
+# Audio/CMakeLists.txt
 cpp_library(
     TARGET Mixer
     SOURCES
@@ -48,9 +48,8 @@ cpp_library(
 
 - **List every file, headers too.** There is no globbing. An `#include` of a file that no target
   declares is an error.
-- **`SOURCES PUBLIC`** is what other targets include. These files are relative to `HEADER_DIR`, which is
-  the folder `Include` beside the `CMakeLists.txt` unless `targets_configure()` or the rule says
-  otherwise. Here it is `Source/Audio/Include/audio/mixer.h`, for `#include "audio/mixer.h"`.
+- **`SOURCES PUBLIC`** is what other targets include. These files are relative to `HEADER_DIR`, by
+  default the directory of the `CMakeLists.txt`. Here it is `Audio/audio/mixer.h`, for `#include "audio/mixer.h"`.
 - **`SOURCES PRIVATE`** is everything else, relative to `SOURCE_DIR`, by default the directory of the
   `CMakeLists.txt`.
 - **`DEPENDENCIES PUBLIC`** is for libraries that a `PUBLIC` header includes. All others are `PRIVATE`.
@@ -68,7 +67,7 @@ of each public class and function.
 ## Programs and tests
 
 ```cmake
-# Source/Player/CMakeLists.txt
+# Player/CMakeLists.txt
 cpp_binary(
     TARGET Player
     SOURCES
@@ -83,7 +82,7 @@ cpp_binary(
 ```
 
 ```cmake
-# Source/Audio/CMakeLists.txt
+# Audio/CMakeLists.txt
 cpp_test(
     TARGET MixerTest
     SOURCES
@@ -109,7 +108,7 @@ cpp_test(
 
 A target is called by its bare name in its own `CMakeLists.txt`, and by its label elsewhere:
 `<project>::<directories>::<target>`. The directories start below `SOURCE_ROOT` of the project, by default
-`Source`. The target `Mixer` in `Source/Audio` of `project(Engine)` is `Engine::Audio::Mixer`.
+its own directory. The target `Mixer` in `Audio` of `project(Engine)` is `Engine::Audio::Mixer`.
 
 A label in a rule adds its directory by itself, so there are no `add_subdirectory()` calls to write or to
 order. Within one file, declare a target before you use it. Two directories should not depend on each other.

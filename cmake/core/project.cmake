@@ -418,20 +418,19 @@ endfunction()
 
 function(targets_import_all)
   _targets_source_root(root)
-  foreach(folder IN LISTS ARGN)
-    get_filename_component(folder "${folder}" ABSOLUTE)
-    if(NOT folder STREQUAL root)
-      message(FATAL_ERROR
-        "targets_import_all imports what is below ${root}, not ${folder}. Choose the folder with "
-        "targets_configure(SOURCE_ROOT <folder>).")
-    endif()
-  endforeach()
+  cmake_parse_arguments(PARSE_ARGV 0 import "" "" "EXCLUDE")
+  if(import_UNPARSED_ARGUMENTS)
+    message(FATAL_ERROR
+      "targets_import_all imports what is below ${root}, not ${import_UNPARSED_ARGUMENTS}. Choose the "
+      "folder with targets_configure(SOURCE_ROOT <folder>).")
+  endif()
+  _targets_check(targets_import_all import EXCLUDE)
   if(NOT IS_DIRECTORY "${root}")
     message(FATAL_ERROR
       "targets_import_all: there is no directory ${root}. Name the one that holds the sources with "
       "targets_configure(SOURCE_ROOT <folder>).")
   endif()
-  import_all("${root}")
+  import_all("${root}" EXCLUDE ${import_EXCLUDE})
 endfunction()
 
 function(targets_register target rule)

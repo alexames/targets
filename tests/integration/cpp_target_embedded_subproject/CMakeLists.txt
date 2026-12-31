@@ -14,7 +14,7 @@ project(Outer LANGUAGES CXX)
 list(APPEND CMAKE_MODULE_PATH "${CMAKE_CURRENT_LIST_DIR}/../../../cmake")
 include(Targets)
 
-targets_configure(SOURCE_ROOT inner BINARY_ROOT out CXX_STANDARD 17)
+targets_configure(SOURCE_ROOT inner BINARY_ROOT out CXX_STANDARD 20)
 add_subdirectory(inner)
 targets_get_targets(OUTPUT outer)
 if(outer)

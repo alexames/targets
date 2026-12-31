@@ -22,7 +22,8 @@ targets_configure(
 targets_import_all()
 ```
 
-`targets_import_all()` adds each directory below `SOURCE_ROOT` that has a `CMakeLists.txt`.
+`targets_import_all()` adds each directory below `SOURCE_ROOT` that has a `CMakeLists.txt`,
+except for build trees, hidden directories and those of `EXCLUDE <dir>...`.
 
 If Targets is a folder of the repository, `add_subdirectory(third_party/targets)` and `include(Targets)` take
 the place of `find_package(Targets)`. After `FetchContent_MakeAvailable(targets)`, it is
@@ -34,10 +35,10 @@ A switch stands alone, or takes `ON` or `OFF`. All are optional.
 
 | Setting | Default | |
 | --- | --- | --- |
-| `SOURCE_ROOT <dir>` | `Source` | Where labels start |
-| `HEADER_DIR <dir>` | `Include` | Where `SOURCES PUBLIC` are, relative to each `CMakeLists.txt`. `.` for headers beside the sources. |
+| `SOURCE_ROOT <dir>` | the project | Where labels start |
+| `HEADER_DIR <dir>` | `.` | Where `SOURCES PUBLIC` are, relative to each `CMakeLists.txt`. |
 | `DEPENDENCIES "<package> <arguments>"...` | | `find_package(... REQUIRED)` for each |
-| `CXX_STANDARD <n>` | `CMAKE_CXX_STANDARD`, else 23 | |
+| `CXX_STANDARD <n>` | `CMAKE_CXX_STANDARD`, else 17 | |
 | `DEFINITIONS`, `COPTS`, `LINKOPTS` | | For each target, as `PRIVATE` |
 | `WARNINGS <off\|default\|strict>` | `default` | Those that the compiler always gives |
 | `WERROR` | off | |
