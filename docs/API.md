@@ -2,7 +2,7 @@
 
 Every rule is a CMake function with named arguments. In the signatures, `[...]` marks what is
 optional, and `...` a list. New to Targets? The [README](../README.md) builds a small project step by
-step.
+step, and [What the rules do for you](FEATURES.md) explains the checks, caches and defaults behind them.
 
 | C++ targets | |
 | --- | --- |
@@ -26,6 +26,7 @@ step.
 | [`targets_test()`](#targets_test) | A test that runs any command |
 | [`targets_package()`](#targets_package) and others | What to install and to ship |
 | [`targets_validate()`](#inspection) and others | Look at the targets of a project |
+| [Rules of your own](#rules-of-your-own) | Functions for rules that you write |
 
 | Topics | |
 | --- | --- |
@@ -124,8 +125,8 @@ cpp_library(
 | `FOLDER` | Folder in an IDE. Default: that of the label. |
 | `PROPERTIES` | Any other properties of a CMake target. A value can be empty or a list: `PREFIX ""`. |
 
-A library that offers nothing to those who link it, neither a file nor a dependency nor a `PUBLIC`
-entry, is an error. It is usually a mistake.
+A library with nothing to compile that also offers nothing to those who link it, neither a file nor a
+dependency nor a `PUBLIC` entry, is an error. It is usually a mistake.
 
 ### `cpp_binary()`
 
@@ -238,8 +239,8 @@ the folder and with the settings of one of them, and a warning says so.
 
 ### `genrule()`
 
-Run a tool during the build to make files. [Generating files](GENERATED_FILES.md) is the guide, with
-an explanation of each argument and of the placeholders.
+Run a tool during the build to make files. [Generating files](GENERATED_FILES.md) is the guide, and has
+more about each argument.
 
 ```cmake
 genrule(
@@ -269,6 +270,24 @@ genrule(
     ARGUMENTS <INPUT> <OUTPUTS>
 )
 ```
+
+| Argument | |
+| --- | --- |
+| `TOOL` | What to run: a Python or CMake script, a program of the project or of a package, an interpreter with its script, or a program of the computer. [More](GENERATED_FILES.md#the-tool) |
+| `INPUTS` | Files and rules that every run reads. The tool sees nothing else of the project. [More](GENERATED_FILES.md#inputs) |
+| `FOR_EACH` | Run the tool once for each of these files, instead of once in all. |
+| `OUTPUTS` | The files that a run makes, relative to the build directory. [More](GENERATED_FILES.md#outputs) |
+| `OUTPUT_DIRECTORIES` | Folders whose files [only the tool knows](GENERATED_FILES.md#files-whose-names-only-the-tool-knows). |
+| `BYPRODUCTS` | Further outputs, such as a log, that the placeholders leave out. |
+| `ARGUMENTS` | The command line, with placeholders such as `<INPUT>`, `<OUTPUT>` and `<STEM>`. [All of them](GENERATED_FILES.md#placeholders) |
+| `ENVIRONMENT` | Variables for the tool. It does not get those of your shell. |
+| `WORKING_DIRECTORY` | Where the tool runs. Default: the build directory of the `CMakeLists.txt`. |
+| `CACHEABLE` | [Share the results](GENERATED_FILES.md#sharing-results-between-checkouts) between checkouts. |
+| `LOCAL` | Run the tool [in place](GENERATED_FILES.md#tools-that-find-their-own-inputs) and with your environment. |
+| `DEPFILE` | The tool writes down what it read. Needs `LOCAL`. |
+| `ALL` | Make the files in every build, even if no target uses them. |
+
+`TARGET`, `TOOL`, and one of `OUTPUTS` and `OUTPUT_DIRECTORIES` are required.
 
 The name of the rule stands for its files: under `SOURCES` and `DATA` of the C++ rules, under `FILES`
 of `targets_resources()` and `targets_package()`, and under `INPUTS` and `FOR_EACH` of other rules.
@@ -420,6 +439,17 @@ targets_resources(
     [DESTINATION <folder>]
 )
 ```
+
+```cmake
+targets_resources(
+    TARGET Player
+    FILES settings.json
+    DIRECTORIES assets/sounds
+    DESTINATION data
+)
+```
+
+This copies `data/settings.json` and `data/sounds` beside the program.
 
 - Each file and folder keeps its name below `DESTINATION`, a folder beside the program. A slash at the
   end of a folder changes nothing. The files of a [rule](GENERATED_FILES.md) keep their folders, too.
@@ -580,6 +610,10 @@ find_targets(
 )
 ```
 
+```cmake
+find_targets(DIRECTORY plugins NAME plugin.json)
+```
+
 `set_folder_for_targets()` sets the IDE folder of targets that no rule made:
 
 ```cmake
@@ -589,10 +623,14 @@ set_folder_for_targets(
 )
 ```
 
+```cmake
+set_folder_for_targets(FOLDER ThirdParty TARGETS zlib png)
+```
+
 ### `targets_enable_compiler_cache()`
 
 Route C and C++ compiles through ccache or sccache. `targets_configure(COMPILER_CACHE AUTO)` calls
-this for you.
+this for you. [Compiler cache](FEATURES.md#compiler-cache) is an introduction.
 
 ```cmake
 targets_enable_compiler_cache(
@@ -600,6 +638,10 @@ targets_enable_compiler_cache(
     [BASE_DIR <dir>]
     [REQUIRED]
 )
+```
+
+```cmake
+targets_enable_compiler_cache(PROGRAM ccache REQUIRED)
 ```
 
 | Argument | |
@@ -685,6 +727,16 @@ targets_test(
     [FIXTURES_SETUP <name>...]
     [FIXTURES_REQUIRED <name>...]
     [FIXTURES_CLEANUP <name>...]
+)
+```
+
+```cmake
+targets_test(
+    NAME player_rejects_unknown_options
+    COMMAND Player --no-such-option
+    EXPECTED_FAILURE
+    TIMEOUT 10
+    LABELS smoke
 )
 ```
 
@@ -1185,6 +1237,13 @@ targets_package_files(
 )
 ```
 
+```cmake
+targets_package_files(
+    PACKAGE Engine
+    FILES INTO share/Engine/presets loud.json quiet.json
+)
+```
+
 | Argument | |
 | --- | --- |
 | `DESTINATION` | The folder for entries without `INTO`. The default is that of `targets_package()`. |
@@ -1207,6 +1266,16 @@ targets_distribution(
     [DESCRIPTION <text>]
     [LICENSE <file>]
     [README <file>]
+)
+```
+
+```cmake
+targets_distribution(
+    NAME EngineSuite
+    PACKAGES Engine EngineTools
+    GENERATORS ZIP DEB
+    CONTACT "jane@example.com"
+    LICENSE LICENSE
 )
 ```
 
@@ -1277,7 +1346,14 @@ targets_validate(
 )
 ```
 
-Stops if something is wrong with the whole project:
+```cmake
+targets_import_all()
+targets_validate(NO_CYCLES NO_TEST_DEPENDENCIES NO_UNRESOLVED_DEPENDENCIES)
+targets_get_targets(OUTPUT libraries TYPE LIBRARY)
+targets_inventory(OUTPUT targets.json)
+```
+
+`targets_validate()` stops if something is wrong with the whole project:
 
 | Argument | Stops if |
 | --- | --- |
@@ -1295,8 +1371,8 @@ Stops if something is wrong with the whole project:
 | `targets_identity(<target>)` | Give a target its label and its IDE folder |
 | `targets_register(<target> <type>)` | Include it in the functions above |
 
-[Generating files](GENERATED_FILES.md#your-own-rules) shows how to wrap rules in a function, which is
-often enough. [Rules that create other targets](CUSTOM_RULES.md) uses these functions.
+[Writing your own rules](CUSTOM_RULES.md) builds a rule like `flatbuffer_cpp_library()` step by step, and shows
+where these functions are useful.
 
 ## Maintenance
 

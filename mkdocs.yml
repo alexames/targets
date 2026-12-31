@@ -1,0 +1,57 @@
+# The website, https://alexames.github.io/targets. CONTRIBUTING.md says how to build it.
+site_name: Targets
+site_description: Build rules for C++ in the style of Bazel, made of ordinary CMake
+site_url: https://alexames.github.io/targets/
+repo_url: https://github.com/alexames/targets
+repo_name: alexames/targets
+edit_uri: ""
+
+docs_dir: docs
+hooks: [website/hooks.py]
+
+nav:
+  - Home: index.md
+  - API reference: API.md
+  - What the rules do for you: FEATURES.md
+  - Generating files: GENERATED_FILES.md
+  - Writing your own rules: CUSTOM_RULES.md
+  - Migration: MIGRATION.md
+  - Changelog: CHANGELOG.md
+
+theme:
+  name: material
+  font: false  # Those of the system, instead of a request to Google
+  icon:
+    logo: material/bullseye-arrow
+  features:
+    - content.code.copy
+    - navigation.top
+    - navigation.tracking
+    - search.highlight
+    - toc.follow
+  palette:
+    - media: "(prefers-color-scheme: light)"
+      scheme: default
+      primary: indigo
+      toggle: {icon: material/weather-night, name: Dark}
+    - media: "(prefers-color-scheme: dark)"
+      scheme: slate
+      primary: indigo
+      toggle: {icon: material/weather-sunny, name: Light}
+
+markdown_extensions:
+  - tables
+  - pymdownx.highlight
+  - pymdownx.inlinehilite
+  - pymdownx.superfences
+  - toc:
+      permalink: true
+      toc_depth: 3
+      # The anchors of GitHub, which the links in the documents use
+      slugify: !!python/object/apply:pymdownx.slugs.slugify {kwds: {case: lower}}
+
+validation:
+  links:
+    anchors: warn
+    unrecognized_links: warn
+    not_found: warn
