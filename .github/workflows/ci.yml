@@ -78,7 +78,7 @@ jobs:
         run: |
           for program in executable_with_deps/CalculatorApp shared_library/GreeterApp \
               data_files/DataApp embed_binary/EmbedBinaryDemo generated_files/NamesApp \
-              packaging/Source/App/HelloApp toolchain_hygiene/HygieneApp; do
+              packaging/App/HelloApp toolchain_hygiene/HygieneApp; do
             folder="build/examples/$(dirname "$program")"
             if [ "$RUNNER_OS" = Windows ]; then folder="$folder/Release"; fi
             echo "== $program"
