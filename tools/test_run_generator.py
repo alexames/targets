@@ -870,9 +870,9 @@ class Local(Base):
                           "open('out.d', 'w', encoding='mbcs').write('out.txt: ' + sys.argv[1].replace(' ', '\\\\ '))",
                           *fields, arguments=[other])
             self.assertIn("/é.txt", self.made()["out.d"])
-        # A tool may find nothing. CMake 3.20 wants a space behind the colon.
+        # A tool may find nothing. CMake 3.26 drops an empty list.
         self.generate("open('out.txt', 'w'); open('out.d', 'w').write('out.txt:')", *fields)
-        self.assertEqual(self.made()["out.d"], f"{here}/out.txt: \n")
+        self.assertRegex(self.made()["out.d"], r"/out\.txt: \\\n  \S.*/run_generator\.py \n$")
         printed = self.generate("open('out.txt', 'w')", *fields, status=1)
         self.assertIn("Give it <DEPFILE> in ARGUMENTS", printed)
 
