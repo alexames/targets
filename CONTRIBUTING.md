@@ -15,7 +15,7 @@ nothing to compile.
 | `cmake/codegen/` | Rules for FlatBuffers, Protobuf and gRPC |
 | `cmake/dependencies/` | Labels, and which directories take part |
 | `cmake/utils/` | Compiler cache, `embed_binary()`, and maintenance |
-| `tools/` | Python scripts that run during a build, others for maintenance, and their tests |
+| `tools/` | Python scripts that run during a build, and their tests |
 | `docs/` | The reference and the guides |
 | `skills/` | The skill for coding agents |
 | `mkdocs.yml`, `website/` | What makes the website out of the README and `docs/` |

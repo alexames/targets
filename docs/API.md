@@ -1485,37 +1485,6 @@ most other agents look. Each configure brings the skill up to date with the vers
 changes nothing if it is, and removes files that an earlier version put there. Only the top-level
 project does this. In a read-only checkout, an outdated skill is a warning.
 
-### Scripts
-
-Two scripts keep `CMakeLists.txt` files up to date. They need Python 3.10. `targets_tools_dir(<variable>)`
-tells where they are. They show what they would change, and change the files only with `--write`.
-
-```sh
-python "$tools/cmake_file_sync.py" --source-dir Source
-python "$tools/cmake_regenerate.py" --source-dir Source --vcpkg-installed build/vcpkg_installed/x64-linux
-```
-
-- `cmake_file_sync.py` follows files and folders that you moved with `git mv` below the same directory,
-  and takes out entries of `SOURCES` and `SCHEMAS` if a commit had their file and it is gone now. Other
-  missing files stay listed, and it says why. Run it before you commit, because git tells it only about
-  changes since the last commit. It does not add new files, because it cannot know which target they
-  belong to.
-- `cmake_regenerate.py` compares `DEPENDENCIES` with the `#include` lines. It adds a library if no other
-  one offers a header that the target includes, moves libraries between `PUBLIC` and `PRIVATE`, and takes
-  out labels whose library a commit had and that is gone now. Everything else is up to you: it lists
-  headers that several targets or no target offers, libraries that only the files for some platforms need
-  or that an `if()` can leave out, packages that a library of yours may hand on, and labels that nothing
-  seems to declare. It also lists dependencies that no include needs. A library can be needed without an
-  include, so only `--prune` takes these out, and then all of them.
-
-`cmake_regenerate.py` knows the headers of packages with `--vcpkg-installed <folder of the triplet>`, and
-those of other libraries with `--include-dir <folder>=<target>`. If it takes the wrong target of a package,
-`--target-override <guess>=<target>` corrects that. It needs `--namespace <name>` only if the name of the
-project is not written out in `project()`.
-
-Both know the C++ rules and `flatbuffer_cpp_library()`. They leave alone what only CMake can read, calls in
-a function of the project, and files that git ignores or has not checked out, such as those of a submodule.
-
 ## Requirements
 
 - **CMake 3.20.** The generator for Visual Studio 2022 needs 3.21.

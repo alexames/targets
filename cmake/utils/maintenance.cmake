@@ -1,14 +1,8 @@
-# What a project calls to look after itself: where the optional scripts are, and the skill that
-# teaches coding agents to use the rules.
+# The skill that teaches coding agents to use the rules.
 
 include_guard(GLOBAL)
 include("${CMAKE_CURRENT_LIST_DIR}/../core/output_paths.cmake")
 include("${CMAKE_CURRENT_LIST_DIR}/../core/project.cmake")
-
-function(targets_tools_dir output)
-  get_filename_component(root "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/../.." ABSOLUTE)
-  set(${output} "${root}/tools" PARENT_SCOPE)
-endfunction()
 
 # Delete a file below FOLDER, and the folders that only existed for it. A folder is deleted when a
 # listing shows nothing but what goes anyway, and so never because a listing failed.

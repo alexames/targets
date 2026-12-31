@@ -53,8 +53,7 @@ call.
   call. What needs the whole project happens at its end: package_config.cmake describes the
   packages and writes one config for each. `install_dlls.cmake` runs during the installation.
 - `cmake/utils/` contains binary embedding, compiler caching and maintenance helpers.
-- `tools/` contains the scripts of the build and optional ones for maintenance. Check keyword
-  coverage in cmake_parser.py on API changes.
+- `tools/` contains the scripts that builds run, and their tests.
 - `docs/API.md` documents the public API, with a signature for each function. `docs/FEATURES.md` explains
   the checks, caches and defaults, and `docs/CUSTOM_RULES.md` has a complete rule that a test builds. Keep README, the
   guides, the skill in `skills/targets-cmake` and examples current. `tests/published` compares
