@@ -5,7 +5,7 @@ build honest, the caches that make it fast, and the defaults. The [reference](AP
 arguments.
 
 - [At a glance](#at-a-glance)
-- [Hermetic builds](#hermetic-builds)
+- [Checked inputs](#checked-inputs)
 - [Compiler cache](#compiler-cache)
 - [Cache for generated files](#cache-for-generated-files)
 - [Builds that do no more than necessary](#builds-that-do-no-more-than-necessary)
@@ -34,14 +34,15 @@ arguments.
 Most of these can also be changed for one build directory, without an edit:
 `cmake -DTARGETS_COMPILER_CACHE=OFF`. [Project settings](API.md#project-settings) says which, and what wins.
 
-## Hermetic builds
+## Checked inputs
 
-A build is hermetic if its result depends on nothing but what it declares. Then it works on another computer
-because it works on yours, a cache can be trusted, and an edit rebuilds everything that it affects.
+If a build declares all that it reads, it is likely to work on another computer, a cache can be trusted, and an
+edit rebuilds everything that it affects.
 
 CMake by itself does not check this. A program can include a header of a library that it does not link, as
 long as the include directory comes from somewhere. A script can read a file that no `DEPENDS` mentions,
-and the build does not notice when that file changes. Targets finds both.
+and the build does not notice when that file changes. Targets finds most mistakes of both kinds. That does not
+make a build hermetic: see [what this does not cover](#what-this-does-not-cover).
 
 ### Every include is declared
 
@@ -113,11 +114,13 @@ folders of shared libraries, because `flatc` and `protoc` can need them.
 
 ### Results stay in the build directory
 
-An output path outside of the build directory is an error. Two consequences:
+A rule with an output path outside of the build directory is an error. Two consequences:
 
 - The source tree stays clean, and several build directories can share it, also at the same time.
-- Deleting the build directory deletes everything that builds have made. Only the
+- Deleting the build directory deletes everything that the rules have made. Only the
   caches, installations and the skill for coding agents are elsewhere.
+
+Nothing stops a tool or a test that writes somewhere else by itself.
 
 [Build output locations](API.md#build-output-locations) lists the folders.
 
@@ -128,15 +131,22 @@ installed, for example with a vcpkg manifest that pins their versions.
 
 ### What this does not cover
 
-These checks find mistakes. They are not a sandbox as in Bazel on Linux:
+These checks find mistakes. A hermetic build would need more:
 
-- A tool can open any file by its full path, use the network, or look at the clock.
+- There is no sandbox of the operating system. A tool can read and write any file by its full path, use the
+  network, or look at the clock.
+- Only the tools of rules that generate files get a private folder. Compilers and linkers run as in any other
+  build with CMake, with the variables of your shell. Some of these change the result, such as `CPATH`,
+  `INCLUDE` or `CL`.
+- The configure step is not checked. A `CMakeLists.txt` can read any file and run any program.
 - The compiler, the SDK and the packages are those that CMake finds on the computer. No rule pins their
   versions.
 - Headers outside of the project are not checked, and neither are those of packages.
 - Tests run as you. They get a folder of their own, but can write elsewhere.
 - The libraries of the schema rules and of `embed_binary()` are not checked themselves, because nobody can
   fix generated code. What includes their headers is.
+
+For stronger guarantees, run the whole build in an environment with fixed contents, such as a container or Nix.
 
 ## Compiler cache
 
