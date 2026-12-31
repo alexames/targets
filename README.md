@@ -24,8 +24,8 @@ cpp_library(
   named arguments.
 - **Checked.** A misspelled argument is an error, and so is an `#include` from a library that the
   target does not depend on.
-- **Contained.** Everything that a build makes is in the build directory. A tool that generates files
-  sees only the inputs that its rule declares.
+- **Contained.** The rules put their results into the build directory. A tool that generates files runs
+  in a folder of its own, with copies of the inputs that its rule declares.
 - **Cached.** Checkouts share compiled objects through ccache, and generated files through a cache of
   their own.
 - **Still CMake.** Rules make ordinary targets. vcpkg, `find_package()`, IDEs and the `target_*()`
@@ -230,17 +230,30 @@ Targets, after `find_package(Engine 1.2 CONFIG REQUIRED)`, by the same names. Th
 [reference](docs/API.md#describing-a-package) has more: files and folders, plugins, components,
 installers.
 
-## Hermetic, cached and reproducible builds
+## Checked inputs, caches and reproducible builds
 
 [What the rules do for you](docs/FEATURES.md) describes all of this in detail. In short:
 
-**Declared inputs.** Every `#include` in the project is checked against `SOURCES` and `DEPENDENCIES`,
-and every tool runs in a folder that holds only its declared inputs. A forgotten one fails at once
-instead of on another machine. This finds mistakes. It is no sandbox: a tool can still open any file
-by its full path.
+**Checked includes.** The `#include` lines of your targets are checked against `SOURCES` and
+`DEPENDENCIES`. A header that is only there by way of another library is an error, and the message names
+the dependency to add.
 
-**One place for results.** Builds write [below the build directory](docs/API.md#build-output-locations)
-only, and never into the source tree.
+**Separate folders for generators.** The tool of a `genrule()` runs in a folder that holds only its declared
+inputs, and without the variables of your shell. So a forgotten input usually fails at once instead of on
+another machine. `LOCAL` turns this off for a rule.
+
+**One place for results.** The rules put their results
+[below the build directory](docs/API.md#build-output-locations), and an output elsewhere is an error.
+
+**What this does not promise.** These checks find mistakes, but they do not make a build hermetic:
+
+- There is no sandbox of the operating system. A tool can still read and write any file by its full path,
+  and use the network.
+- Compilers, linkers and tests are not isolated. They see the whole computer and the variables of your shell.
+- The compiler, the SDK and the packages are those that CMake finds. Targets does not pin their versions.
+- A `CMakeLists.txt` can read any file and run any program while CMake configures.
+
+If you need such guarantees, run the whole build in a container or with Nix, with fixed versions of the tools.
 
 **Compiler cache.** `COMPILER_CACHE AUTO` uses ccache, and sets it up so that checkouts share their
 objects. In the project that these rules were built for, a second checkout got 486 of 486 objects from
@@ -251,8 +264,8 @@ launchers. A [warning](docs/API.md#targets_enable_compiler_cache) tells you when
 **Generated files** are cached in the same way with `genrule(CACHEABLE)`.
 
 **Reproducible builds.** With [`REPRODUCIBLE`](docs/API.md#reproducible-builds), the same sources give the
-same programs, byte for byte, in whatever folder you build them with the same compiler. Debug builds are
-not covered.
+same programs, byte for byte, in whatever folder you build them with the same compiler and packages. Debug
+builds are not covered, and there are [other exceptions](docs/API.md#reproducible-builds), such as sanitizers.
 
 ## Coding agents
 
@@ -274,7 +287,7 @@ All of this is also a [website](https://alexames.github.io/targets/) with a sear
 
 - [API reference](docs/API.md): every rule with its arguments, and the
   [requirements](docs/API.md#requirements)
-- [What the rules do for you](docs/FEATURES.md): hermetic builds, caches, defaults, and how to change them
+- [What the rules do for you](docs/FEATURES.md): checked inputs, caches, defaults, and how to change them
 - [Generating files](docs/GENERATED_FILES.md): `genrule()`, from a first script to shared results
 - [Writing your own rules](docs/CUSTOM_RULES.md): a rule like the one for FlatBuffers, step by step
 - [Migration](docs/MIGRATION.md): from plain CMake, from Bazel, and from older versions of Targets
