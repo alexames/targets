@@ -432,22 +432,8 @@ endfunction()
 # project-wide CMAKE_CXX_STANDARD of 20 or later reaches every target, and so does any
 # dependency carrying an INTERFACE compile feature, which raises the standard its consumers
 # are compiled at above their own CXX_STANDARD.
-#
-# FATAL_ERROR if TARGET names no target, or names a type with no private compile step (an
-# INTERFACE or a custom target). An ALIAS and an IMPORTED target report the underlying type,
-# so the guard passes them through -- pass a target this package created.
 function(_targets_apply_common_target_defaults TARGET)
-  if(NOT TARGET ${TARGET})
-    message(FATAL_ERROR
-      "_targets_apply_common_target_defaults: '${TARGET}' is not an existing target.")
-  endif()
   get_target_property(target_type ${TARGET} TYPE)
-  if(NOT target_type MATCHES
-     "^(STATIC_LIBRARY|SHARED_LIBRARY|MODULE_LIBRARY|OBJECT_LIBRARY|EXECUTABLE)$")
-    message(FATAL_ERROR
-      "_targets_apply_common_target_defaults: '${TARGET}' is a ${target_type}, which has no "
-      "private compile step; these settings apply only to compiled targets.")
-  endif()
 
   # C++20 and later make CMake scan every TU for imports, to order module compilation.
   # Targets has no way to declare a module interface unit, so the scan cannot find one:
