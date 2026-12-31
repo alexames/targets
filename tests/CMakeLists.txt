@@ -1476,7 +1476,7 @@ add_test(NAME imports_valid COMMAND "${CMAKE_COMMAND}" -Dscenario=valid "-Drepo=
 add_error_test(imports circle "A imports B/Inner: Second needs Imports::B::Inner::Middle")
 add_error_test(imports unknown "there is no directory Nowhere in")
 add_test(NAME environment_warning COMMAND "${CMAKE_COMMAND}" "-Drepo=${PROJECT_SOURCE_DIR}"
-  "-Dgenerator=${CMAKE_GENERATOR}" "-Dcompiler=${CMAKE_CXX_COMPILER}"
+  "-Dgenerator=${CMAKE_GENERATOR}"
   "-Dwork=${CMAKE_CURRENT_BINARY_DIR}/environment"
   -P "${CMAKE_CURRENT_LIST_DIR}/integration/environment/run.cmake")
 add_test(NAME genrule COMMAND "${CMAKE_COMMAND}" "-Drepo=${PROJECT_SOURCE_DIR}"

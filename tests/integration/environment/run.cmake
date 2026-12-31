@@ -3,13 +3,9 @@ foreach(name CL _CL_ LINK _LINK_ CPATH C_INCLUDE_PATH CPLUS_INCLUDE_PATH LIBRARY
   unset(ENV{${name}})
 endforeach()
 file(REMOVE_RECURSE "${work}")
-set(options "")
-if(generator MATCHES "Ninja|Makefiles")
-  set(options "-DCMAKE_CXX_COMPILER=${compiler}")
-endif()
 
 function(configure out)
-  execute_process(COMMAND "${CMAKE_COMMAND}" -G "${generator}" ${options} "-Drepo=${repo}"
+  execute_process(COMMAND "${CMAKE_COMMAND}" -G "${generator}" "-Drepo=${repo}"
     -S "${CMAKE_CURRENT_LIST_DIR}" -B "${work}"
     RESULT_VARIABLE result OUTPUT_VARIABLE output ERROR_VARIABLE output)
   if(NOT result EQUAL 0)
