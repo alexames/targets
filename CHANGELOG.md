@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- [What the rules do for you](docs/FEATURES.md) explains hermetic builds, the caches and the defaults.
+- [Writing your own rules](docs/CUSTOM_RULES.md) builds a rule like `flatbuffer_cpp_library` step by step. The
+  reference has an example for every rule.
+
 ## [0.16.1] - 2026-12-29
 
 ### Fixed
@@ -429,6 +435,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `cpp_library` is unchanged: every entry still requires its keyword, an entry before the
   first one is still an error, and a bare `SOURCES` list is still the deprecated spelling. A
   bare `SOURCES` list on a leaf target is not that spelling and reports nothing ([#67]).
+
 - A library must offer consumers something. One that declares no public files, no
   dependencies, no `PUBLIC` entry under `INCLUDES`, `DEFINITIONS`, `COPTS` or `LINKOPTS`, and
   no source file of its own is now a configure error: it archives only the placeholder

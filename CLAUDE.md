@@ -55,7 +55,8 @@ call.
 - `cmake/utils/` contains binary embedding, compiler caching and maintenance helpers.
 - `tools/` contains the scripts of the build and optional ones for maintenance. Check keyword
   coverage in cmake_parser.py on API changes.
-- `docs/API.md` documents the public API, with a signature for each function. Keep README, the
+- `docs/API.md` documents the public API, with a signature for each function. `docs/FEATURES.md` explains
+  the checks, caches and defaults, and `docs/CUSTOM_RULES.md` has a complete rule that a test builds. Keep README, the
   guides, the skill in `skills/targets-cmake` and examples current. `tests/published` compares
   the signatures with the rules, checks links and calls, and builds the complete examples.
 - `CMakeLists.txt` installs the modules, tools, skills and docs. The overlay port

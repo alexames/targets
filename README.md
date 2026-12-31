@@ -197,7 +197,8 @@ run once for each file of a list.
 [Generating files](docs/GENERATED_FILES.md) is the guide to this. There are ready-made rules for
 [FlatBuffers](docs/API.md#flatbuffer_cpp_library),
 [Protobuf and gRPC](docs/API.md#protobuf_cpp_library--grpc_cpp_library), and for
-[files inside of a program](docs/API.md#embed_binary).
+[files inside of a program](docs/API.md#embed_binary). [Writing your own rules](docs/CUSTOM_RULES.md) shows how to
+make one like these for another kind of file.
 
 ## Package
 
@@ -230,6 +231,8 @@ Targets, after `find_package(Engine 1.2 CONFIG REQUIRED)`, by the same names. Th
 installers.
 
 ## Hermetic, cached and reproducible builds
+
+[What the rules do for you](docs/FEATURES.md) describes all of this in detail. In short:
 
 **Declared inputs.** Every `#include` in the project is checked against `SOURCES` and `DEPENDENCIES`,
 and every tool runs in a folder that holds only its declared inputs. A forgotten one fails at once
@@ -269,7 +272,9 @@ Copilot, Cursor and others read. Install it in one of these ways:
 
 - [API reference](docs/API.md): every rule with its arguments, and the
   [requirements](docs/API.md#requirements)
-- [Generating files](docs/GENERATED_FILES.md): `genrule()`, from a first script to rules of your own
+- [What the rules do for you](docs/FEATURES.md): hermetic builds, caches, defaults, and how to change them
+- [Generating files](docs/GENERATED_FILES.md): `genrule()`, from a first script to shared results
+- [Writing your own rules](docs/CUSTOM_RULES.md): a rule like the one for FlatBuffers, step by step
 - [Migration](docs/MIGRATION.md): from plain CMake, from Bazel, and from older versions of Targets
 - [Examples](https://github.com/alexames/targets/tree/main/examples): a small project for each feature
 

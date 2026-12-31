@@ -357,7 +357,8 @@ endfunction()
 
 The rules find files where the function is called, so name the script by its full path.
 
-[Rules that create other targets](CUSTOM_RULES.md) covers what does not come down to a `genrule()`.
+[Writing your own rules](CUSTOM_RULES.md) goes on from here: schemas that include those of other libraries, as
+with FlatBuffers, and rules that do not come down to a `genrule()`.
 
 ## Coming from Bazel or from add_custom_command
 
