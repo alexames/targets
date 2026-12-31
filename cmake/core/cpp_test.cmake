@@ -23,31 +23,9 @@ function(_targets_acquire_gtest)
     # directory that runs it and its subdirectories. Acquisition runs at most once per
     # configure, so every other directory hits the run-once guard, skips acquisition, and
     # cannot see GTest::gtest_main -- its target_link_libraries(... GTest::gtest_main) then
-    # fails at generate time. The imported targets are therefore promoted to global scope, and
-    # a project whose tests span sibling directories links them all.
-    #
-    # find_package's GLOBAL keyword (CMake >= 3.24) does the promotion. On older CMake each
-    # imported target is promoted explicitly via IMPORTED_GLOBAL, which is only settable from
-    # the directory that created the target -- here, this very directory, where find_package
-    # just created them (guarding the already-global case, which cannot be re-set).
-    if(CMAKE_VERSION VERSION_GREATER_EQUAL "3.24")
-      find_package(GTest QUIET GLOBAL)
-    else()
-      find_package(GTest QUIET)
-      if(GTest_FOUND)
-        foreach(_targets_gtest_target
-            GTest::gtest GTest::gtest_main GTest::gmock GTest::gmock_main)
-          if(TARGET ${_targets_gtest_target})
-            get_target_property(_targets_gtest_is_global
-              ${_targets_gtest_target} IMPORTED_GLOBAL)
-            if(NOT _targets_gtest_is_global)
-              set_target_properties(${_targets_gtest_target}
-                PROPERTIES IMPORTED_GLOBAL TRUE)
-            endif()
-          endif()
-        endforeach()
-      endif()
-    endif()
+    # fails at generate time. GLOBAL promotes the imported targets, and a project whose tests span
+    # sibling directories links them all.
+    find_package(GTest QUIET GLOBAL)
 
     if(NOT GTest_FOUND)
       message(FATAL_ERROR "cpp_test requires a provisioned GTest package. Targets never downloads test frameworks. Install GTest or select FRAMEWORK none.")

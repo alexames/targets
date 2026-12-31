@@ -14,8 +14,8 @@ set(TARGETS_INCLUDED TRUE)
 # Every feature these modules use above this floor is version-guarded and degrades, so this
 # is the whole compatibility statement. A CI job configures at exactly this version to keep
 # that true.
-if(CMAKE_VERSION VERSION_LESS "3.20")
-    message(FATAL_ERROR "Targets requires CMake 3.20 or later")
+if(CMAKE_VERSION VERSION_LESS "3.25")
+    message(FATAL_ERROR "Targets requires CMake 3.25 or later")
 endif()
 
 # The functions below keep these, also in a project that asks for the behavior of an old CMake.

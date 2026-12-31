@@ -1190,53 +1190,51 @@ add_test(
 # explicitly. Besides the property itself they pin the two ways the override stands down: a
 # format the project named for itself is kept, while TARGETS_EDIT_AND_CONTINUE=OFF is
 # not an opt-out, having only ever governed /ZI.
-if(CMAKE_VERSION VERSION_GREATER_EQUAL 3.25)
-  foreach(scenario property user_format)
-    add_test(NAME cpp_target_debug_format_${scenario} COMMAND "${CMAKE_COMMAND}"
-      -DSCENARIO=${scenario} -DDEBUG_FORMAT_POLICY=NEW
-      -S "${CMAKE_CURRENT_LIST_DIR}/integration/cpp_target_debug_format"
-      -B "${CMAKE_CURRENT_BINARY_DIR}/integration/cpp_target_debug_format_${scenario}")
-  endforeach()
+foreach(scenario property user_format)
+  add_test(NAME cpp_target_debug_format_${scenario} COMMAND "${CMAKE_COMMAND}"
+    -DSCENARIO=${scenario} -DDEBUG_FORMAT_POLICY=NEW
+    -S "${CMAKE_CURRENT_LIST_DIR}/integration/cpp_target_debug_format"
+    -B "${CMAKE_CURRENT_BINARY_DIR}/integration/cpp_target_debug_format_${scenario}")
+endforeach()
 
-  add_test(
-    NAME cpp_target_debug_format_launcher_property
-    COMMAND "${CMAKE_COMMAND}"
-      -DSCENARIO=launcher_property
-      -DDEBUG_FORMAT_POLICY=NEW
-      -S "${CMAKE_CURRENT_LIST_DIR}/integration/cpp_target_debug_format"
-      -B "${CMAKE_CURRENT_BINARY_DIR}/integration/cpp_target_debug_format_launcher_property"
-  )
+add_test(
+  NAME cpp_target_debug_format_launcher_property
+  COMMAND "${CMAKE_COMMAND}"
+    -DSCENARIO=launcher_property
+    -DDEBUG_FORMAT_POLICY=NEW
+    -S "${CMAKE_CURRENT_LIST_DIR}/integration/cpp_target_debug_format"
+    -B "${CMAKE_CURRENT_BINARY_DIR}/integration/cpp_target_debug_format_launcher_property"
+)
 
-  add_test(
-    NAME cpp_target_debug_format_launcher_user_format
-    COMMAND "${CMAKE_COMMAND}"
-      -DSCENARIO=launcher_user_format
-      -DDEBUG_FORMAT_POLICY=NEW
-      -S "${CMAKE_CURRENT_LIST_DIR}/integration/cpp_target_debug_format"
-      -B "${CMAKE_CURRENT_BINARY_DIR}/integration/cpp_target_debug_format_launcher_user_format"
-  )
+add_test(
+  NAME cpp_target_debug_format_launcher_user_format
+  COMMAND "${CMAKE_COMMAND}"
+    -DSCENARIO=launcher_user_format
+    -DDEBUG_FORMAT_POLICY=NEW
+    -S "${CMAKE_CURRENT_LIST_DIR}/integration/cpp_target_debug_format"
+    -B "${CMAKE_CURRENT_BINARY_DIR}/integration/cpp_target_debug_format_launcher_user_format"
+)
 
-  add_test(
-    NAME cpp_target_debug_format_launcher_edit_and_continue_off
-    COMMAND "${CMAKE_COMMAND}"
-      -DSCENARIO=launcher_edit_and_continue_off
-      -DDEBUG_FORMAT_POLICY=NEW
-      -DTARGETS_EDIT_AND_CONTINUE=OFF
-      -S "${CMAKE_CURRENT_LIST_DIR}/integration/cpp_target_debug_format"
-      -B "${CMAKE_CURRENT_BINARY_DIR}/integration/cpp_target_debug_format_edit_and_continue_off"
-  )
+add_test(
+  NAME cpp_target_debug_format_launcher_edit_and_continue_off
+  COMMAND "${CMAKE_COMMAND}"
+    -DSCENARIO=launcher_edit_and_continue_off
+    -DDEBUG_FORMAT_POLICY=NEW
+    -DTARGETS_EDIT_AND_CONTINUE=OFF
+    -S "${CMAKE_CURRENT_LIST_DIR}/integration/cpp_target_debug_format"
+    -B "${CMAKE_CURRENT_BINARY_DIR}/integration/cpp_target_debug_format_edit_and_continue_off"
+)
 
-  # LTO under a launcher on the property route, where the format the property names is the
-  # one in force and nothing is appended over it.
-  add_test(
-    NAME cpp_target_debug_format_launcher_lto_property
-    COMMAND "${CMAKE_COMMAND}"
-      -DSCENARIO=launcher_lto_property
-      -DDEBUG_FORMAT_POLICY=NEW
-      -S "${CMAKE_CURRENT_LIST_DIR}/integration/cpp_target_debug_format"
-      -B "${CMAKE_CURRENT_BINARY_DIR}/integration/cpp_target_debug_format_launcher_lto_property"
-  )
-endif()
+# LTO under a launcher on the property route, where the format the property names is the
+# one in force and nothing is appended over it.
+add_test(
+  NAME cpp_target_debug_format_launcher_lto_property
+  COMMAND "${CMAKE_COMMAND}"
+    -DSCENARIO=launcher_lto_property
+    -DDEBUG_FORMAT_POLICY=NEW
+    -S "${CMAKE_CURRENT_LIST_DIR}/integration/cpp_target_debug_format"
+    -B "${CMAKE_CURRENT_BINARY_DIR}/integration/cpp_target_debug_format_launcher_lto_property"
+)
 
 # /GL and /ZI cannot appear on one compile line, so one of the two has to stand down: the
 # LTO target keeps interprocedural optimization and gives up edit-and-continue, while the
@@ -1600,9 +1598,7 @@ add_error_test(packaging_errors own_module
 add_error_test(packaging_errors own_module_listed "No warning so far")
 set_property(TEST packaging_errors_own_module_listed APPEND PROPERTY
   FAIL_REGULAR_EXPRESSION "FindOdd")
-if(CMAKE_VERSION VERSION_GREATER_EQUAL 3.21)
-  add_error_test(packaging_errors scan_nothing "need. This call has none")
-endif()
+add_error_test(packaging_errors scan_nothing "need. This call has none")
 
 add_test(NAME target_creation COMMAND "${CMAKE_COMMAND}"
   -P "${CMAKE_CURRENT_LIST_DIR}/unit/test_target_creation.cmake")
@@ -1658,12 +1654,6 @@ foreach(config RelWithDebInfo Release)
     "-Dwork=${CMAKE_CURRENT_BINARY_DIR}/reproducible_${config}" "-Dconfig=${config}"
     -P "${CMAKE_CURRENT_LIST_DIR}/integration/reproducible/run.cmake")
 endforeach()
-
-# These need the DLLs beside programs, which CMake knows since 3.21.
-if(WIN32 AND CMAKE_VERSION VERSION_LESS 3.21)
-  set_tests_properties(configure_on packaging package_parts shared_libraries reproducible_RelWithDebInfo
-    reproducible_Release PROPERTIES DISABLED ON)
-endif()
 
 foreach(scenario valid cycle unresolved leak path bad_rule)
   add_test(NAME project_rules_${scenario} COMMAND "${CMAKE_COMMAND}"

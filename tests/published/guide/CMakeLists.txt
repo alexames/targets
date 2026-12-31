@@ -1,4 +1,4 @@
-cmake_minimum_required(VERSION 3.20)
+cmake_minimum_required(VERSION 3.25)
 project(Guide LANGUAGES CXX)
 find_package(Targets CONFIG REQUIRED)
 targets_configure(HEADER_DIR . TESTING TEST_FRAMEWORK none

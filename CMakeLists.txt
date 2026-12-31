@@ -1,4 +1,4 @@
-cmake_minimum_required(VERSION 3.20)
+cmake_minimum_required(VERSION 3.25)
 
 # Single source of truth for the version (also read by cmake/Targets.cmake). Included
 # before project() so it can supply the VERSION below. See cmake/TargetsVersion.cmake.

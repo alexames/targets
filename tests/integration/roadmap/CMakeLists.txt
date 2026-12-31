@@ -30,7 +30,7 @@ if(exports)
 else()
   find_package(Threads REQUIRED)
   target_link_libraries(First PRIVATE Threads::Threads)
-  if(CMAKE_VERSION VERSION_GREATER_EQUAL 3.21 AND WIN32)
+  if(WIN32)
     set(scan RUNTIME_DEPENDENCIES AUTO)
   endif()
   targets_package(NAME Demo LIBRARIES Demo::A::First Demo::B::Second Traits BINARIES Runner

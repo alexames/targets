@@ -840,7 +840,7 @@ def write_depfile(step):
     def escape(name):
         return name.replace("$", "$$").replace("#", "\\#").replace(" ", "\\ ")
     with text_file(step.depfile, "w") as file:
-        # CMake 3.20 cannot read a list without a file if nothing follows the colon.
+        # Older versions of CMake cannot read a list without a file if nothing follows the colon.
         file.write(f"{escape((step.outputs + [step.stamp])[0])}: ")
         file.writelines(f"\\\n  {escape(name)} " for name in step.discovered)
         file.write("\n")

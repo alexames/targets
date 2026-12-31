@@ -347,7 +347,7 @@ function(_targets_embed_debug_info TARGET DEBUG_TOO)
   if(NOT DEBUG_TOO)
     set(format "$<$<CONFIG:Debug>:ProgramDatabase>$<$<CONFIG:RelWithDebInfo>:Embedded>")
   endif()
-  # From 3.25 on and with CMP0141 NEW, the format is a target property, and this variable shows
+  # With CMP0141 NEW, the format is a target property, and this variable shows
   # that the property counts. A project that names its own format has decided this already.
   if(CMAKE_MSVC_DEBUG_INFORMATION_FORMAT_DEFAULT AND NOT DEFINED CMAKE_MSVC_DEBUG_INFORMATION_FORMAT)
     set_target_properties(${TARGET} PROPERTIES MSVC_DEBUG_INFORMATION_FORMAT "${format}")
@@ -1161,7 +1161,7 @@ function(_targets_add_cpp_target rule)
   _targets_parse_platforms(PRIVATE_DEPENDENCIES ${PRIVATE_DEPENDENCIES})
   import_dependencies(${args_TARGET} "${PUBLIC_DEPENDENCIES}")
   import_dependencies(${args_TARGET} "${PRIVATE_DEPENDENCIES}")
-  # CMake 3.20 would link one piece of an expression after the other.
+  # CMake can link one piece of an expression after the other.
   _targets_whole_expressions(public_deps ${PUBLIC_DEPENDENCIES})
   _targets_whole_expressions(private_deps ${PRIVATE_DEPENDENCIES})
   foreach(dep IN LISTS public_deps private_deps)
@@ -1223,10 +1223,9 @@ function(_targets_add_cpp_target rule)
 
   # Copy the DLLs that a program needs beside it after linking, or it could not start. A program
   # without any runs "cmake -E true" instead. The list expands to nothing where the condition does
-  # not hold, and COMMAND_EXPAND_LISTS leaves empty arguments out. CMake knows the DLLs since 3.21.
+  # not hold, and COMMAND_EXPAND_LISTS leaves empty arguments out.
   _targets_setting(stage_runtime_dlls STAGE_RUNTIME_DLLS ON)
-  if(args_TYPE STREQUAL "EXECUTABLE" AND WIN32 AND stage_runtime_dlls
-     AND NOT CMAKE_VERSION VERSION_LESS "3.21")
+  if(args_TYPE STREQUAL "EXECUTABLE" AND WIN32 AND stage_runtime_dlls)
     set(dlls "$<TARGET_RUNTIME_DLLS:${args_TARGET}>")
     set(some "$<BOOL:${dlls}>")
     set(none "$<NOT:${some}>")

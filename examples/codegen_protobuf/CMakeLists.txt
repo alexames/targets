@@ -7,7 +7,7 @@
 # aggregate -- and the example returns early when Protobuf is unavailable, so a toolchain
 # without it still configures and builds cleanly.
 
-cmake_minimum_required(VERSION 3.20)
+cmake_minimum_required(VERSION 3.25)
 project(ExampleProtobuf VERSION 1.0.0 LANGUAGES CXX)
 
 # Include Targets

@@ -2,7 +2,7 @@
 #
 #   -Drules=<rule>...      print the arguments that each rule accepts
 #   -Dsnippets=<file>...   stop at calls with arguments that a rule does not accept
-cmake_minimum_required(VERSION 3.20)
+cmake_minimum_required(VERSION 3.25)
 if(POLICY CMP0174)
   cmake_policy(SET CMP0174 NEW)
 endif()

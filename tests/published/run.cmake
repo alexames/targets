@@ -1,5 +1,5 @@
 # Build the complete examples in the documentation, with Targets from an installation.
-cmake_minimum_required(VERSION 3.20)
+cmake_minimum_required(VERSION 3.25)
 file(REMOVE_RECURSE "${work}")
 set(ENV{CCACHE_DIR} "${work}/ccache")
 set(repo "${CMAKE_CURRENT_LIST_DIR}/../..")

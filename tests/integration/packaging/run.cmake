@@ -40,11 +40,6 @@ else()
   set(tool_libraries lib/libglue${suffix})
   set(system share/unix/system.txt)
 endif()
-if(CMAKE_VERSION VERSION_LESS 3.21)
-  # Without a search for the libraries of other projects, the system has to find them.
-  list(FILTER tool_libraries EXCLUDE REGEX glue)
-  set(ENV{LD_LIBRARY_PATH} "${root}/glued/lib")
-endif()
 set(basic ${app} bin/greeting.txt bin/sines.txt bin/tables/de.txt bin/tables/en.txt
   ${core} ${math} ${secret} include/core/core.h include/core/count.h include/math/math.h
   include/math_export.h include/traits/traits.h lib/cmake/Engine/EngineConfig.cmake

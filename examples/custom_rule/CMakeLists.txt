@@ -1,5 +1,5 @@
 # Example: a rule of your own that creates another kind of target.
-cmake_minimum_required(VERSION 3.20)
+cmake_minimum_required(VERSION 3.25)
 project(CustomRule LANGUAGES NONE)
 include("${CMAKE_CURRENT_LIST_DIR}/../../cmake/Targets.cmake")
 

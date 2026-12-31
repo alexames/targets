@@ -94,7 +94,7 @@ It also uses the installation and the port in a separate project.
 - Parse arguments with `cmake_parse_arguments(PARSE_ARGV 0 ...)`. Stop with a `FATAL_ERROR` if a required
   one is missing or an unknown one is left over, and name the rule, the target and the argument.
 - Quote paths, and write `foreach(... IN LISTS ...)`.
-- Check the version before you use a feature that CMake 3.20 does not have.
+- Check the version before you use a feature that CMake 3.25 does not have.
 
 ## Adding a rule
 

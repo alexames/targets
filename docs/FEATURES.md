@@ -289,7 +289,6 @@ call.
 - **`DATA`** is copied beside the program, and an IDE starts it there. A program finds its files in the
   same way in the build directory, in a test and in a package.
 - **DLLs** that a program needs are copied beside it on Windows, so it starts without changes to `PATH`.
-  This needs CMake 3.21.
 - **Packages** made with [`targets_package()`](API.md#targets_package) include the data and the shared
   libraries of the build that a program needs.
 

@@ -7,7 +7,7 @@
 # NOT used here so the example stays buildable everywhere; their exact flag mapping is
 # covered by the configure-mode tests under tests/integration/cpp_target_hygiene.
 
-cmake_minimum_required(VERSION 3.20)
+cmake_minimum_required(VERSION 3.25)
 project(ToolchainHygiene VERSION 1.0.0 LANGUAGES CXX)
 
 # Include Targets
