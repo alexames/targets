@@ -9,8 +9,8 @@ license: MIT
 Targets gives CMake build rules in the style of Bazel. One call with named arguments describes a
 target completely. The rules make ordinary CMake targets.
 
-This describes version 0.16. CMake prints the version that a project uses: `Targets: ... loaded (version
-0.16.1)`.
+This describes version 0.17. CMake prints the version that a project uses: `Targets: ... loaded (version
+0.17.0)`.
 
 | Task | Call | Details |
 | --- | --- | --- |

@@ -530,7 +530,7 @@ targets_configure(
 
 ```cmake
 project(Engine VERSION 1.2 LANGUAGES CXX)
-find_package(Targets 0.16 CONFIG REQUIRED)
+find_package(Targets 0.17 CONFIG REQUIRED)
 
 targets_configure(
     CXX_STANDARD 20
