@@ -372,7 +372,9 @@ def write_depfile(path, output, inputs):
     def escape(name):
         name = unix(name).replace("$", "$$")
         return name.replace("#", "\\#").replace(" ", "\\ ")
-    # CMake 3.20 cannot read a list without a file if nothing follows the colon.
+    # Up to 3.26, CMake drops a list without a file, and Ninja would start this in every build. The command
+    # depends on this script anyway.
+    inputs = list(inputs) or [os.path.abspath(__file__)]
     write_text(path, "".join([f"{escape(output)}: ", *(f"\\\n  {escape(name)} " for name in inputs), "\n"]))
 
 

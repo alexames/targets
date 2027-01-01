@@ -63,7 +63,7 @@ instead of 8, and a compile about 25 milliseconds longer.
 
 ## Install
 
-Targets needs CMake 3.20, Python 3.8 and a C++ compiler. It consists of CMake modules, so there is
+Targets needs CMake 3.25, Python 3.8 and a C++ compiler. It consists of CMake modules, so there is
 nothing to compile.
 
 **With vcpkg.** Add the registry to `vcpkg-configuration.json`:
@@ -124,7 +124,7 @@ The top-level file configures the project once:
 
 ```cmake
 # CMakeLists.txt
-cmake_minimum_required(VERSION 3.20)
+cmake_minimum_required(VERSION 3.25)
 project(Engine VERSION 1.2.0 LANGUAGES CXX)
 find_package(Targets CONFIG REQUIRED)
 

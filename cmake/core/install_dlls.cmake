@@ -6,7 +6,7 @@
 # also takes no list for DIRECTORIES that is only known when the build files are written.
 
 cmake_policy(PUSH)
-cmake_policy(VERSION 3.20)
+cmake_policy(VERSION 3.25)
 if(POLICY CMP0207)
   cmake_policy(SET CMP0207 NEW)
 endif()

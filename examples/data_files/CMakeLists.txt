@@ -7,7 +7,7 @@
 # CI builds this example on all three OSes and runs the executable from its output directory;
 # a missing data file makes the program exit non-zero and fails the job.
 
-cmake_minimum_required(VERSION 3.20)
+cmake_minimum_required(VERSION 3.25)
 project(DataFilesExample VERSION 1.0.0 LANGUAGES CXX)
 
 # Include Targets

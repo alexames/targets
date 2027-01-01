@@ -1,6 +1,5 @@
 # Build and run everything in two configurations. MSVC also needs both ways in which CMake keeps
-# the format of the debug information. Before 3.25 there is only one, and cl warns (D9025), because the
-# directory has a target that is not of this library.
+# the format of the debug information.
 cmake_minimum_required(VERSION 3.20)
 file(REMOVE_RECURSE "${work}")
 
@@ -8,7 +7,7 @@ function(run)
   execute_process(COMMAND "${CMAKE_COMMAND}" ${ARGN}
     RESULT_VARIABLE result OUTPUT_VARIABLE output ERROR_VARIABLE output)
   if(NOT result EQUAL 0 OR output MATCHES "testing is not enabled"
-     OR (CMAKE_VERSION VERSION_GREATER_EQUAL 3.25 AND output MATCHES "D9025"))
+     OR output MATCHES "D9025")
     message(FATAL_ERROR "${ARGN}: ${output}")
   endif()
   set(output "${output}" PARENT_SCOPE)

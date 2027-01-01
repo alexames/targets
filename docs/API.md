@@ -580,7 +580,7 @@ Every setting is optional. A switch stands alone, or takes `ON` or `OFF`, such a
 
 | Testing | Default | |
 | --- | --- | --- |
-| `TESTING` | off | Enables CTest, and tests unless `-DBUILD_TESTING=OFF` is given. `OFF` leaves out the tests of this project, and of those that it embeds, in any case. `TESTING ${PROJECT_IS_TOP_LEVEL}` does that where another project embeds this one (from CMake 3.21 on). |
+| `TESTING` | off | Enables CTest, and tests unless `-DBUILD_TESTING=OFF` is given. `OFF` leaves out the tests of this project, and of those that it embeds, in any case. `TESTING ${PROJECT_IS_TOP_LEVEL}` does that where another project embeds this one. |
 | `TEST_FRAMEWORK` | `gtest` | |
 | `TEST_DISCOVERY` | that of CMake | When the cases of Google Test are listed: `POST_BUILD` runs each program at the end of its build, `PRE_TEST` when `ctest` starts, one `ctest` at a time. Use `PRE_TEST` if you build for another system and have no `CROSSCOMPILING_EMULATOR`. |
 
@@ -935,8 +935,7 @@ A violation is an error that names the file, the line, and the target to depend 
 two parts. Before a target compiles, a scan reads its files and reports every include that breaks a
 rule, also in inactive `#if` branches. Then a compiler launcher follows each compile of C, C++ and
 Objective-C, which finds names that a macro puts together. This second part needs Ninja, or Makefiles
-with GCC or Clang. **All other builds rely on the scan**: those of Visual Studio, Xcode and NMake, and
-those with several configurations before CMake 3.25.
+with GCC or Clang. **All other builds rely on the scan**: those of Visual Studio, Xcode and NMake.
 
 `cmake --build build --target targets_audit --config Release` checks all targets at once. Generate
 missing files first. If all is well, it also lists the `DEPENDENCIES` that no include needs. That is
@@ -996,8 +995,7 @@ GREETER_EXPORT std::string greeting();
 one. It cannot read what MSVC compiles for `LTO`, so give such a library `NO_LTO`.
 
 Each build copies the DLLs that a program needs beside it, so it starts without changes to `PATH`.
-This needs CMake 3.21. `targets_configure(STAGE_RUNTIME_DLLS OFF)` turns it off. On other systems,
-programs find their libraries where they were built.
+`targets_configure(STAGE_RUNTIME_DLLS OFF)` turns it off. On other systems, programs find their libraries where they were built.
 
 ### Warnings, sanitizers and LTO
 
@@ -1038,7 +1036,7 @@ arguments for one target, or for all of a project with [`targets_configure()`](#
 `/Zi` and `/ZI` write debug information to a `.pdb` file that all files of a target share, so ccache
 cannot cache such a compile. `/Z7` puts the same information into each object file, and the linker
 still makes a `.pdb` for programs and DLLs. If you set `CMAKE_MSVC_DEBUG_INFORMATION_FORMAT`, with
-CMake 3.25 and `CMP0141 NEW`, your choice counts.
+`CMP0141 NEW`, your choice counts.
 
 `target_compile_options()` adds further flags after the call of a rule.
 
@@ -1274,7 +1272,7 @@ targets_package(
 | `COMPATIBILITY` | The requests that the version satisfies, as for CMake's `write_basic_package_version_file()`. Default: `SameMinorVersion` before 1.0, when a minor version may break its users, and `SameMajorVersion` from then on. |
 | `LICENSE`, `README` | Go to `share/<NAME>`, and into the archives. |
 | `ARCHIVES` | The [CPack generators](https://cmake.org/cmake/help/latest/manual/cpack-generators.7.html) that `cpack` uses, such as `ZIP`, `TGZ`, `DEB` or `NSIS`. One package of a build can have it. Without effect if another project embeds this one. `DEB` needs `CPACK_PACKAGE_CONTACT`, the person who maintains the package. |
-| `RUNTIME_DEPENDENCIES AUTO` | Also install the shared libraries of other packages that the programs need, except for those of the system. On Windows, this includes the runtime library of Visual C++, which not every computer has. It needs CMake 3.21 and a build for the same system. `RUNTIME_SEARCH_DIRS` helps to find the files, and `RUNTIME_EXCLUDE_REGEXES` leaves some out by their name or path. The copies stay as they are. On Linux, one that needs another has to find it by its own run path, as those of vcpkg do. On macOS, a program goes on to use a library with an absolute install name, such as one of Homebrew, from its original place. Check that you may redistribute them. |
+| `RUNTIME_DEPENDENCIES AUTO` | Also install the shared libraries of other packages that the programs need, except for those of the system. On Windows, this includes the runtime library of Visual C++, which not every computer has. It needs a build for the same system. `RUNTIME_SEARCH_DIRS` helps to find the files, and `RUNTIME_EXCLUDE_REGEXES` leaves some out by their name or path. The copies stay as they are. On Linux, one that needs another has to find it by its own run path, as those of vcpkg do. On macOS, a program goes on to use a library with an absolute install name, such as one of Homebrew, from its original place. Check that you may redistribute them. |
 | `RUNTIME_COMPONENT`, `DEVELOPMENT_COMPONENT` | Other names for the components `Runtime` and `Development`. `cmake --install build --component Runtime` leaves out what only developers need. An archive holds everything of the build that has the components of its package, so give each package its own if they should not travel together. |
 | `SYMBOLS_COMPONENT` | A component for the `.pdb` files of MSVC, which are left out otherwise. |
 
@@ -1489,22 +1487,13 @@ project does this. In a read-only checkout, an outdated skill is a warning.
 
 ## Requirements
 
-- **CMake 3.20.** The generator for Visual Studio 2022 needs 3.21.
+- **CMake 3.25.** With Makefiles and a version before 3.28, `genrule(DEPFILE)` has no effect in a
+  directory with a space in its name, and says so.
 - **Python 3.8** for the build. On Windows, it does not have to be on `PATH`. Set `TARGETS_PYTHON` to use
   another one than CMake finds. A vcpkg port that should build on computers without Python gets one from
   `vcpkg_find_acquire_program(PYTHON3)`, for the option `-DTARGETS_PYTHON=${PYTHON3}`.
 - **A C++ compiler**: MSVC, GCC, Clang or Apple Clang.
 - For some rules: Google Test, Catch2 or doctest for `cpp_test()`, and FlatBuffers, Protobuf or gRPC
   for schemas.
-
-These need a newer version of CMake:
-
-| Feature | CMake | Below that |
-| --- | --- | --- |
-| DLLs beside programs | 3.21 | is left out |
-| `RUNTIME_DEPENDENCIES AUTO` | 3.21 | is an error |
-| `genrule(DEPFILE)` with Visual Studio and Xcode | 3.21 | has no effect, with a warning |
-| Finding the package of an imported target that is not named after it, for an installed library that links it | 3.21 | name the package under `DEPENDENCIES` |
-| Checking each compile with the Ninja Multi-Config generator, besides the scan | 3.25 | is left out |
 
 A copy of Targets in your repository needs its folder `tools` next to `cmake`.

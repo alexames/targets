@@ -1039,7 +1039,7 @@ function(_targets_add_step)
     endif()
   endif()
   string(APPEND base "${suffix}")
-  _targets_depfile(depfile "${base}.d")
+  set(depfile "${base}.d")
 
   set(files_INPUTS "${listed}")
   list(APPEND files_INPUTS ${trees})

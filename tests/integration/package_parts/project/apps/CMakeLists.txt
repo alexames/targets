@@ -7,9 +7,7 @@ cpp_binary(TARGET Launcher SOURCES Launcher.cpp
   DATA $<TARGET_FILE:Neighbor> $<TARGET_FILE:Worker> $<TARGET_FILE:Later::Extension>
     $<TARGET_FILE:Records> $<TARGET_FILE:Gadget::gadget>)
 set(scan "")
-if(CMAKE_VERSION VERSION_GREATER_EQUAL 3.21)
-  set(scan RUNTIME_DEPENDENCIES AUTO RUNTIME_SEARCH_DIRS folder)
-endif()
+set(scan RUNTIME_DEPENDENCIES AUTO RUNTIME_SEARCH_DIRS folder)
 targets_package(NAME Apps BINARIES Launcher ${scan})
 cpp_binary(TARGET Neighbor SOURCES Neighbor.cpp DATA neighbor.txt)
 target_link_libraries(Launcher PRIVATE Engine)

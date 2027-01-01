@@ -2,7 +2,7 @@
 # Demonstrates genrule(): a script turns each list of names into an enum with a function that
 # returns the name of a value, and a library compiles the result.
 
-cmake_minimum_required(VERSION 3.20)
+cmake_minimum_required(VERSION 3.25)
 project(GeneratedFilesExample VERSION 1.0.0 LANGUAGES CXX)
 
 # Include Targets

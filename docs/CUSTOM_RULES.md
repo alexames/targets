@@ -181,7 +181,7 @@ Load the rule once, after Targets:
 
 ```cmake
 # CMakeLists.txt
-cmake_minimum_required(VERSION 3.20)
+cmake_minimum_required(VERSION 3.25)
 project(Space LANGUAGES CXX)
 find_package(Targets CONFIG REQUIRED)
 include(cmake/message_library.cmake)

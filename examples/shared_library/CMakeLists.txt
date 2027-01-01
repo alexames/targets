@@ -12,7 +12,7 @@
 # step rather than incidental co-location. On Linux/macOS there are no DLLs; the shared object
 # is found through the build-tree RPATH and the staging step is a no-op.
 
-cmake_minimum_required(VERSION 3.20)
+cmake_minimum_required(VERSION 3.25)
 project(SharedLibraryExample VERSION 1.0.0 LANGUAGES CXX)
 
 # Include Targets

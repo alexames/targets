@@ -8,9 +8,7 @@ targets_package(NAME Nested LIBRARIES Nested)
 
 # Only the package suite has the module that finds this one.
 set(mine "")
-if(CMAKE_VERSION VERSION_GREATER_EQUAL 3.21)
-  set(mine Mine::mine)
-endif()
+set(mine Mine::mine)
 cpp_library(TARGET Modular ${places} SOURCES PUBLIC Modular.h PRIVATE Modular.cpp DEPENDENCIES PUBLIC ${mine})
 targets_package(NAME Modular LIBRARIES Modular)
 # These users have one, too.

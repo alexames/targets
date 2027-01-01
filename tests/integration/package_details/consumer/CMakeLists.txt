@@ -47,8 +47,6 @@ target_link_libraries(Use PRIVATE Headers::Plain Headers::Varying First::Alone S
   Needs::Needy Parts::Common Parts::Lonely Names::effects Embedding::Listed Guessing::Guessed
   Own::Own Own::own::Inner Own::Native Headers::Moved Middle::Middle Finding::Renamed Finding::Wide
   Later::Spread Listing::Listing Nested::Nested Modular::Modular)
-if(CMAKE_VERSION VERSION_GREATER_EQUAL 3.21)
-  find_package(Calling CONFIG REQUIRED)
-  target_link_libraries(Use PRIVATE Calling::Calling)
-endif()
+find_package(Calling CONFIG REQUIRED)
+target_link_libraries(Use PRIVATE Calling::Calling)
 file(GENERATE OUTPUT "${CMAKE_BINARY_DIR}/program-$<CONFIG>" CONTENT "$<TARGET_FILE:Use>")

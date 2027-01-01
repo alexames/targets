@@ -840,9 +840,11 @@ def write_depfile(step):
     def escape(name):
         return name.replace("$", "$$").replace("#", "\\#").replace(" ", "\\ ")
     with text_file(step.depfile, "w") as file:
-        # CMake 3.20 cannot read a list without a file if nothing follows the colon.
+        # Up to 3.26, CMake drops a list without a file, and Ninja would start this in every build. The
+        # command depends on this script anyway.
         file.write(f"{escape((step.outputs + [step.stamp])[0])}: ")
-        file.writelines(f"\\\n  {escape(name)} " for name in step.discovered)
+        found = step.discovered or [os.path.abspath(__file__).replace(os.sep, "/")]
+        file.writelines(f"\\\n  {escape(name)} " for name in found)
         file.write("\n")
 
 

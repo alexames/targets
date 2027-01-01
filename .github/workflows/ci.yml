@@ -97,7 +97,7 @@ jobs:
             build-debug/CMakeFiles/**/*.log
 
   minimum-versions:
-    name: Run test suite with CMake 3.20 and Python 3.8 (${{ matrix.generator }})
+    name: Run test suite with CMake 3.25 and Python 3.8 (${{ matrix.generator }})
     # setup-python has no Python 3.8 for later versions.
     runs-on: ubuntu-24.04
     strategy:
@@ -116,10 +116,10 @@ jobs:
       # the README and docs/API.md would otherwise be a claim nothing checks. The version is pinned
       # to an exact release archive rather than resolved by an action, so this job cannot quietly
       # start testing a different version than it names.
-      - name: Install CMake 3.20
+      - name: Install CMake 3.25
         run: |
           curl -fsSL -o cmake-floor.tar.gz \
-            https://github.com/Kitware/CMake/releases/download/v3.20.6/cmake-3.20.6-linux-x86_64.tar.gz
+            https://github.com/Kitware/CMake/releases/download/v3.25.3/cmake-3.25.3-linux-x86_64.tar.gz
           mkdir -p "$HOME/cmake-floor"
           tar -xzf cmake-floor.tar.gz -C "$HOME/cmake-floor" --strip-components=1
           echo "$HOME/cmake-floor/bin" >> "$GITHUB_PATH"
@@ -145,8 +145,8 @@ jobs:
           versions="$(cmake --version | head -n 1), $(python3 --version)"
           echo "$versions"
           case "$versions" in
-            "cmake version 3.20."*", Python 3.8."*) ;;
-            *) echo "expected CMake 3.20 and Python 3.8"; exit 1 ;;
+            "cmake version 3.25."*", Python 3.8."*) ;;
+            *) echo "expected CMake 3.25 and Python 3.8"; exit 1 ;;
           esac
 
       # A guard that degrades to a diagnostic is caught by the warning check. The

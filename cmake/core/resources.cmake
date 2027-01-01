@@ -244,7 +244,7 @@ function(_targets_copy_resources destination given_FILES given_DIRECTORIES)
   file(GENERATE OUTPUT "${base}.txt" CONTENT "$<TARGET_FILE_DIR:${item}>\n${list}")
   _targets_python(python)
   set(script "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/../../tools/stage_files.py")
-  _targets_depfile(depfile "${base}.d")
+  set(depfile "${base}.d")
   set(output "${base}.staged")
   if(CMAKE_GENERATOR MATCHES "Makefiles")
     # Older versions of CMake keep every file that a dependency file has ever named for an output, and
@@ -255,7 +255,7 @@ function(_targets_copy_resources destination given_FILES given_DIRECTORIES)
   endif()
   set(command COMMAND "${python}" -I -S -B "${script}" "${base}.txt" "${output}" "${depfile}")
   _targets_setting(stage_runtime_dlls STAGE_RUNTIME_DLLS ON)
-  if(programs AND WIN32 AND stage_runtime_dlls AND CMAKE_VERSION VERSION_GREATER_EQUAL 3.21)
+  if(programs AND WIN32 AND stage_runtime_dlls)
     # A copy looks for its DLLs in its own folder. They stay when the data changes, because the
     # program of that folder can need them, too. If this command named that folder, it would wait for
     # the target in projects with a minimum version before 3.19, and the target waits for it.

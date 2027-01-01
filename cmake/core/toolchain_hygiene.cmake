@@ -367,12 +367,6 @@ function(_targets_path_maps OUT_VAR COMPILER WORK ODD)
     string(FIND ";${names}" ";${path}=" index)
     if(index EQUAL -1 AND NOT name STREQUAL plain)
       list(APPEND names "${path}=${name}")
-      if(CMAKE_GENERATOR MATCHES "Ninja" AND CMAKE_VERSION VERSION_LESS 3.21)
-        # In a build directory below the sources, these versions name the way to an include directory.
-        _targets_way(way "${WORK}" "${CMAKE_SOURCE_DIR}")
-        string(REPLACE "${CMAKE_SOURCE_DIR}/" "${way}" path "${path}")
-        list(APPEND names "${path}=${name}")
-      endif()
     endif()
   endforeach()
 

@@ -4,7 +4,7 @@
 # Requires FlatBuffers. Install it via vcpkg (vcpkg install flatbuffers), or on Ubuntu with
 # apt install flatbuffers-compiler libflatbuffers-dev. The example returns early without it.
 
-cmake_minimum_required(VERSION 3.20)
+cmake_minimum_required(VERSION 3.25)
 project(ExampleFlatBuffers VERSION 1.0.0 LANGUAGES CXX)
 
 # Include Targets

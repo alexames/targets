@@ -419,8 +419,9 @@ function(targets_package)
     if(NOT p_RUNTIME_DEPENDENCIES STREQUAL "AUTO")
       message(FATAL_ERROR
         "${context} has RUNTIME_DEPENDENCIES ${p_RUNTIME_DEPENDENCIES}. The only value is AUTO.")
-    elseif(CMAKE_VERSION VERSION_LESS 3.21 OR CMAKE_CROSSCOMPILING)
-      message(FATAL_ERROR "targets_package: AUTO runtime collection requires native CMake 3.21+")
+    elseif(CMAKE_CROSSCOMPILING)
+      message(FATAL_ERROR
+        "${context} has RUNTIME_DEPENDENCIES AUTO, which cannot look into programs for another system.")
     elseif(NOT (p_LIBRARIES OR p_BINARIES))
       message(FATAL_ERROR
         "${context} has RUNTIME_DEPENDENCIES AUTO, which looks for what the BINARIES and LIBRARIES of "

@@ -4,7 +4,7 @@ The top-level `CMakeLists.txt` configures the project once, after `project()` an
 
 ```cmake
 # CMakeLists.txt
-cmake_minimum_required(VERSION 3.20)
+cmake_minimum_required(VERSION 3.25)
 project(Engine VERSION 1.2.0 LANGUAGES CXX)
 find_package(Targets CONFIG REQUIRED)
 
@@ -46,7 +46,7 @@ A switch stands alone, or takes `ON` or `OFF`. All are optional.
 | `REPRODUCIBLE` | off | Same sources, same bytes, in any folder |
 | `COMPILER_CACHE <OFF\|AUTO\|REQUIRED>` | off | ccache or sccache. Needs Ninja or Makefiles. |
 | `CODEGEN_CACHE <dir\|OFF>` | a folder of the user | For `genrule(CACHEABLE)` |
-| `TESTING` | off | Needed for `cpp_test()`. `-DBUILD_TESTING=OFF` leaves out the tests. `TESTING ${PROJECT_IS_TOP_LEVEL}` leaves them out where another project embeds this one (from CMake 3.21 on). |
+| `TESTING` | off | Needed for `cpp_test()`. `-DBUILD_TESTING=OFF` leaves out the tests. `TESTING ${PROJECT_IS_TOP_LEVEL}` leaves them out where another project embeds this one. |
 | `TEST_FRAMEWORK <gtest\|catch2\|doctest\|none>` | `gtest` | |
 | `INCLUDE_CHECKS` | on | Leave it on |
 | `STAGE_RUNTIME_DLLS`, `IDE_FOLDERS`, `EDIT_AND_CONTINUE` | on | |
