@@ -1,4 +1,4 @@
-# Only cpp_target() creates targets that compile something, so that the settings of a project
+# Only _targets_add_cpp_target() creates targets that compile something, so that the settings of a project
 # reach all of them. A rule that makes a library from generated files goes through
 # _targets_generated_library().
 cmake_minimum_required(VERSION 3.20)

@@ -45,7 +45,7 @@ if(SCENARIO STREQUAL "conflict")
     STATIC
     SHARED
     SOURCE_DIR "${CMAKE_CURRENT_BINARY_DIR}"
-    SOURCES "${_src}"
+    SOURCES PRIVATE "${_src}"
   )
 elseif(SCENARIO STREQUAL "shared")
   # SHARED alone must produce a SHARED_LIBRARY.
@@ -53,7 +53,7 @@ elseif(SCENARIO STREQUAL "shared")
     TARGET SharedLib
     SHARED
     SOURCE_DIR "${CMAKE_CURRENT_BINARY_DIR}"
-    SOURCES "${_src}"
+    SOURCES PRIVATE "${_src}"
   )
   get_target_property(_type SharedLib TYPE)
   if(NOT _type STREQUAL "SHARED_LIBRARY")
@@ -93,7 +93,7 @@ elseif(SCENARIO STREQUAL "default")
   cpp_library(
     TARGET DefaultLib
     SOURCE_DIR "${CMAKE_CURRENT_BINARY_DIR}"
-    SOURCES "${_src}"
+    SOURCES PRIVATE "${_src}"
   )
   get_target_property(_type DefaultLib TYPE)
   if(NOT _type STREQUAL "STATIC_LIBRARY")

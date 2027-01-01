@@ -9,7 +9,7 @@ from mkdocs.structure.files import File
 
 REPOSITORY = pathlib.Path(__file__).resolve().parents[1]
 # Pages from outside of docs/, by their place in the repository
-EXTRA = {"README.md": "index.md", "CHANGELOG.md": "CHANGELOG.md"}
+EXTRA = {"README.md": "index.md"}
 CODE = re.compile(r"(^```.*?^```$|`[^`\n]*`)", re.MULTILINE | re.DOTALL)
 LINK = re.compile(r"\]\((?![a-z]+:|#)([^()\s#]+)(#[^()\s]*)?\)")
 

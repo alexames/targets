@@ -9,15 +9,6 @@ if(POLICY CMP0174)
   cmake_policy(SET CMP0174 NEW)
 endif()
 
-# Whether every call that spells its file lists the deprecated way is reported, rather than
-# only the first of a configure. A project with hundreds of targets buries every other
-# message under the per-call form, so the first call alone is reported by default; the
-# per-call form is what names the CMakeLists lines left to migrate. CMake's own
-# -Wno-deprecated silences the report and -Werror=deprecated promotes it to a configure
-# error whichever way this option is set.
-option(TARGETS_WARN_ALL_LEGACY_SOURCES
-  "Report every use of the deprecated bare SOURCES / HEADERS spelling, not just the first" OFF)
-
 get_filename_component(_TARGETS_MODULE_DIR "${CMAKE_CURRENT_LIST_FILE}" PATH)
 get_filename_component(_TARGETS_ROOT_DIR "${_TARGETS_MODULE_DIR}" PATH)
 include("${_TARGETS_ROOT_DIR}/dependencies/import_dependencies.cmake")
@@ -60,8 +51,8 @@ function(_targets_check_args RULE UNPARSED MISSING)
 endfunction()
 
 # Split the values of an argument by visibility. This sets PUBLIC_<VAR_NAME> and
-# PRIVATE_<VAR_NAME> in the caller's scope, BARE_<VAR_NAME> to the values ahead of the first
-# keyword, and <VAR_NAME>_GROUPED to whether there is a keyword.
+# PRIVATE_<VAR_NAME> in the caller's scope, and BARE_<VAR_NAME> to the values ahead of the first
+# keyword.
 #
 # CONTEXT opens a diagnostic and reads like "cpp_library: 'Core'". TYPE is LIBRARY or
 # EXECUTABLE, and the values are the trailing arguments. Nothing links an executable, so all of
@@ -74,13 +65,11 @@ function(_targets_split_access CONTEXT TYPE VAR_NAME)
     foreach(name BARE PUBLIC PRIVATE)
       set(${name}_${VAR_NAME} "" PARENT_SCOPE)
     endforeach()
-    set(${VAR_NAME}_GROUPED FALSE PARENT_SCOPE)
     return()
   endif()
   set(BARE "")
   set(PUBLIC "")
   set(PRIVATE "")
-  set(grouped FALSE)
   set(literal FALSE)
   set(group BARE)
   if("${TYPE}" STREQUAL "EXECUTABLE")
@@ -97,7 +86,6 @@ function(_targets_split_access CONTEXT TYPE VAR_NAME)
         "${CONTEXT} lists ${VAR_NAME} under ${value}. Nothing links an executable, so its lists "
         "take no visibility. Delete the keyword.${note}")
     elseif(NOT literal AND value MATCHES "^(PUBLIC|PRIVATE)$")
-      set(grouped TRUE)
       set(group "${value}")
       continue()
     endif()
@@ -111,7 +99,6 @@ function(_targets_split_access CONTEXT TYPE VAR_NAME)
   foreach(name BARE PUBLIC PRIVATE)
     set(${name}_${VAR_NAME} "${${name}}" PARENT_SCOPE)
   endforeach()
-  set(${VAR_NAME}_GROUPED "${grouped}" PARENT_SCOPE)
 endfunction()
 
 # Split the values of an argument into PUBLIC_<VAR_NAME> and PRIVATE_<VAR_NAME>, set in the
@@ -154,36 +141,6 @@ function(_targets_compiles OUT_VAR)
     endif()
   endforeach()
   set(${OUT_VAR} "${result}" PARENT_SCOPE)
-endfunction()
-
-# Report that a target spells its file lists the deprecated way. CONTEXT and TYPE are those of
-# _targets_split_access(), and SPELLING names what the call wrote.
-#
-# Only the first such call of a configure is reported unless TARGETS_WARN_ALL_LEGACY_SOURCES
-# is set. A global property carries the run-once state, which lives for one configure and so
-# re-arms on the next.
-function(_targets_warn_legacy_source_spelling CONTEXT TYPE SPELLING)
-  set(remaining_hint "")
-  if(NOT TARGETS_WARN_ALL_LEGACY_SOURCES)
-    _targets_property(announced GLOBAL PROPERTY _TARGETS_LEGACY_SOURCES_ANNOUNCED)
-    if(announced)
-      return()
-    endif()
-    set_property(GLOBAL PROPERTY _TARGETS_LEGACY_SOURCES_ANNOUNCED ON)
-    string(APPEND remaining_hint
-      " Configure with -DTARGETS_WARN_ALL_LEGACY_SOURCES=ON to name every other call that"
-      " still does.")
-  endif()
-  if("${TYPE}" STREQUAL "EXECUTABLE")
-    set(advice "List them in SOURCES, which resolves against SOURCE_DIR.")
-  else()
-    string(CONCAT advice "Group them under SOURCES instead: PUBLIC entries resolve against "
-      "HEADER_DIR and PRIVATE entries against SOURCE_DIR, which is what HEADERS and a bare "
-      "SOURCES list already mean.")
-  endif()
-  message(DEPRECATION
-    "${CONTEXT} declares its files with ${SPELLING}. ${advice} The old spelling still works and "
-    "is scheduled for removal.${remaining_hint}")
 endfunction()
 
 # Resolve the relative entries of a file list against ROOT, and return the list in OUT_VAR. A file in
@@ -588,38 +545,6 @@ function(_targets_apply_common_target_defaults TARGET)
   endif()
 endfunction()
 
-# Create one C++ library or executable from a declarative description, plus its namespace
-# alias. This is the shared implementation of cpp_library(), cpp_binary() and cpp_test();
-# docs/API.md is the reference for every keyword below.
-#
-# TYPE (required) is LIBRARY or EXECUTABLE and TARGET (required) is the target name. A
-# library is STATIC unless SHARED, OBJECT or INTERFACE is given. Any other target with no
-# compilable file of its own is given the shipped placeholder translation unit, so only INTERFACE
-# makes a library that compiles nothing.
-#
-# Paths in SOURCES are stored on the target as absolute paths resolved once, here: a PUBLIC
-# entry against HEADER_DIR and a PRIVATE entry against SOURCE_DIR. Nothing is re-resolved
-# later, so a relative entry means the same file however the target is consumed. DATA entries
-# are read at build time, from the location SOURCE_DIR resolves them to.
-#
-# FATAL_ERROR when: TYPE or TARGET is missing, or TYPE is neither LIBRARY nor EXECUTABLE; an
-# argument is unrecognized; a list argument breaks the visibility grammar its rule takes;
-# WARNINGS names a level that does not exist; STATIC and SHARED are both given, or either is
-# given for an executable; EXPORT_HEADER and WINDOWS_EXPORT_ALL_SYMBOLS are combined, or
-# either is given for an executable; grouped SOURCES is combined with HEADERS; a library
-# offers its consumers nothing; a DEPENDENCIES label rooted at this project names a
-# subdirectory that does not declare it (see import_dependencies); a platform-filtered list
-# ends with a LITERAL escape and nothing to escape; or the placeholder translation unit is
-# missing from the package.
-function(cpp_target)
-  set(type "")
-  if(ARGV0 STREQUAL "TYPE")
-    set(type "${ARGV1}")
-  endif()
-  _targets_parse_cpp_rule(0 "${type}" "" "" "")
-  _targets_add_cpp_target(cpp_target)
-endfunction()
-
 # Read the arguments of the calling function, one of the rules, into args_<KEYWORD>. The first
 # START arguments are not part of them. TYPE is what the rule makes, and OWN_OPTIONS, OWN_VALUES
 # and OWN_LISTS are the keywords that only this rule knows.
@@ -635,9 +560,12 @@ macro(_targets_parse_cpp_rule START TYPE OWN_OPTIONS OWN_VALUES OWN_LISTS)
     EXPORT_HEADER             # Generate a GenerateExportHeader export header
     WINDOWS_EXPORT_ALL_SYMBOLS  # Auto-export all symbols of a SHARED library
     WERROR                    # Opt-in: treat warnings as errors
-    LTO)                      # Opt-in: link-time (interprocedural) optimization
+    LTO                       # Opt-in: link-time (interprocedural) optimization
+    NO_DEFAULT_FLAGS          # Leave out what targets_configure() sets
+    NO_WERROR
+    NO_LTO
+    NO_PIC)
   set(one_value_args
-    TYPE                      # LIBRARY or EXECUTABLE (required)
     TARGET                    # Target name (required)
     EXPORT                    # Export-set name for install/export (implies INSTALL)
     FOLDER                    # IDE folder path (default: derived from NAMESPACE_ROOT)
@@ -655,8 +583,7 @@ macro(_targets_parse_cpp_rule START TYPE OWN_OPTIONS OWN_VALUES OWN_LISTS)
   set(multi_value_args
     # SOURCES, INCLUDES, DEFINITIONS, DEPENDENCIES, COPTS, LINKOPTS and COMPILE_FEATURES take
     # PUBLIC and PRIVATE on a library, and a plain list on an executable.
-    SOURCES                   # Files (a library also takes a deprecated bare list)
-    HEADERS                   # Deprecated spelling of SOURCES PUBLIC
+    SOURCES                   # Files
     INCLUDES                  # Include directories
     DEFINITIONS               # Compiler definitions
     DEPENDENCIES              # Link libraries
@@ -666,14 +593,10 @@ macro(_targets_parse_cpp_rule START TYPE OWN_OPTIONS OWN_VALUES OWN_LISTS)
     PROPERTIES                # Additional CMake properties, applied last
     PRECOMPILE_HEADERS        # Headers to precompile
     SANITIZERS                # Opt-in sanitizers, e.g. address undefined
+    COMPILE_FEATURES          # Features of the language, such as cxx_std_20
   )
-  # Permit old projects to use the new keywords literally in value lists.
-  if(NOT TARGETS_LEGACY_KEYWORDS)
-    list(APPEND options NO_DEFAULT_FLAGS NO_WERROR NO_LTO NO_PIC)
-    if(NOT "${TYPE}" STREQUAL "EXECUTABLE")
-      list(APPEND options INTERFACE OBJECT)
-    endif()
-    list(APPEND multi_value_args COMPILE_FEATURES)
+  if(NOT "${TYPE}" STREQUAL "EXECUTABLE")
+    list(APPEND options INTERFACE OBJECT)
   endif()
   set(lists ${multi_value_args} ${OWN_LISTS})
   set(keywords ${options} ${OWN_OPTIONS} ${one_value_args} ${OWN_VALUES} ${lists})
@@ -681,9 +604,7 @@ macro(_targets_parse_cpp_rule START TYPE OWN_OPTIONS OWN_VALUES OWN_LISTS)
     "${options};${OWN_OPTIONS}"
     "${one_value_args};${OWN_VALUES}"
     "${multi_value_args};${OWN_LISTS}")
-  if(NOT args_TYPE)
-    set(args_TYPE "${TYPE}")
-  endif()
+  set(args_TYPE "${TYPE}")
 
   # Everywhere else an empty value means nothing, and a list in quotes means its elements. A list
   # can be empty, because the variable in it can be.
@@ -704,8 +625,28 @@ macro(_targets_parse_cpp_rule START TYPE OWN_OPTIONS OWN_VALUES OWN_LISTS)
   endforeach()
 endmacro()
 
-# Create the target that args_<KEYWORD> in the calling function describe. Diagnostics name RULE,
-# which is what the project calls.
+# Create one C++ library or executable from a declarative description, plus its namespace
+# alias. This is the shared implementation of cpp_library(), cpp_binary() and cpp_test();
+# docs/API.md is the reference for every keyword below.
+#
+# args_<KEYWORD> in the calling function describe the target, as _targets_parse_cpp_rule() leaves
+# them, and args_TYPE is LIBRARY or EXECUTABLE. Diagnostics name RULE, which is what the project
+# calls. A library is STATIC unless SHARED, OBJECT or INTERFACE is given. Any other target with no
+# compilable file of its own is given the shipped placeholder translation unit, so only INTERFACE
+# makes a library that compiles nothing.
+#
+# Paths in SOURCES are stored on the target as absolute paths resolved once, here: a PUBLIC
+# entry against HEADER_DIR and a PRIVATE entry against SOURCE_DIR. Nothing is re-resolved
+# later, so a relative entry means the same file however the target is consumed. DATA entries
+# are read at build time, from the location SOURCE_DIR resolves them to.
+#
+# FATAL_ERROR when: TARGET is missing; an argument is unrecognized; a list argument breaks the
+# visibility grammar its rule takes; WARNINGS names a level that does not exist; STATIC and SHARED
+# are both given, or either is given for an executable; EXPORT_HEADER and WINDOWS_EXPORT_ALL_SYMBOLS
+# are combined, or either is given for an executable; a library offers its consumers nothing; a
+# DEPENDENCIES label rooted at this project names a subdirectory that does not declare it (see
+# import_dependencies); a platform-filtered list ends with a LITERAL escape and nothing to escape;
+# or the placeholder translation unit is missing from the package.
 function(_targets_add_cpp_target rule)
   set(context "${rule}: '${args_TARGET}'")
   _targets_pick_platforms(args SANITIZERS)
@@ -718,11 +659,8 @@ function(_targets_add_cpp_target rule)
   endif()
   if("${args_TYPE}" STREQUAL "EXECUTABLE")
     # The parser knows these, so that each has a message of its own.
-    list(REMOVE_ITEM keywords STATIC SHARED EXPORT_HEADER WINDOWS_EXPORT_ALL_SYMBOLS HEADERS
+    list(REMOVE_ITEM keywords STATIC SHARED EXPORT_HEADER WINDOWS_EXPORT_ALL_SYMBOLS
       HEADER_DIR SOVERSION)
-  endif()
-  if(NOT rule STREQUAL "cpp_target")
-    list(REMOVE_ITEM keywords TYPE)
   endif()
   _targets_check_args("${rule}"
     "${args_UNPARSED_ARGUMENTS}"
@@ -731,19 +669,9 @@ function(_targets_add_cpp_target rule)
   _targets_check_spelling("${context}" args "${keywords}" ${lists})
   _targets_check_new_target("${args_TARGET}")
 
-  # In legacy mode the parser has no variables for these options. Mask
-  # values from a surrounding cpp_target call that triggered an auto-import.
-  if(TARGETS_LEGACY_KEYWORDS)
-    foreach(key COMPILE_FEATURES NO_DEFAULT_FLAGS NO_WERROR NO_LTO NO_PIC)
-      set(args_${key} "")
-    endforeach()
-  endif()
   if(NOT "INTERFACE" IN_LIST options)
     set(args_INTERFACE FALSE)
     set(args_OBJECT FALSE)
-  endif()
-  if(NOT args_TYPE)
-    message(FATAL_ERROR "cpp_target: TYPE argument is required (LIBRARY or EXECUTABLE)")
   endif()
   if("${args_TARGET}" STREQUAL "")
     message(FATAL_ERROR "${rule}: TARGET argument is required")
@@ -834,57 +762,22 @@ function(_targets_add_cpp_target rule)
   get_filename_component(args_NAMESPACE_ROOT "${args_NAMESPACE_ROOT}" ABSOLUTE
     BASE_DIR "${CMAKE_CURRENT_LIST_DIR}")
 
-  # Whether HEADERS was given any values. _targets_parse_platforms below defines the
-  # variable whether or not the caller passed the keyword, so this has to be read first.
-  set(headers_given FALSE)
-  if(DEFINED args_HEADERS)
-    set(headers_given TRUE)
-  endif()
-
   # Split the file lists by visibility. PUBLIC entries are the target's interface and
   # resolve against HEADER_DIR; PRIVATE entries are its implementation and resolve against
   # SOURCE_DIR. An executable lists all its files without a keyword, and they are private.
-  # A library still accepts such a list, the deprecated spelling of an entirely private one,
-  # and every rule accepts HEADERS, the deprecated spelling of the public group.
   _targets_split_access("${context}" "${args_TYPE}" SOURCES ${args_SOURCES})
-  if(SOURCES_GROUPED AND NOT BARE_SOURCES STREQUAL "")
+  if(NOT BARE_SOURCES STREQUAL "")
     message(FATAL_ERROR
       "${context} lists SOURCES ahead of the first PUBLIC or PRIVATE: ${BARE_SOURCES}. Put "
       "PUBLIC in front of the headers that consumers include, which resolve against HEADER_DIR, "
       "and PRIVATE in front of the rest, which resolves against SOURCE_DIR.")
   endif()
 
-  # One library call cannot use both spellings for its public files: the grouped SOURCES and
-  # HEADERS describe the same list, and nothing in the call says which the author meant to
-  # keep.
-  if(SOURCES_GROUPED AND headers_given)
-    message(FATAL_ERROR
-      "${context} groups SOURCES under PUBLIC/PRIVATE and also passes HEADERS, which are two "
-      "spellings of the same public file list. Move the HEADERS entries under SOURCES PUBLIC "
-      "-- they resolve against HEADER_DIR either way.")
-  endif()
-
-  set(legacy_spelling "")
-  if(NOT BARE_SOURCES STREQUAL "")
-    set(PRIVATE_SOURCES "${BARE_SOURCES}")
-    list(APPEND legacy_spelling "a bare SOURCES list")
-  endif()
-  if(headers_given)
-    list(APPEND legacy_spelling "HEADERS")
-  endif()
-  if(legacy_spelling)
-    string(REPLACE ";" " and " legacy_spelling "${legacy_spelling}")
-    _targets_warn_legacy_source_spelling("${context}" "${args_TYPE}" "${legacy_spelling}")
-  endif()
-
   # Filter platform-conditional entries out of list arguments. The visibility split runs
-  # first, so in the grouped spelling a platform sentinel acts inside one visibility group,
+  # first, so a platform sentinel acts inside one visibility group,
   # exactly as it does for DEPENDENCIES.
   _targets_parse_platforms(PUBLIC_SOURCES ${PUBLIC_SOURCES})
   _targets_parse_platforms(PRIVATE_SOURCES ${PRIVATE_SOURCES})
-  _targets_parse_platforms(args_HEADERS ${args_HEADERS})
-  list(APPEND PUBLIC_SOURCES ${args_HEADERS})
-  list(APPEND PUBLIC_SOURCES_OTHER ${args_HEADERS_OTHER})
   # DATA carries no PUBLIC/PRIVATE (a runtime file has no visibility), so it is platform-
   # filtered directly here; COPTS/LINKOPTS carry visibility and are parsed in the compiled
   # branch alongside DEFINITIONS.
@@ -958,10 +851,7 @@ function(_targets_add_cpp_target rule)
       PUBLIC PRIVATE LITERAL WINDOWS LINUX MACOS ANDROID EMSCRIPTEN DEFAULT)
     _targets_compiles(compiles ${declared})
     set(_offers_consumers_something FALSE)
-    # Every HEADERS entry is public; the keyword spelling carries its visibility instead.
-    # headers_given records that the list arrived non-empty, before platform filtering
-    # overwrote args_HEADERS in place.
-    if(headers_given OR args_DEPENDENCIES)
+    if(args_DEPENDENCIES)
       set(_offers_consumers_something TRUE)
     endif()
     foreach(_public_list IN ITEMS SOURCES INCLUDES DEFINITIONS COPTS LINKOPTS DEPENDENCIES COMPILE_FEATURES)
@@ -1054,8 +944,6 @@ function(_targets_add_cpp_target rule)
       source_group("CMake Rules" FILES "${dummy_file}")
     endif()
     add_executable(${args_TARGET} ${private_files} ${public_files})
-  else()
-    message(FATAL_ERROR "cpp_target: Invalid TYPE '${args_TYPE}'. Must be LIBRARY or EXECUTABLE")
   endif()
   # A file of a rule can also be listed by its path.
   _targets_find_makers(rules ${public_files} ${private_files})

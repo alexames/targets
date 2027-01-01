@@ -9,18 +9,16 @@ import unittest
 
 from documents import REPOSITORY, blocks
 
-DOCUMENTS = [REPOSITORY / name for name in ("README.md", "CHANGELOG.md", "CONTRIBUTING.md")]
+DOCUMENTS = [REPOSITORY / name for name in ("README.md", "CONTRIBUTING.md")]
 DOCUMENTS += sorted((REPOSITORY / "docs").glob("*.md")) + sorted((REPOSITORY / "skills").rglob("*.md"))
 API = REPOSITORY / "docs/API.md"
 USAGE = REPOSITORY / "ports/targets/usage"
 
 # Words of a signature that belong to the values.
 VALUES = {"PUBLIC", "PRIVATE", "INTO", "ON", "OFF", "AUTO"}
-# Arguments that a rule knows, but only to say that they are wrong, to do nothing, or because
-# they are older names.
-INTERNAL = {"TYPE", "HEADERS"}
-NOT_FOR_LIBRARIES = INTERNAL | {"WORKING_DIRECTORY", "COMMAND_ARGUMENTS"}
-NOT_FOR_PROGRAMS = INTERNAL | {
+# Arguments that a rule knows, but only to say that they are wrong, or to do nothing.
+NOT_FOR_LIBRARIES = {"WORKING_DIRECTORY", "COMMAND_ARGUMENTS"}
+NOT_FOR_PROGRAMS = {
     "STATIC", "SHARED", "EXPORT_HEADER", "WINDOWS_EXPORT_ALL_SYMBOLS", "HEADER_DIR", "VERSION", "SOVERSION"}
 
 
@@ -66,8 +64,7 @@ class Documents(unittest.TestCase):
             with self.subTest(manifest=manifest):
                 fields = json.loads((REPOSITORY / manifest).read_text(encoding="utf-8"))
                 self.assertEqual(fields["version"], version)
-        for name, text in (("CHANGELOG.md", f"## [{version}] - "),
-                           ("docs/API.md", f"find_package(Targets {minor} CONFIG REQUIRED)"),
+        for name, text in (("docs/API.md", f"find_package(Targets {minor} CONFIG REQUIRED)"),
                            ("skills/targets-cmake/SKILL.md", f"This describes version {minor}.")):
             with self.subTest(document=name):
                 self.assertIn(text, (REPOSITORY / name).read_text(encoding="utf-8"))
@@ -83,7 +80,7 @@ class Documents(unittest.TestCase):
                         self.assertIn(anchor, anchors(target))
 
     def test_installed_documents_link_to_installed_files(self):
-        installed = {"README.md", "CHANGELOG.md", "LICENSE", "docs", "skills"}  # See the top CMakeLists.txt
+        installed = {"README.md", "LICENSE", "docs", "skills"}  # See the top CMakeLists.txt
         for document in DOCUMENTS:
             if document.relative_to(REPOSITORY).parts[0] not in installed:
                 continue

@@ -1,4 +1,4 @@
-# Configure-mode regression tests for what cpp_target() applies to a header-only library --
+# Configure-mode regression tests for what cpp_library() applies to a header-only library --
 # one with public files and no private translation unit.
 #
 # Such a library is a compiled target like any other: it archives the shipped placeholder
@@ -24,7 +24,7 @@ if(SCENARIO STREQUAL "apply")
   add_library(PublicDep INTERFACE)
   cpp_library(
     TARGET HeaderOnlyLib
-    HEADERS iface.h
+    SOURCES PUBLIC iface.h
     INCLUDES
       PUBLIC "${CMAKE_CURRENT_LIST_DIR}/public_inc"
     DEFINITIONS
@@ -92,7 +92,7 @@ elseif(SCENARIO STREQUAL "private_applies")
   add_library(PrivateDep INTERFACE)
   cpp_library(
     TARGET HeaderOnlyPrivateLib
-    HEADERS iface.h
+    SOURCES PUBLIC iface.h
     INCLUDES
       PRIVATE "${CMAKE_CURRENT_LIST_DIR}/private_inc"
     DEFINITIONS

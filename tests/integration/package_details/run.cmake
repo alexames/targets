@@ -90,21 +90,7 @@ if(NOT count EQUAL 2)
 endif()
 run("${CMAKE_COMMAND}" --build "${build}" --config RelWithDebInfo --parallel)
 
-# Now that everything is there, the folder of the rule still has to follow its input. What version
-# 0.15 has left in the build directory does not count: from INSTALL, and from targets_package().
-function(leave_former_config file template)
-  get_filename_component(name "${file}" NAME)
-  string(CONCAT former "\n" ${ARGN} "check_required_components(${name})\n")
-  file(WRITE "${file}Config${template}" "@PACKAGE_INIT@${former}")
-  foreach(ending Config ConfigVersion)
-    file(WRITE "${file}${ending}.cmake" "message(FATAL_ERROR \"${name} is out of date\")${former}")
-  endforeach()
-endfunction()
-set(include "include(\"\${CMAKE_CURRENT_LIST_DIR}/")
-leave_former_config("${build}/two/First" .cmake.in "${include}FirstTargets.cmake\")\n"
-  "if(NOT TARGET First::Alone)\n  add_library(First::Alone ALIAS First::a::Alone)\nendif()\n")
-leave_former_config("${build}/headers/Headers" .in "include(CMakeFindDependencyMacro)\n"
-  "find_dependency(one 1.2 CONFIG)\nfind_dependency(two)\n" "${include}HeadersTargets.cmake\")\n")
+# Now that everything is there, the folder of the rule still has to follow its input.
 configure("${build}")
 if(NOT output MATCHES "The package Own has the project's own .*/OwnConfig.cmake[.] If"
    OR NOT output MATCHES "The package Own has the project's own .*/OwnConfigVersion.cmake[.] If"

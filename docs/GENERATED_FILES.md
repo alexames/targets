@@ -447,6 +447,3 @@ with FlatBuffers, and rules that do not come down to a `genrule()`.
 
 `add_custom_command(TARGET ... POST_BUILD)`, which works on a program that was just linked, has no
 counterpart. Use the native command on the target.
-
-`targets_codegen()` is the name of this rule up to version 0.15. It still works.
-[Migration](MIGRATION.md) lists what to look out for.

@@ -16,8 +16,8 @@ find_package(Targets 0.9.0 CONFIG REQUIRED)
 
 cpp_library(
   TARGET Greeter
-  SOURCES src/greeter.cpp
-  HEADERS greeter.h
+  SOURCES PRIVATE src/greeter.cpp
+  PUBLIC greeter.h
   HEADER_DIR ${CMAKE_CURRENT_SOURCE_DIR}/include
   INCLUDES
     PUBLIC include
@@ -28,7 +28,7 @@ cpp_library(
 # and archives it, and the linker opens the archive.
 cpp_library(
   TARGET Motto
-  HEADERS motto.h
+  SOURCES PUBLIC motto.h
   HEADER_DIR ${CMAKE_CURRENT_SOURCE_DIR}/include
   INCLUDES
     PUBLIC include
@@ -49,7 +49,7 @@ cpp_binary(
 )
 
 # Exercise the source-less STATIC fallback from the INSTALLED package layout.
-# A library with neither SOURCES nor HEADERS must resolve the shipped dummy.cpp placeholder
+# A library without SOURCES must resolve the shipped dummy.cpp placeholder
 # TU from share/targets/cmake/dummy.cpp and build as a STATIC library. Previously the
 # fallback pointed at the wrong directory and the port shipped no dummy.cpp, so a port
 # consumer could never create such a target. This target is part of the default build, so

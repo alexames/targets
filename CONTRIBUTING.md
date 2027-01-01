@@ -102,9 +102,8 @@ It also uses the installation and the port in a separate project.
 2. Add an example, and tests for what it does and for its errors.
 3. Describe it in `docs/API.md` with its signature and a table of its arguments, and mention it in the
    README and the skill if it is for everybody.
-4. Add it to the [changelog](CHANGELOG.md).
 
-A change of an existing rule needs the last three as well.
+A change of an existing rule needs the last two as well.
 
 ## License
 

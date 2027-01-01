@@ -17,8 +17,8 @@ include(Targets)
 
 cpp_library(
   TARGET Thing
-  SOURCES src/thing.cpp
-  HEADERS thing/thing.h
+  SOURCES PRIVATE src/thing.cpp
+  PUBLIC thing/thing.h
   HEADER_DIR ${CMAKE_CURRENT_SOURCE_DIR}/include
   INCLUDES
     PUBLIC include/

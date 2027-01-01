@@ -1110,9 +1110,8 @@ class Cache:
             name = re.fullmatch(r"[0-9a-f]{64}(\.[0-9]+)?", entry.name)
             if not name or not entry.is_dir(follow_symlinks=False):
                 continue
-            # An interrupted build leaves one with a number behind. Version 0.15 wrote "complete".
-            ours = name[1] or any(os.path.exists(f"{entry.path}/{file}")
-                                  for file in ("manifest", "complete"))
+            # An interrupted build leaves one with a number behind.
+            ours = name[1] or os.path.exists(f"{entry.path}/manifest")
             with contextlib.suppress(FileNotFoundError):  # Another build may have just finished it.
                 if ours and now - os.stat(entry.path).st_mtime > 30 * DAY:
                     shutil.rmtree(entry.path, ignore_errors=True)

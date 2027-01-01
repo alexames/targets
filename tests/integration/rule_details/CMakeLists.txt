@@ -189,10 +189,6 @@ targets_test(NAME fails COMMAND "${CMAKE_COMMAND}" -E false EXPECTED_FAILURE RUN
 # These wait for a directory that the project adds later by itself.
 targets_test(NAME waits COMMAND "${CMAKE_COMMAND}" -E true
   DEPENDENCIES Details::later::Later Details::later::LaterRule Details::Exported)
-set(TARGETS_LEGACY_KEYWORDS OFF)
-targets_codegen(TARGET Waits TOOL "${CMAKE_COMMAND}" OUTPUTS waits.txt
-  ARGUMENTS -E touch "${CMAKE_CURRENT_BINARY_DIR}/waits.txt" DEPENDENCIES Details::later::Later)
-unset(TARGETS_LEGACY_KEYWORDS)
 add_subdirectory(later)
 targets_test(NAME skipped COMMAND "${CMAKE_COMMAND}" -P "${CMAKE_CURRENT_SOURCE_DIR}/missing.cmake"
   SKIP_RETURN_CODE 1)

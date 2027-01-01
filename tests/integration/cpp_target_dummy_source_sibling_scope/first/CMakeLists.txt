@@ -6,5 +6,5 @@ include(Targets)
 
 cpp_library(
   TARGET FirstLib
-  SOURCES first.cpp
+  SOURCES PRIVATE first.cpp
 )

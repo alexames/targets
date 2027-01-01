@@ -312,9 +312,6 @@ genrule(
 The name of the rule stands for its files: under `SOURCES` and `DATA` of the C++ rules, under `FILES`
 of `targets_resources()` and `targets_package()`, and under `INPUTS` and `FOR_EACH` of other rules.
 
-`targets_codegen()` is the older name. It takes `DEPENDENCIES` as another word for `INPUTS`, and has
-no `FOR_EACH`, `OUTPUT_DIRECTORIES`, `LOCAL`, `DEPFILE` and `ALL`.
-
 ### `flatbuffer_cpp_library()`
 
 Make a C++ library from FlatBuffers schemas. Like the other rules that
@@ -599,8 +596,7 @@ The first of these that names a value decides:
    works for the compiling settings and for `COMPILER_CACHE`, `CODEGEN_CACHE`, `HEADER_DIR`,
    `INCLUDE_CHECKS`, `STAGE_RUNTIME_DLLS` and `TEST_FRAMEWORK`. An empty value counts as none, and
    platform keywords have no meaning in there. `COMPILER_CACHE` needs a project that calls
-   `targets_configure()`. The older names `TARGETS_MSVC_EDIT_AND_CONTINUE` and
-   `TARGETS_TESTING_FRAMEWORK` still work.
+   `targets_configure()`.
 3. `targets_configure()` of the enclosing `project()`. A project that you embed keeps its own
    settings and does not see yours. The call has to be in the `CMakeLists.txt` or in a macro, because
    its settings end with a function.
@@ -1533,20 +1529,3 @@ These need a newer version of CMake:
 | Checking each compile with the Ninja Multi-Config generator, besides the scan | 3.25 | is left out |
 
 A copy of Targets in your repository needs its folder `tools` next to `cmake`.
-
-## Older names
-
-These still work, but new code should not use them:
-
-| Name | Now |
-| --- | --- |
-| `HEADERS <file>...` | `SOURCES PUBLIC <file>...`, or `SOURCES <file>...` for programs and tests |
-| `SOURCES <file>...` without keywords in `cpp_library()` | `SOURCES PRIVATE <file>...` |
-| `cpp_target(TYPE <LIBRARY\|EXECUTABLE> ...)` | `cpp_library()`, `cpp_binary()` |
-| `targets_codegen()` | [`genrule()`](#genrule) |
-| `targets_deploy_claude_skills()` | [`targets_deploy_skills()`](#targets_deploy_skills) |
-| `TARGETS_SOURCE_DIR`, `TARGETS_BINARY_DIR` | `targets_configure(SOURCE_ROOT ... BINARY_ROOT ...)` |
-| `TARGETS_DISABLE_CODEGEN_CACHE` | `targets_configure(CODEGEN_CACHE OFF)` |
-
-The first two are reported once. `-DTARGETS_WARN_ALL_LEGACY_SOURCES=ON` reports each call.
-[Migration](MIGRATION.md) describes what changed between versions.

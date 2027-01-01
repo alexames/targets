@@ -42,7 +42,7 @@ endmacro()
 
 if(SCENARIO STREQUAL "default")
   # No knobs: none of the hygiene flags/properties must appear.
-  cpp_library(TARGET HygieneDefault SOURCE_DIR "${CMAKE_CURRENT_BINARY_DIR}" SOURCES "${_src}")
+  cpp_library(TARGET HygieneDefault SOURCE_DIR "${CMAKE_CURRENT_BINARY_DIR}" SOURCES PRIVATE "${_src}")
   _get_opts(_copts HygieneDefault COMPILE_OPTIONS)
   _get_opts(_lopts HygieneDefault LINK_OPTIONS)
   foreach(_needle "/W4" "/W0" "-Wall" "-w" "/WX" "-Werror" "-fsanitize" "/fsanitize")
@@ -57,7 +57,7 @@ if(SCENARIO STREQUAL "default")
   message(FATAL_ERROR "DEFAULT_OK: no hygiene flags injected by default")
 
 elseif(SCENARIO STREQUAL "warnings_strict")
-  cpp_library(TARGET HygieneWarn WARNINGS strict SOURCE_DIR "${CMAKE_CURRENT_BINARY_DIR}" SOURCES "${_src}")
+  cpp_library(TARGET HygieneWarn WARNINGS strict SOURCE_DIR "${CMAKE_CURRENT_BINARY_DIR}" SOURCES PRIVATE "${_src}")
   _get_opts(_copts HygieneWarn COMPILE_OPTIONS)
   foreach(_expected
       "$<$<AND:$<CXX_COMPILER_ID:MSVC>,$<COMPILE_LANGUAGE:C,CXX>>:/W4>"
@@ -71,7 +71,7 @@ elseif(SCENARIO STREQUAL "warnings_strict")
   message(FATAL_ERROR "WARNINGS_STRICT_OK: strict warning flags gated per compiler")
 
 elseif(SCENARIO STREQUAL "warnings_off")
-  cpp_library(TARGET HygieneWarnOff WARNINGS off SOURCE_DIR "${CMAKE_CURRENT_BINARY_DIR}" SOURCES "${_src}")
+  cpp_library(TARGET HygieneWarnOff WARNINGS off SOURCE_DIR "${CMAKE_CURRENT_BINARY_DIR}" SOURCES PRIVATE "${_src}")
   _get_opts(_copts HygieneWarnOff COMPILE_OPTIONS)
   foreach(_expected
       "$<$<AND:$<CXX_COMPILER_ID:MSVC>,$<COMPILE_LANGUAGE:C,CXX>>:/W0>"
@@ -84,11 +84,11 @@ elseif(SCENARIO STREQUAL "warnings_off")
 
 elseif(SCENARIO STREQUAL "warnings_invalid")
   # An unknown level must fail fast with a clear message.
-  cpp_library(TARGET HygieneBad WARNINGS loud SOURCE_DIR "${CMAKE_CURRENT_BINARY_DIR}" SOURCES "${_src}")
+  cpp_library(TARGET HygieneBad WARNINGS loud SOURCE_DIR "${CMAKE_CURRENT_BINARY_DIR}" SOURCES PRIVATE "${_src}")
   message(FATAL_ERROR "warnings_invalid: expected a FATAL_ERROR for an invalid WARNINGS level")
 
 elseif(SCENARIO STREQUAL "werror")
-  cpp_library(TARGET HygieneWerror WERROR SOURCE_DIR "${CMAKE_CURRENT_BINARY_DIR}" SOURCES "${_src}")
+  cpp_library(TARGET HygieneWerror WERROR SOURCE_DIR "${CMAKE_CURRENT_BINARY_DIR}" SOURCES PRIVATE "${_src}")
   _get_opts(_copts HygieneWerror COMPILE_OPTIONS)
   foreach(_expected
       "$<$<AND:$<CXX_COMPILER_ID:MSVC>,$<COMPILE_LANGUAGE:C,CXX>>:/WX>"
@@ -101,7 +101,7 @@ elseif(SCENARIO STREQUAL "werror")
 
 elseif(SCENARIO STREQUAL "sanitizers")
   cpp_library(TARGET HygieneSan SANITIZERS address undefined
-    SOURCE_DIR "${CMAKE_CURRENT_BINARY_DIR}" SOURCES "${_src}")
+    SOURCE_DIR "${CMAKE_CURRENT_BINARY_DIR}" SOURCES PRIVATE "${_src}")
   _get_opts(_copts HygieneSan COMPILE_OPTIONS)
   _get_opts(_lopts HygieneSan LINK_OPTIONS)
   # GCC/Clang: same -fsanitize flag on compile AND link. An assembler has no such option.
@@ -130,7 +130,7 @@ elseif(SCENARIO STREQUAL "lto")
   # absent (skipped) when it is not, so the test is robust on any toolchain.
   include(CheckIPOSupported)
   check_ipo_supported(RESULT _ipo_ok OUTPUT _ipo_err LANGUAGES CXX)
-  cpp_library(TARGET HygieneLto LTO SOURCE_DIR "${CMAKE_CURRENT_BINARY_DIR}" SOURCES "${_src}")
+  cpp_library(TARGET HygieneLto LTO SOURCE_DIR "${CMAKE_CURRENT_BINARY_DIR}" SOURCES PRIVATE "${_src}")
   get_target_property(_ipo HygieneLto INTERPROCEDURAL_OPTIMIZATION)
   if(_ipo_ok)
     if(NOT _ipo)
@@ -148,7 +148,7 @@ elseif(SCENARIO STREQUAL "header_only")
   # compile step it really has and must land on it like they do on any other library.
   file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/hygiene.h" "#pragma once\nint hdr_only();\n")
   cpp_library(TARGET HygieneHeaderOnly
-    HEADERS "${CMAKE_CURRENT_BINARY_DIR}/hygiene.h"
+    SOURCES PUBLIC "${CMAKE_CURRENT_BINARY_DIR}/hygiene.h"
     HEADER_DIR "${CMAKE_CURRENT_BINARY_DIR}"
     WARNINGS strict
     WERROR)

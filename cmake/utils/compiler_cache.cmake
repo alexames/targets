@@ -69,9 +69,9 @@ macro(_targets_forget_compiler_cache)
 endmacro()
 
 # Remove a launcher that an earlier configure step has left in the cache. A project that has given
-# up its compiler cache does not call the rule any more. Up to 0.15, only the path was there.
+# up its compiler cache does not call the rule any more.
 function(_targets_forget_former_compiler_cache)
-  if(DEFINED CACHE{_targets_cache_program} OR IS_ABSOLUTE "$CACHE{TARGETS_COMPILER_CACHE}")
+  if(DEFINED CACHE{_targets_cache_program})
     _targets_forget_compiler_cache()
   endif()
 endfunction()

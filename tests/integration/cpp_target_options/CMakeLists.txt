@@ -57,7 +57,7 @@ if(SCENARIO STREQUAL "copts")
     COPTS
       PUBLIC -pub-copt
       PRIVATE -priv-copt WINDOWS /bigobj
-    SOURCE_DIR "${CMAKE_CURRENT_BINARY_DIR}" SOURCES "${_src}")
+    SOURCE_DIR "${CMAKE_CURRENT_BINARY_DIR}" SOURCES PRIVATE "${_src}")
   _get_opts(_copts OptCopts COMPILE_OPTIONS)
   _get_opts(_iface OptCopts INTERFACE_COMPILE_OPTIONS)
   _expect_in(_copts "-pub-copt")
@@ -76,7 +76,7 @@ elseif(SCENARIO STREQUAL "linkopts")
     LINKOPTS
       PUBLIC -pub-link
       PRIVATE -priv-link LINUX -priv-linux-link
-    SOURCE_DIR "${CMAKE_CURRENT_BINARY_DIR}" SOURCES "${_src}")
+    SOURCE_DIR "${CMAKE_CURRENT_BINARY_DIR}" SOURCES PRIVATE "${_src}")
   _get_opts(_lopts OptLinkopts LINK_OPTIONS)
   _get_opts(_iface OptLinkopts INTERFACE_LINK_OPTIONS)
   _expect_in(_lopts "-pub-link")
@@ -174,7 +174,7 @@ elseif(SCENARIO STREQUAL "header_only")
   file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/opts.h" "#pragma once\nint hdr_only();\n")
   file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/opts_data.txt" "data\n")
   cpp_library(TARGET OptHeaderOnly
-    HEADERS "${CMAKE_CURRENT_BINARY_DIR}/opts.h"
+    SOURCES PUBLIC "${CMAKE_CURRENT_BINARY_DIR}/opts.h"
     HEADER_DIR "${CMAKE_CURRENT_BINARY_DIR}"
     COPTS PRIVATE -fno-rtti
     LINKOPTS PRIVATE -s
