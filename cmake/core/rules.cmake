@@ -191,10 +191,16 @@ function(_targets_validate_install_paths)
   endforeach()
 endfunction()
 
+# Look for problems of the whole project: those that the arguments name, or all of them.
 function(targets_validate)
-  cmake_parse_arguments(PARSE_ARGV 0 check
-    "NO_CYCLES;NO_TEST_DEPENDENCIES;NO_UNRESOLVED_DEPENDENCIES;NO_ABSOLUTE_INSTALL_PATHS" "" "")
+  set(checks NO_CYCLES NO_TEST_DEPENDENCIES NO_UNRESOLVED_DEPENDENCIES NO_ABSOLUTE_INSTALL_PATHS)
+  cmake_parse_arguments(PARSE_ARGV 0 check "${checks}" "" "")
   _targets_check(targets_validate check)
+  if("${ARGC}" EQUAL 0)
+    foreach(key IN LISTS checks)
+      set(check_${key} TRUE)
+    endforeach()
+  endif()
   if(check_NO_ABSOLUTE_INSTALL_PATHS)
     _targets_at_end_of_project(_targets_validate_install_paths)
   endif()

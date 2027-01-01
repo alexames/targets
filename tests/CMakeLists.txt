@@ -1403,6 +1403,10 @@ add_test(NAME imports_valid COMMAND "${CMAKE_COMMAND}" -Dscenario=valid "-Drepo=
   -S "${CMAKE_CURRENT_LIST_DIR}/integration/imports" -B "${CMAKE_CURRENT_BINARY_DIR}/imports_valid")
 add_error_test(imports circle "A imports B/Inner: Second needs Imports::B::Inner::Middle")
 add_error_test(imports unknown "there is no directory Nowhere in")
+add_error_test(dependencies misspelled "'Program' links Midd, which is no target")
+add_test(NAME dependencies COMMAND "${CMAKE_COMMAND}" "-Drepo=${PROJECT_SOURCE_DIR}"
+  "-Dgenerator=${CMAKE_GENERATOR}" "-Dwork=${CMAKE_CURRENT_BINARY_DIR}/dependencies"
+  -P "${CMAKE_CURRENT_LIST_DIR}/integration/dependencies/run.cmake")
 add_test(NAME environment_warning COMMAND "${CMAKE_COMMAND}" "-Drepo=${PROJECT_SOURCE_DIR}"
   "-Dgenerator=${CMAKE_GENERATOR}"
   "-Dwork=${CMAKE_CURRENT_BINARY_DIR}/environment"

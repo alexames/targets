@@ -937,7 +937,14 @@ with GCC or Clang. **All other builds rely on the scan**: those of Visual Studio
 those with several configurations before CMake 3.25.
 
 `cmake --build build --target targets_audit --config Release` checks all targets at once. Generate
-missing files first.
+missing files first. If all is well, it also lists the `DEPENDENCIES` that no include needs. That is
+advice and no error: a program can need a library that it does not include, such as a plugin that
+registers itself.
+
+A name under `DEPENDENCIES` without `::` can be a target or a library of the toolchain, such as `m` or
+`ws2_32`. If it is no target at the end of the configuration, Targets asks the linker once, and stops if
+that finds no such library. It leaves the name alone if the target has folders or options of its own for
+the linker, because the library can be in one of them.
 
 Keep files with the name of a standard header out of the folders of your headers. On Windows and
 macOS, a file `VERSION` beside them is what `#include <version>` finds, even in the standard library.
@@ -1433,12 +1440,13 @@ targets_validate(
 
 ```cmake
 targets_import_all()
-targets_validate(NO_CYCLES NO_TEST_DEPENDENCIES NO_UNRESOLVED_DEPENDENCIES)
+targets_validate()
 targets_get_targets(OUTPUT libraries TYPE LIBRARY)
 targets_inventory(OUTPUT targets.json)
 ```
 
-`targets_validate()` stops if something is wrong with the whole project:
+`targets_validate()` stops if something is wrong with the whole project. Without arguments it makes
+all of these checks:
 
 | Argument | Stops if |
 | --- | --- |

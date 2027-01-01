@@ -84,6 +84,6 @@ properties of CTest.
 
 ## Checks for the whole project
 
-After the last rule, `targets_validate(NO_TEST_DEPENDENCIES NO_UNRESOLVED_DEPENDENCIES)` stops if a library or
+After the last rule, `targets_validate()` stops if a library or
 program depends on a test, or on a label that does not exist. `NO_CYCLES` and
 `NO_ABSOLUTE_INSTALL_PATHS` are two more checks.

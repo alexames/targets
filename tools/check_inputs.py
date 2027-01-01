@@ -1,6 +1,7 @@
 """Check that the files each target declares include only what the target may include.
 
-  check_inputs.py <map>                    check every target
+  check_inputs.py <map>                    check every target, and list dependencies that no
+                                           include needs
   check_inputs.py <map> <target> <policy>  check one target, then write the policy that
                                            compile_checked.py applies to its compiles, and
                                            <policy>.d with the files that this depends on
@@ -170,6 +171,7 @@ class Scan(Inputs):
         super().__init__(filename)
         self.unresolved = set()  # Names that lead to no file on the include path
         self.names = {}  # Name that consumers write -> public headers
+        self.included = {}  # Target -> the files that its include lines lead to
         folders = {name: [norm(root) + os.sep for key in ("HEADER_ROOT", "PUBLIC_ROOTS")
                           for root in values(record, key)] for name, record in self.records.items()}
         for path, owners in self.owners.items():
@@ -243,6 +245,7 @@ class Scan(Inputs):
         if not path:
             self.unresolved.add(name)
             return self.advice(target, public, quoted, name)
+        self.included.setdefault(target, set()).add(path)
         undeclared = path not in self.owners and path not in self.other
         if undeclared and not path.startswith(self.project(target)) and not (
                 os.path.isabs(name) or os.pardir in name.split(os.sep)):
@@ -310,6 +313,47 @@ class Scan(Inputs):
                     if problem:
                         errors.append(f"{place(source, number)}: {target} includes {name}: {problem}")
         return errors
+
+    @functools.cached_property
+    def offered(self):
+        """The public headers of each target."""
+        found = {}
+        for path, owners in self.owners.items():
+            for owner, scope in owners.items():
+                if scope == "PUBLIC":
+                    found.setdefault(owner, set()).add(path)
+        return found
+
+    def unused(self, target):
+        """The dependencies that no include line of an audited target needs.
+
+        This leaves out what cannot be told: libraries that offer no headers, those that only some
+        configurations link, and those of a target that has no files to include anything.
+        """
+        record = self.records[target]
+        if not values(record, "PUBLIC_HEADERS") + values(record, "PRIVATE_FILES"):
+            return []
+        included = self.included.get(target, set())
+        found = []
+        for name in dict.fromkeys(self.links(target, False)):
+            if name in values(record, "UNCERTAIN_DEPS"):
+                continue
+            files = self.offered.get(name, set())
+            # A package can offer its headers through another library that it links. An open library has
+            # headers that no rule declares.
+            folders, waiting, seen = set(), [name], set()
+            while waiting:
+                other = waiting.pop()
+                if other not in seen:
+                    seen.add(other)
+                    library = self.plain.get(other) or self.open.get(other) or {}
+                    folders.update(norm(root) + os.sep for root in values(library, "PUBLIC_ROOTS"))
+                    if other in self.plain:
+                        waiting += values(library, "PUBLIC_DEPS")
+            if (files or name in self.plain and folders) and included.isdisjoint(files) and not any(
+                    path.startswith(tuple(folders)) for path in included):
+                found.append(self.label(name))
+        return found
 
     def write_policy(self, filename, target):
         """Write the records that the compiles of one target need, with every path normalized."""
@@ -456,6 +500,11 @@ def main(filename, target=None, policy=None):
     problems = [issue for name in ([target] if target else scan.records) for issue in scan.audit(name)]
     if problems:
         return "Targets include violations:\n" + "\n".join(problems)
+    unused = [] if target else [f"  {scan.label(name)}: {', '.join(found)}"
+                                for name in scan.records for found in [scan.unused(name)] if found]
+    if unused:
+        print("No include needs these DEPENDENCIES. Remove them, unless something else does:")
+        print("\n".join(unused))
     if policy:
         scan.write_policy(policy, target)
     return 0
