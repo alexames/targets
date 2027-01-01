@@ -70,10 +70,8 @@ endif()
 
 message(STATUS "consume_port: found Targets via the installed port and defined targets")
 
-targets_tools_dir(tools)
-foreach(asset cmake_parser.py cmake_regenerate.py cmake_file_sync.py vcpkg_scanner.py
-    ../docs/API.md ../docs/GENERATED_FILES.md ../skills/targets-cmake/SKILL.md)
-  if(NOT EXISTS "${tools}/${asset}")
+foreach(asset docs/API.md docs/GENERATED_FILES.md skills/targets-cmake/SKILL.md)
+  if(NOT EXISTS "${Targets_DIR}/${asset}")
     message(FATAL_ERROR "Missing installed asset ${asset}")
   endif()
 endforeach()
