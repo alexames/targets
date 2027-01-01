@@ -75,6 +75,27 @@ class Inputs(Policy):
             for scope in ("PRIVATE", "PUBLIC"):
                 for path in values(record, "OTHER_" + scope):
                     self.other.setdefault(norm(path), {})[target] = scope
+        # A target of targets_check_includes() is an ordinary one, whose headers need no declaration. It
+        # offers those that it lists below its public include directories, unless a FILE_SET says which.
+        self.ordinary = {name for name, record in self.records.items() if record.get("CHECKED") == "FOLDERS"}
+        self.residents = {}  # Folder -> the ordinary libraries that list a file in it
+        for name in self.ordinary:
+            record = self.records[name]
+            if record.get("TYPE") == "EXECUTABLE":
+                continue
+            inside = tuple(norm(root) + os.sep for root in values(record, "PUBLIC_ROOTS"))
+            files = {key: values(record, key) for key in ("PUBLIC_HEADERS", "PRIVATE_FILES")}
+            for path in files["PUBLIC_HEADERS"] + files["PRIVATE_FILES"]:
+                self.residents.setdefault(os.path.dirname(norm(path)), set()).add(name)
+            if files["PUBLIC_HEADERS"]:
+                continue
+            public = [path for path in files["PRIVATE_FILES"] if norm(path).startswith(inside)
+                      and os.path.splitext(path)[1].lower() not in COMPILED]
+            record["PUBLIC_HEADERS"] = ";".join(dict.fromkeys(public))
+            record["PRIVATE_FILES"] = ";".join(path for path in files["PRIVATE_FILES"] if path not in public)
+            for path in public:
+                self.owners[norm(path)][name] = "PUBLIC"
+        self.shared = {}  # Include directory -> the targets that have it, where an include told no owner
         # Where a project turned the checks off, others take its folders as they are. The library of a
         # schema rule is open, too, except for the folder that only the rule fills.
         self.unchecked = {name for name, record in self.records.items() if record.get("CHECKED") == "FALSE"}
@@ -133,6 +154,52 @@ class Inputs(Policy):
                 stack += values(record, "PUBLIC_DEPS")[::-1]
         return found
 
+    @functools.lru_cache(maxsize=None)
+    def presumed(self, path):
+        """Whose a header is that nobody lists: {target: scope}, and the include directory that tells.
+
+        The closest include directory of an ordinary target decides. Several can have the same one. Then
+        the header belongs to the only library among them with files in the folder of the header, or in
+        one above it.
+        """
+        found, longest = {}, 0
+        for name in self.ordinary:
+            for scope, key in (("PRIVATE", "PRIVATE_ROOTS"), ("PUBLIC", "PUBLIC_ROOTS")):
+                length = self.closest(path, (self.records[name],), (key,))
+                if length > longest:
+                    found, longest = {}, length
+                if length and length == longest:
+                    found[name] = "PRIVATE" if self.records[name].get("TYPE") == "EXECUTABLE" else scope
+        if len(found) > 1:
+            folder = os.path.dirname(path)
+            while len(folder) > longest:
+                near = self.residents.get(folder)
+                if near:
+                    if len(near) == 1 and near <= set(found):
+                        found = {name: found[name] for name in near}
+                    break
+                folder = os.path.dirname(folder)
+        return found, path[:longest]
+
+    def check(self, target, public, path):
+        known = path in self.owners or path in self.other
+        if not self.ordinary or known or self.provided(target, path):
+            return super().check(target, public, path)
+        owners, root = self.presumed(path)
+        plain = self.closest(path, self.plain.values())
+        # The folders of a rule or of a package can be closer.
+        if not owners or len(root) <= self.closest(path, self.records.values(), HOMES) or len(root) < plain:
+            return super().check(target, public, path)
+        # A library without the checks can have the same directory, and its files are not known.
+        if len(owners) > 1 or len(root) == plain:
+            if target not in owners and set(owners).isdisjoint(self.links(target, public)):
+                self.shared.setdefault(root, set()).update(owners)
+            return None
+        owner, scope = next(iter(owners.items()))
+        if owner != target and scope == "PRIVATE" and self.records[owner].get("TYPE") == "EXECUTABLE":
+            return None  # A program that has the folder of everything does not own it.
+        return self.judge(target, public, path, owners)
+
     def unowned(self, target, public, path):
         if path in self.other:
             return (f"{self.show(path)} is declared for another platform or configuration. "
@@ -152,6 +219,8 @@ class Inputs(Policy):
         homes = {name: self.closest(path, (record,), HOMES)
                  for name, record in self.records.items() if name == target or name not in self.unchecked}
         home = max(homes.values())
+        if target in self.ordinary and not home and not libraries:
+            return None
         if libraries and (longest > home or any(name in self.reach(target, False) for name in libraries)):
             return self.missing(target, public, path, library)
         holders = [name for name, length in homes.items() if length and length == home]
@@ -242,6 +311,8 @@ class Scan(Inputs):
         name = norm(name)
         beside = quoted and next(self.look_up([norm(os.path.dirname(source))], name), None)
         path = beside or self.search(target, name)
+        if not path and target in self.ordinary:
+            return None  # An #if without the library that has it, or the compiler says so.
         if not path:
             self.unresolved.add(name)
             return self.advice(target, public, quoted, name)
@@ -303,15 +374,23 @@ class Scan(Inputs):
         """List the include lines of a target's files that it may not write."""
         errors = []
         record = self.records[target]
-        for key in ("PUBLIC_HEADERS", "PRIVATE_FILES"):
-            public = key == "PUBLIC_HEADERS" and record.get("TYPE") != "EXECUTABLE"
-            for source in values(record, key):
-                if os.path.splitext(source)[1].lower() not in CODE:
-                    continue  # A text, an icon or a shader can be listed as well.
-                for number, quoted, name in includes_of(source):
-                    problem = self.issue(target, public, source, quoted, name)
-                    if problem:
-                        errors.append(f"{place(source, number)}: {target} includes {name}: {problem}")
+        files = [(key == "PUBLIC_HEADERS" and record.get("TYPE") != "EXECUTABLE", source)
+                 for key in ("PUBLIC_HEADERS", "PRIVATE_FILES") for source in values(record, key)]
+        seen = {norm(source) for _, source in files}
+        for public, source in files:  # This grows in the loop.
+            if os.path.splitext(source)[1].lower() not in CODE:
+                continue  # A text, an icon or a shader can be listed as well.
+            for number, quoted, name in includes_of(source):
+                problem = self.issue(target, public, source, quoted, name)
+                if problem:
+                    errors.append(f"{place(shown(source), number)}: {target} includes {name}: {problem}")
+            if target in self.ordinary:
+                # Go on with the headers of the target that it does not list.
+                for path in sorted(self.included.get(target, set()) - seen):
+                    owners = {} if path in self.owners else self.presumed(path)[0]
+                    if list(owners) == [target]:
+                        files.append((owners[target] == "PUBLIC", path))
+                    seen.add(path)
         return errors
 
     @functools.cached_property
@@ -418,6 +497,10 @@ def write_depfile(filename, output, inputs):
     write(filename, "".join([f"{escape(output)}:", *(f" \\\n  {escape(name)}" for name in inputs), "\n"]))
 
 
+# The files that only a compile reads, not an include
+COMPILED = frozenset(f".{name}" for name in """
+    c cc cp cpp cxx c++ cu hip m mm rc s sx c++m ccm cppm cxxm ixx mpp mxx""".split())
+
 # The files that can have include lines. A header may do without an extension.
 CODE = frozenset(["", *(f".{name}" for name in """
     c cc cp cpp cxx c++ cu cuh hip m mm rc s sx c++m ccm cppm cxxm ixx mpp mxx
@@ -502,6 +585,12 @@ def main(filename, target=None, policy=None):
         return "Targets include violations:\n" + "\n".join(problems)
     unused = [] if target else [f"  {scan.label(name)}: {', '.join(found)}"
                                 for name in scan.records for found in [scan.unused(name)] if found]
+    if not target:
+        for root, names in sorted(scan.shared.items()):
+            names = sorted(map(scan.label, names))
+            more = f" and {len(names) - 5} more" if len(names) > 5 else ""
+            print(f"{shown(root)} is an include directory of {', '.join(names[:5])}{more}. The check cannot tell "
+                  "whose some of the headers in it are. List them in a FILE_SET of their target.")
     if unused:
         print("No include needs these DEPENDENCIES. Remove them, unless something else does:")
         print("\n".join(unused))

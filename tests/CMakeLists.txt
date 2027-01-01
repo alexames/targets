@@ -1527,6 +1527,13 @@ add_test(NAME unit_python COMMAND "${CMAKE_COMMAND}" "-Dpython=${python}"
 # The documentation: links, signatures and calls, and the complete examples.
 add_test(NAME documentation COMMAND "${python}" -B -m unittest discover -s "${CMAKE_CURRENT_LIST_DIR}/published")
 set_tests_properties(documentation PROPERTIES ENVIRONMENT "CMAKE_COMMAND=${CMAKE_COMMAND}")
+add_test(NAME check_includes COMMAND "${CMAKE_COMMAND}" "-Dpython=${python}" "-Drepo=${PROJECT_SOURCE_DIR}"
+  "-Dgenerator=${CMAKE_GENERATOR}" "-Dwork=${CMAKE_CURRENT_BINARY_DIR}/check_includes"
+  -P "${CMAKE_CURRENT_LIST_DIR}/integration/check_includes/run.cmake")
+add_error_test(check_includes unknown "there is no target Missing at the end of the configuration")
+add_error_test(check_includes imported "Found is no library or program of this build")
+add_error_test(check_includes exclude "no_such_folder under EXCLUDE is neither a target nor a folder")
+add_error_test(check_includes misspelled "unexpected arguments: EXCLUDES, third_party")
 add_test(NAME published_examples COMMAND "${CMAKE_COMMAND}" "-Dpython=${python}"
   "-DCMAKE_CTEST_COMMAND=${CMAKE_CTEST_COMMAND}" "-Dwork=${CMAKE_CURRENT_BINARY_DIR}/published"
   -P "${CMAKE_CURRENT_LIST_DIR}/published/run.cmake")

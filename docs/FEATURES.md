@@ -72,6 +72,9 @@ The check has two parts:
 A header that has the name of a standard one, such as a file `version` beside your headers, gets a message
 of its own, because it would otherwise replace the real one everywhere.
 
+Targets from `add_library()` and `add_executable()` can have the scan, too, without a change to them:
+[`targets_check_includes()`](API.md#targets_check_includes) adds them to `targets_audit`.
+
 [Declared build inputs](API.md#declared-build-inputs) has the exact rules, such as what counts for
 packages and for libraries that no rule made. `cmake --build build --target targets_audit` checks the
 whole project at once, and lists dependencies that no include needs.

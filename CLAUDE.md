@@ -44,7 +44,8 @@ call.
   schema rules under cmake/codegen and `embed_binary` run their tools through it and create
   their library with cpp_library. The steps run in `tools/run_generator.py`.
 - `cmake/core/inputs.cmake` checks includes with `tools/check_inputs.py` (a scan per target)
-  and `tools/compile_checked.py` (a launcher per compile).
+  and `tools/compile_checked.py` (a launcher per compile). `check_includes.cmake` adds ordinary targets to
+  the scan, and `Inputs.presumed()` in the first script tells whose their headers are.
 - `cmake/core/rules.cmake` contains targets_test, validation and helpers for custom rules.
 - `cmake/dependencies/` implements same-project import and discovery.
 - `cmake/core/resources.cmake` handles data staging.

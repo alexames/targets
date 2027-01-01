@@ -22,6 +22,7 @@ step, and [What the rules do for you](FEATURES.md) explains the checks, caches a
 | --- | --- |
 | [`targets_configure()`](#project-settings) | The settings of a project |
 | [`targets_import_all()`](#labels-and-directories) and others | Which directories take part |
+| [`targets_check_includes()`](#targets_check_includes) | Include checks for targets that no rule made |
 | [`targets_enable_compiler_cache()`](#targets_enable_compiler_cache) | ccache or sccache |
 | [`targets_test()`](#targets_test) | A test that runs any command |
 | [`targets_package()`](#targets_package) and others | What to install and to ship |
@@ -661,6 +662,48 @@ set_folder_for_targets(
 )
 ```
 
+### `targets_check_includes()`
+
+Checks the includes of ordinary targets, from `add_library()` and `add_executable()`, as the rules do with
+their own. A project can use this without any other rule.
+
+```cmake
+targets_check_includes(
+    [TARGETS <target>...]
+    [EXCLUDE <target-or-folder>...]
+)
+```
+
+```cmake
+find_package(Targets CONFIG REQUIRED)
+targets_check_includes(
+    EXCLUDE
+        third_party
+)
+```
+
+`cmake --build build --target targets_audit --config Release` then lists every include that lacks a
+dependency. The build itself does not stop for the files of these targets.
+
+Without `TARGETS`, this means all libraries and programs of the calling directory and those below it, as they
+are at the end of the configuration. It leaves out what is in the build directory, such as projects of
+`FetchContent`.
+
+An ordinary target does not have to say which headers it has. So this decides whose a header is:
+
+| Header | Belongs to | Others may include it |
+| --- | --- | --- |
+| In a `FILE_SET` | The target of that | If the set is `PUBLIC` or `INTERFACE` |
+| Among the sources of a target | That target | If it is in a `PUBLIC` include directory of it, and it has no public `FILE_SET` |
+| Not listed | The target with the closest include directory | If that directory is `PUBLIC` |
+| Not listed, and several targets have that directory | The only library among them that has files in the folder of the header, or in the closest one above it that has any | As above |
+
+If this finds no owner, the include is accepted, and `targets_audit` names the directory. A `FILE_SET` solves
+that.
+
+A rule whose target uses such a library has to list it under its `DEPENDENCIES`, and can no longer get it
+from another library. This is an error of the build.
+
 ### `targets_enable_compiler_cache()`
 
 Route C and C++ compiles through ccache or sccache. `targets_configure(COMPILER_CACHE AUTO)` calls
@@ -920,7 +963,8 @@ reason. So Targets checks every `#include` of a file in the project:
 - Files from `target_sources()` and libraries from `target_link_libraries()` count as well. A
   directory under `INCLUDES` does not declare the files in it.
 - A library that no rule made, from `add_library()` or a package, declares its headers with its
-  include directories. A target may also get it from its dependencies, as in plain CMake. Headers
+  include directories. A target may also get it from its dependencies, as in plain CMake.
+  [`targets_check_includes()`](#targets_check_includes) is stricter with those of the project. Headers
   outside the project are not checked, and neither are those of packages in the build tree, below a
   folder `_deps` or `vcpkg_installed`. But a file of the project that names one by its path, as in
   `#include "../shared/log.h"`, has to declare it.

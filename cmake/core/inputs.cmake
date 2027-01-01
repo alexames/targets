@@ -469,9 +469,14 @@ function(_targets_input_map)
 
   _targets_warn_environment()
   _targets_check_libraries(${items})
+  _targets_adopt_targets(adopted)
+  list(APPEND items ${adopted})
   _targets_main_language(language)
   set(content "SYSTEM_ROOTS=${CMAKE_${language}_IMPLICIT_INCLUDE_DIRECTORIES}\n")
   set(checked FALSE)
+  if(adopted)
+    set(checked TRUE)
+  endif()
   foreach(item IN LISTS items)
     _targets_input_fields(record "${item}")
     _targets_input_record_file(path "${item}")
@@ -518,13 +523,19 @@ function(_targets_helper item)
   set_property(TARGET "${item}" PROPERTY FOLDER "Targets")
 endfunction()
 
+# Write the map at the end of the configuration.
+function(_targets_plan_input_map)
+  _targets_property(planned GLOBAL PROPERTY _targets_plans_input_map)
+  if(NOT planned)
+    set_property(GLOBAL PROPERTY _targets_plans_input_map TRUE)
+    cmake_language(DEFER DIRECTORY "${CMAKE_SOURCE_DIR}" CALL _targets_input_map)
+  endif()
+endfunction()
+
 function(_targets_input_record item)
   set_target_properties("${item}" PROPERTIES PROJECT_SOURCE_DIR "${PROJECT_SOURCE_DIR}"
     PROJECT_BINARY_DIR "${PROJECT_BINARY_DIR}" TARGETS_INPUTS_RECORDED TRUE)
-  _targets_property(planned GLOBAL PROPERTY _targets_checked_items)
-  if(NOT planned)
-    cmake_language(DEFER DIRECTORY "${CMAKE_SOURCE_DIR}" CALL _targets_input_map)
-  endif()
+  _targets_plan_input_map()
   set_property(GLOBAL APPEND PROPERTY _targets_checked_items "${item}")
 
   # The map can only describe what the top directory sees.
