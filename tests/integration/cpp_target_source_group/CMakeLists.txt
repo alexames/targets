@@ -22,6 +22,7 @@ project(TestCppTargetSourceGroup LANGUAGES CXX)
 
 list(APPEND CMAKE_MODULE_PATH "${CMAKE_CURRENT_LIST_DIR}/../../../cmake")
 include(Targets)
+targets_configure(HEADER_DIR Include)
 
 if(SCENARIO STREQUAL "out_of_root")
   # Generated files placed in the build tree. With an out-of-source build dir these are
@@ -31,7 +32,7 @@ if(SCENARIO STREQUAL "out_of_root")
   file(WRITE "${generated_source}" "int generated() { return 1; }\n")
   file(WRITE "${generated_header}" "#pragma once\nint generated();\n")
 
-  # SOURCE_DIR/HEADER_DIR default to this list dir (and its Include/ subdir), so in_tree.*
+  # SOURCE_DIR/HEADER_DIR are this list dir and its Include/ subdir, so in_tree.*
   # are under the roots while the generated files are not. A clean configure proves the
   # out-of-root files skipped source_group(TREE ...) instead of failing it.
   cpp_library(

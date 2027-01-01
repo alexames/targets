@@ -2,6 +2,7 @@
 cmake_minimum_required(VERSION 3.20)
 project(Imports LANGUAGES NONE)
 include("${repo}/cmake/Targets.cmake")
+targets_configure(SOURCE_ROOT Source)
 targets_import_all()
 targets_get_imports(DIRECTORY A OUTPUT direct)
 targets_get_imports(DIRECTORY A OUTPUT all TRANSITIVE)

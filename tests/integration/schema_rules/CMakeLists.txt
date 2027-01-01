@@ -32,7 +32,7 @@ if(NOT TARGET Fetched::fetched::FetchedProtos)
 endif()
 # The driver counts how often CMake runs.
 file(APPEND "${CMAKE_BINARY_DIR}/configures" "x")
-targets_import_all(Source)
+targets_import_all()
 
 # The settings of the project apply to these libraries, but its warnings do not.
 cpp_library(TARGET Reference SOURCES PRIVATE reference.cpp WARNINGS default NO_WERROR)

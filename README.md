@@ -11,7 +11,7 @@ library `Mixer` lists only `Formats`, which happens to use `Core`. Plain CMake b
 changes `Formats`. Targets stops, and names the line and the missing dependency:
 
 ```
-Source/Audio/mixer.cpp(3): error: Mixer includes core/log.h: Source/Core/Include/core/log.h
+Audio/mixer.cpp(3): error: Mixer includes core/log.h: Core/core/log.h
 requires a direct PRIVATE dependency on Engine::Core::Core
 ```
 
@@ -115,10 +115,9 @@ This is all of the CMake code for a small project, which has this layout:
 ```
 CMakeLists.txt
 LICENSE
-Source/
-    Audio/      a library and its test
-    Formats/    a library made of generated code
-    Player/     a program
+Audio/          a library and its test
+Formats/        a library made of generated code
+Player/         a program
 ```
 
 The top-level file configures the project once:
@@ -143,16 +142,17 @@ targets_import_all()
 `targets_configure()` has the defaults for all targets of this project, and finds the packages that it
 uses. Leave out what you do not need. The [reference](docs/API.md#project-settings) lists all settings.
 
-`targets_import_all()` adds each directory below `Source` that has a `CMakeLists.txt`.
+`targets_import_all()` adds each directory of the project that has a `CMakeLists.txt`, except for
+hidden ones and build trees. `EXCLUDE` leaves out more, such as `targets_import_all(EXCLUDE third_party)`.
 
 ## Declare targets
 
 A library says which of its files and dependencies are for others (`PUBLIC`), and which are its own
-(`PRIVATE`). Public headers are in a folder `Include`, unless the project
-[chooses another one](docs/API.md#files-of-a-target).
+(`PRIVATE`). All paths start at the `CMakeLists.txt`, unless the project
+[chooses a folder for public headers](docs/API.md#files-of-a-target).
 
 ```cmake
-# Source/Audio/CMakeLists.txt
+# Audio/CMakeLists.txt
 cpp_library(
     TARGET Mixer
     SOURCES
@@ -185,7 +185,7 @@ cpp_test(
 Nobody links a program, so its lists are plain:
 
 ```cmake
-# Source/Player/CMakeLists.txt
+# Player/CMakeLists.txt
 cpp_binary(
     TARGET Player
     SOURCES
@@ -199,7 +199,7 @@ cpp_binary(
 )
 ```
 
-- **Labels.** `Engine::Audio::Mixer` is the target `Mixer` in the directory `Source/Audio`. Naming it is
+- **Labels.** `Engine::Audio::Mixer` is the target `Mixer` in the directory `Audio`. Naming it is
   enough: the directory is added when it is needed, in whatever order.
 - **Includes.** There are no include directories to set. `#include "audio/mixer.h"` works in every
   target that depends on `Mixer`, and [is an error](docs/API.md#declared-build-inputs) in all others.
@@ -214,7 +214,7 @@ cpp_binary(
 `genrule()` runs a tool during the build. Its name then stands for the files that it makes:
 
 ```cmake
-# Source/Formats/CMakeLists.txt
+# Formats/CMakeLists.txt
 genrule(
     TARGET FormatFiles
     TOOL make_enum.py

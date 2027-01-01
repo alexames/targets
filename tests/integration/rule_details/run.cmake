@@ -12,6 +12,12 @@ file(WRITE "${work}/src/off" "")
 file(WRITE "${work}/src/other build/CMakeCache.txt" "")
 file(WRITE "${work}/src/other build/_deps/part/CMakeLists.txt" "message(SEND_ERROR \"imported\")\n")
 
+# Nor do hidden folders, and those that the call excludes.
+foreach(folder .hidden left_out searched/.hidden searched/left_out/inner)
+  file(WRITE "${work}/src/${folder}/CMakeLists.txt" "message(SEND_ERROR \"imported ${folder}\")\n")
+endforeach()
+file(WRITE "${work}/src/searched/part/CMakeLists.txt" "add_library(Searched INTERFACE)\n")
+
 function(run)
   execute_process(COMMAND ${ARGN} RESULT_VARIABLE result OUTPUT_VARIABLE output ERROR_VARIABLE output)
   # With these, cl and ml64 complain about options.

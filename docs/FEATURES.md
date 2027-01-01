@@ -274,7 +274,7 @@ Each target of a C++ rule gets these, and you can change all of them:
 | | |
 | --- | --- |
 | Label | `Engine::Audio::Mixer`, from the project and the directory. Under `DEPENDENCIES`, it adds the directory if necessary. |
-| C++ standard | 23, unless the project or `CMAKE_CXX_STANDARD` says otherwise. The compiler has to support it, and extensions such as `gnu++23` are off. |
+| C++ standard | 17, unless the project or `CMAKE_CXX_STANDARD` says otherwise. The compiler has to support it, and extensions such as `gnu++17` are off. |
 | Encoding | `/utf-8` for MSVC, as with other compilers |
 | Debugging with MSVC | `/ZI` for edit-and-continue in Debug builds |
 | IDE | Targets are in folders like those on disk, files in groups. Tests are in `Tests`. |

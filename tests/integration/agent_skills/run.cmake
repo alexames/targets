@@ -33,7 +33,7 @@ list(SORT all)
 # An embedded project leaves the checkout alone. Here it declares the same.
 file(WRITE "${source}/embedded/CMakeLists.txt" "${prelude}targets_deploy_skills()\n")
 file(WRITE "${source}/CMakeLists.txt" "${prelude}add_subdirectory(embedded)\ntargets_deploy_skills()
-  targets_import_all()\nfind_targets(DIRECTORY \"\${PROJECT_SOURCE_DIR}/more\")\n")
+  targets_import_all(EXCLUDE more)\nfind_targets(DIRECTORY \"\${PROJECT_SOURCE_DIR}/more\")\n")
 file(WRITE "${source}/Source/One/CMakeLists.txt" "message(STATUS \"found One\")\n")
 file(WRITE "${source}/more/Two/CMakeLists.txt" "message(STATUS \"found Two\")\n")
 

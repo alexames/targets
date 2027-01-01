@@ -1,4 +1,4 @@
-# A second target in the inner project, in a *different* subdirectory (Source/Sub). It is
+# A second target in the inner project, in a *different* subdirectory (Sub). It is
 # referenced by InnerLib as "Inner::Sub::HelperLib"; auto-import must map that label to
 # this directory and add_subdirectory it. Auto-import matching keys off the enclosing
 # project name (Inner) and resolves the subdirectory against the enclosing project's

@@ -8,51 +8,42 @@ include("${CMAKE_CURRENT_LIST_DIR}/../core/project.cmake")
 #
 #   DIRECTORY  the tree to search (default: the calling CMakeLists directory)
 #   NAME       the file that marks a directory as one to add (default: CMakeLists.txt)
+#   EXCLUDE    folders to leave out, relative to DIRECTORY
 #
-# The search is a recursive glob run at configure time, so a directory added afterward is not
-# picked up until the next configure. Only directories strictly below DIRECTORY are matched --
-# the glob requires an intervening path component -- so calling this from a CMakeLists does
-# not re-add its own directory. Each match is added unconditionally, in whatever order the
-# glob returns, so a tree whose targets reference each other wants import_dependencies()
-# instead.
+# The search runs at configure time, so a directory added afterward is not picked up until the
+# next configure. Only directories strictly below DIRECTORY are matched, so calling this from a
+# CMakeLists does not re-add its own directory. Each match is added in glob order, so a tree whose
+# targets reference each other wants import_dependencies() instead.
 function(find_targets)
-  set(options "")
-  set(one_value_args
-    DIRECTORY
-    NAME
-  )
-  set(multi_value_args "")
-
-  cmake_parse_arguments(
-    PARSE_ARGV 0
-    ARGS
-    "${options}"
-    "${one_value_args}"
-    "${multi_value_args}")
-  _targets_check(find_targets ARGS DIRECTORY NAME)
-
-  if(NOT ARGS_DIRECTORY)
-    set(ARGS_DIRECTORY "${CMAKE_CURRENT_LIST_DIR}")
+  cmake_parse_arguments(PARSE_ARGV 0 args "" "DIRECTORY;NAME" "EXCLUDE")
+  _targets_check(find_targets args DIRECTORY NAME EXCLUDE)
+  if(NOT args_NAME)
+    set(args_NAME "CMakeLists.txt")
+  endif()
+  get_filename_component(root "${args_DIRECTORY}" ABSOLUTE)
+  if(NOT IS_DIRECTORY "${root}")
+    message(FATAL_ERROR "find_targets: there is no folder ${root}.")
   endif()
 
-  if(NOT ARGS_NAME)
-    set(ARGS_NAME "CMakeLists.txt")
-  endif()
-
-  get_filename_component(ARGS_DIRECTORY "${ARGS_DIRECTORY}" ABSOLUTE)
-  if(NOT IS_DIRECTORY "${ARGS_DIRECTORY}")
-    message(FATAL_ERROR "find_targets: there is no folder ${ARGS_DIRECTORY}.")
-  endif()
-  _targets_glob_path(pattern "${ARGS_DIRECTORY}")
-  file(GLOB_RECURSE files LIST_DIRECTORIES false "${pattern}/**/${ARGS_NAME}")
-
-  foreach(file ${files})
-    get_filename_component(dir "${file}" DIRECTORY)
-    cmake_path(IS_PREFIX CMAKE_BINARY_DIR "${dir}" NORMALIZE in_build)
-    if(in_build AND NOT CMAKE_SOURCE_DIR STREQUAL CMAKE_BINARY_DIR)
-      continue()
+  _targets_excluded_folders(excluded "${root}" ${args_EXCLUDE})
+  set(waiting "${root}")
+  while(waiting)
+    list(POP_FRONT waiting folder)
+    if(NOT folder STREQUAL root AND EXISTS "${folder}/${args_NAME}")
+      message(STATUS "Targets: find_targets: Adding subdirectory ${folder}")
+      add_subdirectory("${folder}")
     endif()
-    message(STATUS "Targets: find_targets: Adding subdirectory ${dir}")
-    add_subdirectory("${dir}")
-  endforeach()
+    _targets_glob_path(pattern "${folder}")
+    file(GLOB children "${pattern}/*")
+    list(REVERSE children)
+    foreach(child IN LISTS children)
+      # A link can lead back to a folder around it.
+      if(IS_DIRECTORY "${child}" AND NOT IS_SYMLINK "${child}")
+        _targets_skips_folder(skipped "${child}" ${excluded})
+        if(NOT skipped)
+          list(PREPEND waiting "${child}")
+        endif()
+      endif()
+    endforeach()
+  endwhile()
 endfunction()
