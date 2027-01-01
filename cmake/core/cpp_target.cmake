@@ -422,9 +422,6 @@ endfunction()
 # it. TARGET names an existing compiled target -- a static, shared, module or object library,
 # or an executable.
 #
-# Every rule that creates a compiled target calls this; the common_target_defaults_coverage
-# test fails a rule that does not.
-#
 # Call this after the target's own COPTS: a debug-info flag it injects must be the last one on
 # the command line to take effect.
 #
@@ -432,22 +429,8 @@ endfunction()
 # project-wide CMAKE_CXX_STANDARD of 20 or later reaches every target, and so does any
 # dependency carrying an INTERFACE compile feature, which raises the standard its consumers
 # are compiled at above their own CXX_STANDARD.
-#
-# FATAL_ERROR if TARGET names no target, or names a type with no private compile step (an
-# INTERFACE or a custom target). An ALIAS and an IMPORTED target report the underlying type,
-# so the guard passes them through -- pass a target this package created.
 function(_targets_apply_common_target_defaults TARGET)
-  if(NOT TARGET ${TARGET})
-    message(FATAL_ERROR
-      "_targets_apply_common_target_defaults: '${TARGET}' is not an existing target.")
-  endif()
   get_target_property(target_type ${TARGET} TYPE)
-  if(NOT target_type MATCHES
-     "^(STATIC_LIBRARY|SHARED_LIBRARY|MODULE_LIBRARY|OBJECT_LIBRARY|EXECUTABLE)$")
-    message(FATAL_ERROR
-      "_targets_apply_common_target_defaults: '${TARGET}' is a ${target_type}, which has no "
-      "private compile step; these settings apply only to compiled targets.")
-  endif()
 
   # C++20 and later make CMake scan every TU for imports, to order module compilation.
   # Targets has no way to declare a module interface unit, so the scan cannot find one:
@@ -625,32 +608,11 @@ macro(_targets_parse_cpp_rule START TYPE OWN_OPTIONS OWN_VALUES OWN_LISTS)
   endforeach()
 endmacro()
 
-# Create one C++ library or executable from a declarative description, plus its namespace
-# alias. This is the shared implementation of cpp_library(), cpp_binary() and cpp_test();
-# docs/API.md is the reference for every keyword below.
-#
-# args_<KEYWORD> in the calling function describe the target, as _targets_parse_cpp_rule() leaves
-# them, and args_TYPE is LIBRARY or EXECUTABLE. Diagnostics name RULE, which is what the project
-# calls. A library is STATIC unless SHARED, OBJECT or INTERFACE is given. Any other target with no
-# compilable file of its own is given the shipped placeholder translation unit, so only INTERFACE
-# makes a library that compiles nothing.
-#
-# Paths in SOURCES are stored on the target as absolute paths resolved once, here: a PUBLIC
-# entry against HEADER_DIR and a PRIVATE entry against SOURCE_DIR. Nothing is re-resolved
-# later, so a relative entry means the same file however the target is consumed. DATA entries
-# are read at build time, from the location SOURCE_DIR resolves them to.
-#
-# FATAL_ERROR when: TARGET is missing; an argument is unrecognized; a list argument breaks the
-# visibility grammar its rule takes; WARNINGS names a level that does not exist; STATIC and SHARED
-# are both given, or either is given for an executable; EXPORT_HEADER and WINDOWS_EXPORT_ALL_SYMBOLS
-# are combined, or either is given for an executable; a library offers its consumers nothing; a
-# DEPENDENCIES label rooted at this project names a subdirectory that does not declare it (see
-# import_dependencies); a platform-filtered list ends with a LITERAL escape and nothing to escape;
-# or the placeholder translation unit is missing from the package.
-function(_targets_add_cpp_target rule)
-  set(context "${rule}: '${args_TARGET}'")
-  _targets_pick_platforms(args SANITIZERS)
+# The parts of _targets_add_cpp_target() follow, in the order of their calls. They read its variables,
+# above all those that begin with args_, and what earlier parts have set. The macros set more of them.
 
+# Check the arguments that need nothing but themselves, and fill in what the project sets.
+macro(_targets_settle_arguments)
   if(args_INTERFACE AND args_UNPARSED_ARGUMENTS)
     list(GET args_UNPARSED_ARGUMENTS 0 value)
     message(FATAL_ERROR
@@ -721,22 +683,6 @@ function(_targets_add_cpp_target rule)
       "symbol-export strategies; choose one.")
   endif()
 
-  # Decide whether install/export rules are requested. EXPORT implies INSTALL: naming an
-  # export set only makes sense if the target is installed. When INSTALL is given for a
-  # library without an explicit EXPORT, default the export set to <Project>Targets so a
-  # downstream find_package(<Project>) still yields the namespaced target. Executables
-  # marked INSTALL without EXPORT are installed to the runtime dir but not exported.
-  set(_do_install FALSE)
-  set(_export_set "")
-  if(args_INSTALL OR args_EXPORT)
-    set(_do_install TRUE)
-    if(args_EXPORT)
-      set(_export_set "${args_EXPORT}")
-    elseif(args_TYPE STREQUAL "LIBRARY")
-      set(_export_set "${PROJECT_NAME}Targets")
-    endif()
-  endif()
-
   get_filename_component(args_SOURCE_DIR "${args_SOURCE_DIR}" ABSOLUTE
     BASE_DIR "${CMAKE_CURRENT_LIST_DIR}")
   if(NOT args_HEADER_DIR)
@@ -757,7 +703,11 @@ function(_targets_add_cpp_target rule)
   endif()
   get_filename_component(args_NAMESPACE_ROOT "${args_NAMESPACE_ROOT}" ABSOLUTE
     BASE_DIR "${CMAKE_CURRENT_LIST_DIR}")
+endmacro()
 
+# Split SOURCES into public_files and private_files, which are absolute, and find the rules that make some
+# of them: public_rules and private_rules.
+macro(_targets_settle_sources)
   # Split the file lists by visibility. PUBLIC entries are the target's interface and
   # resolve against HEADER_DIR; PRIVATE entries are its implementation and resolve against
   # SOURCE_DIR. An executable lists all its files without a keyword, and they are private.
@@ -793,81 +743,67 @@ function(_targets_add_cpp_target rule)
   _targets_absolute_files(private_files "${args_SOURCE_DIR}" ${PRIVATE_SOURCES})
   list(APPEND private_files ${PUBLIC_MADE_SOURCES} ${PRIVATE_MADE_SOURCES} ${PRIVATE_MADE_HEADERS})
 
-  # Create source groups for IDE organization. source_group(TREE ...) hard-errors on any file
-  # outside the tree root, so out-of-root files (generated files in an out-of-source build tree,
-  # or ../shared sources) are collected into a flat "Generated Files" group instead of aborting
-  # configuration. Only the caller's own files are grouped here: the dummy.cpp placeholder is
-  # injected at target creation and gets its own "CMake Rules" group, so it never appears among
-  # the sources someone wrote.
-  if(private_files)
-    _targets_partition_files_by_root(
-      "${args_SOURCE_DIR}" in_tree_sources out_of_tree_sources ${private_files})
-    if(in_tree_sources)
-      source_group(TREE "${args_SOURCE_DIR}" PREFIX "Source Files" FILES ${in_tree_sources})
-    endif()
-    if(out_of_tree_sources)
-      source_group("Generated Files" FILES ${out_of_tree_sources})
-    endif()
-  endif()
-
   _targets_absolute_files(public_files "${args_HEADER_DIR}" ${PUBLIC_SOURCES})
   list(APPEND public_files ${PUBLIC_MADE_HEADERS})
+endmacro()
 
-  # Create public source groups. Out-of-root public files get the same flat "Generated
-  # Files" grouping as private ones so a generated header never aborts configuration.
-  if(public_files)
-    _targets_partition_files_by_root(
-      "${args_HEADER_DIR}" in_tree_headers out_of_tree_headers ${public_files})
-    if(in_tree_headers)
-      source_group(TREE "${args_HEADER_DIR}" PREFIX "Header Files" FILES ${in_tree_headers})
-    endif()
-    if(out_of_tree_headers)
-      source_group("Generated Files" FILES ${out_of_tree_headers})
-    endif()
+# Show files in an IDE under the group PREFIX, in folders like those below root. source_group(TREE ...)
+# stops at any file outside of root, such as a generated one, so those are in a flat group.
+function(_targets_group_files prefix root)
+  _targets_partition_files_by_root("${root}" inside outside ${ARGN})
+  if(inside)
+    source_group(TREE "${root}" PREFIX "${prefix}" FILES ${inside})
   endif()
+  if(outside)
+    source_group("Generated Files" FILES ${outside})
+  endif()
+endfunction()
 
-  # A library exists to give the targets that link it something: files they can include,
-  # dependencies they inherit, or usage requirements applied to their own compile. One that
-  # offers none of those and has nothing of its own to compile archives only the placeholder
-  # translation unit, so linking it cannot affect a consumer in any configuration.
-  #
-  # Private translation units are a different case and stay legal: object code is a
-  # contribution in itself, whether or not any interface is exposed. Dependencies count
-  # whatever their visibility, because a static library's private dependency still reaches
-  # the consumer's link line as a LINK_ONLY usage requirement.
-  #
-  # Every check below reads the declared arguments rather than the parsed ones, so an entry
-  # that platform filtering removes here still counts. The author declared it; failing the
-  # target would reject a cross-platform declaration on every platform but one.
-  # An interface exposed only by setting an INTERFACE_* property through PROPERTIES is
-  # invisible to this, and the diagnostic says so.
-  if(args_TYPE STREQUAL "LIBRARY")
-    set(declared "${args_SOURCES}")
-    list(REMOVE_ITEM declared
-      PUBLIC PRIVATE LITERAL WINDOWS LINUX MACOS ANDROID EMSCRIPTEN DEFAULT)
-    _targets_compiles(compiles ${declared})
-    set(_offers_consumers_something FALSE)
-    if(args_DEPENDENCIES)
+# A library exists to give the targets that link it something: files they can include,
+# dependencies they inherit, or usage requirements applied to their own compile. One that
+# offers none of those and has nothing of its own to compile archives only the placeholder
+# translation unit, so linking it cannot affect a consumer in any configuration.
+#
+# Private translation units are a different case and stay legal: object code is a
+# contribution in itself, whether or not any interface is exposed. Dependencies count
+# whatever their visibility, because a static library's private dependency still reaches
+# the consumer's link line as a LINK_ONLY usage requirement.
+#
+# Every check below reads the declared arguments rather than the parsed ones, so an entry
+# that platform filtering removes here still counts. The author declared it; failing the
+# target would reject a cross-platform declaration on every platform but one.
+# An interface exposed only by setting an INTERFACE_* property through PROPERTIES is
+# invisible to this, and the diagnostic says so.
+function(_targets_check_offer)
+  set(declared "${args_SOURCES}")
+  list(REMOVE_ITEM declared
+    PUBLIC PRIVATE LITERAL WINDOWS LINUX MACOS ANDROID EMSCRIPTEN DEFAULT)
+  _targets_compiles(compiles ${declared})
+  set(_offers_consumers_something FALSE)
+  if(args_DEPENDENCIES)
+    set(_offers_consumers_something TRUE)
+  endif()
+  foreach(_public_list IN ITEMS SOURCES INCLUDES DEFINITIONS COPTS LINKOPTS DEPENDENCIES COMPILE_FEATURES)
+    if("PUBLIC" IN_LIST args_${_public_list})
       set(_offers_consumers_something TRUE)
     endif()
-    foreach(_public_list IN ITEMS SOURCES INCLUDES DEFINITIONS COPTS LINKOPTS DEPENDENCIES COMPILE_FEATURES)
-      if("PUBLIC" IN_LIST args_${_public_list})
-        set(_offers_consumers_something TRUE)
-      endif()
-    endforeach()
-    if(NOT _offers_consumers_something AND NOT compiles)
-      message(FATAL_ERROR
-        "${rule}: library '${args_TARGET}' offers consumers nothing. It declares no "
-        "public files under SOURCES, no DEPENDENCIES, no PUBLIC entry under INCLUDES, "
-        "DEFINITIONS, COPTS or LINKOPTS, and no source file to compile, so a target that "
-        "links it is unaffected. Give it a public file, a dependency, a PUBLIC entry in one "
-        "of those lists, or a source file. DATA does not count: it is staged beside this "
-        "target's own artifact rather than propagated to whatever links it. An interface "
-        "exposed only through PROPERTIES is not detected here; give the target a source "
-        "file if that is the intent.")
-    endif()
+  endforeach()
+  if(NOT _offers_consumers_something AND NOT compiles)
+    message(FATAL_ERROR
+      "${rule}: library '${args_TARGET}' offers consumers nothing. It declares no "
+      "public files under SOURCES, no DEPENDENCIES, no PUBLIC entry under INCLUDES, "
+      "DEFINITIONS, COPTS or LINKOPTS, and no source file to compile, so a target that "
+      "links it is unaffected. Give it a public file, a dependency, a PUBLIC entry in one "
+      "of those lists, or a source file. DATA does not count: it is staged beside this "
+      "target's own artifact rather than propagated to whatever links it. An interface "
+      "exposed only through PROPERTIES is not detected here; give the target a source "
+      "file if that is the intent.")
   endif()
+endfunction()
 
+# Create the target. This sets compiles to what _targets_compiles() says about its files, and adds the
+# placeholder to private_files if they need one.
+macro(_targets_create_target)
   if(args_TYPE STREQUAL "LIBRARY")
     # STATIC and SHARED select the library's linkage and are mutually exclusive: passing both is
     # contradictory. Reject it with a clear error instead of silently letting SHARED win,
@@ -941,14 +877,10 @@ function(_targets_add_cpp_target rule)
     endif()
     add_executable(${args_TARGET} ${private_files} ${public_files})
   endif()
-  # A file of a rule can also be listed by its path.
-  _targets_find_makers(rules ${public_files} ${private_files})
-  list(REMOVE_ITEM rules "${args_TARGET}")
-  list(APPEND rules ${public_rules} ${private_rules})
-  if(rules)
-    add_dependencies(${args_TARGET} ${rules})
-  endif()
+endmacro()
 
+# Give the target its label, and report that and the matching folder for IDEs.
+function(_targets_label_target out_alias out_folder)
   set(relative_path_from_root "")
   if(EXISTS "${args_NAMESPACE_ROOT}")
     file(RELATIVE_PATH relative_path_from_root "${args_NAMESPACE_ROOT}" "${CMAKE_CURRENT_LIST_DIR}")
@@ -979,39 +911,47 @@ function(_targets_add_cpp_target rule)
   else()
     add_library(${alias} ALIAS ${args_TARGET})
   endif()
+  set(${out_alias} "${alias}" PARENT_SCOPE)
+  set(${out_folder} "${default_folder}" PARENT_SCOPE)
+endfunction()
 
-  _targets_parse_access_specifier("${context}" "${args_TYPE}" INCLUDES ${args_INCLUDES})
-  _targets_parse_platforms(PUBLIC_INCLUDES ${PUBLIC_INCLUDES})
-  _targets_parse_platforms(PRIVATE_INCLUDES ${PRIVATE_INCLUDES})
-
-  # Generate an export header for a SHARED library so its public symbols are actually exported.
-  # On Windows/MSVC a SHARED library with no __declspec(dllexport) produces an empty import
-  # library and consumers fail to link; GenerateExportHeader writes a <target>_export.h defining
-  # a <TARGET>_EXPORT macro that expands to the right dllexport/dllimport (and, on GCC/Clang,
-  # visibility) attribute for the current build. CXX_VISIBILITY_PRESET hidden +
-  # VISIBILITY_INLINES_HIDDEN give non-Windows toolchains the same "nothing exported unless
-  # annotated" behavior MSVC has by default, so the macro is meaningful everywhere. The
-  # generated header's directory is added to the target's PUBLIC includes, and an installation
-  # holds <target>_export.h beside the other public headers.
-  if(args_EXPORT_HEADER AND args_TYPE STREQUAL "LIBRARY")
-    include(GenerateExportHeader)
-    set(_export_header_dir "${CMAKE_CURRENT_BINARY_DIR}/${args_TARGET}.export")
-    string(TOLOWER "${args_TARGET}" _export_header_base)
-    generate_export_header(${args_TARGET}
-      EXPORT_FILE_NAME "${_export_header_dir}/${_export_header_base}_export.h")
-    set_target_properties(${args_TARGET} PROPERTIES
-      CXX_VISIBILITY_PRESET hidden
-      VISIBILITY_INLINES_HIDDEN ON)
-    list(APPEND PUBLIC_INCLUDES "$<BUILD_INTERFACE:${_export_header_dir}>")
+# Split the list of a keyword into PUBLIC_<key> and PRIVATE_<key> for this platform.
+macro(_targets_split_usage key)
+  _targets_parse_access_specifier("${context}" "${args_TYPE}" ${key} ${args_${key}})
+  _targets_parse_platforms(PUBLIC_${key} ${PUBLIC_${key}})
+  _targets_parse_platforms(PRIVATE_${key} ${PRIVATE_${key}})
+  if(args_INTERFACE AND PRIVATE_${key})
+    message(FATAL_ERROR
+      "${context} is an INTERFACE library, which compiles nothing, so its ${key} can only be "
+      "PUBLIC.")
   endif()
+endmacro()
 
-  # Auto-export every symbol of a SHARED library on Windows as an alternative to annotating the
-  # public API with export macros. CMake fills the module-definition table from the object
-  # files' symbols; it is a no-op for STATIC libraries and on non-Windows toolchains.
-  if(args_WINDOWS_EXPORT_ALL_SYMBOLS AND args_TYPE STREQUAL "LIBRARY")
-    set_target_properties(${args_TARGET} PROPERTIES WINDOWS_EXPORT_ALL_SYMBOLS ON)
+# Hand the list of a keyword to the command of CMake that does the same.
+function(_targets_add_usage key command)
+  _targets_split_usage(${key})
+  foreach(access PUBLIC PRIVATE)
+    set(values "${${access}_${key}}")
+    if(key STREQUAL "DEFINITIONS")
+      # target_compile_definitions() would take a macro of this name for its own keyword.
+      list(TRANSFORM values REPLACE "^(PUBLIC|PRIVATE|INTERFACE)$" "-D\\1")
+    endif()
+    if(NOT values STREQUAL "")
+      set(scope ${access})
+      if(args_INTERFACE)
+        set(scope INTERFACE)
+      endif()
+      cmake_language(CALL ${command} ${args_TARGET} ${scope} ${values})
+    endif()
+  endforeach()
+endfunction()
+
+# Set the include path of the target.
+function(_targets_add_include_folders)
+  _targets_split_usage(INCLUDES)
+  if(args_EXPORT_HEADER)
+    list(APPEND PUBLIC_INCLUDES "$<BUILD_INTERFACE:${export_header_dir}>")
   endif()
-
   set(scope PUBLIC)
   if(args_INTERFACE)
     set(scope INTERFACE)
@@ -1050,17 +990,10 @@ function(_targets_add_cpp_target rule)
       target_include_directories(${args_TARGET} PRIVATE "${dir}")
     endforeach()
   endif()
-  _targets_parse_access_specifier("${context}" "${args_TYPE}" COMPILE_FEATURES ${args_COMPILE_FEATURES})
-  foreach(access PUBLIC PRIVATE)
-    _targets_parse_platforms(${access}_COMPILE_FEATURES ${${access}_COMPILE_FEATURES})
-  endforeach()
-  if(PUBLIC_COMPILE_FEATURES)
-    target_compile_features(${args_TARGET} ${scope} ${PUBLIC_COMPILE_FEATURES})
-  endif()
-  if(PRIVATE_COMPILE_FEATURES AND NOT args_INTERFACE)
-    target_compile_features(${args_TARGET} PRIVATE ${PRIVATE_COMPILE_FEATURES})
-  endif()
+endfunction()
 
+# Set the C++ standard, the warnings and what else the project chooses for all targets.
+function(_targets_add_project_options)
   set_property(TARGET ${args_TARGET} PROPERTY CXX_STANDARD ${args_CXX_STANDARD})
   # CMake has initialized these from the variables that the project defines.
   if(NOT DEFINED CMAKE_CXX_STANDARD_REQUIRED)
@@ -1099,48 +1032,10 @@ function(_targets_add_cpp_target rule)
     target_compile_options(${args_TARGET} PRIVATE ${project_COPTS})
     target_link_options(${args_TARGET} PRIVATE ${project_LINKOPTS})
   endif()
+endfunction()
 
-  _targets_parse_access_specifier("${context}" "${args_TYPE}" DEFINITIONS ${args_DEFINITIONS})
-  _targets_parse_platforms(PUBLIC_DEFINITIONS ${PUBLIC_DEFINITIONS})
-  _targets_parse_platforms(PRIVATE_DEFINITIONS ${PRIVATE_DEFINITIONS})
-  foreach(access PUBLIC PRIVATE)
-    # target_compile_definitions() would take a macro of this name for its own keyword.
-    list(TRANSFORM ${access}_DEFINITIONS REPLACE "^(PUBLIC|PRIVATE|INTERFACE)$" "-D\\1")
-  endforeach()
-  target_compile_definitions(
-    ${args_TARGET}
-    ${scope} ${PUBLIC_DEFINITIONS}
-  )
-
-  # Per-target compile / link options (Bazel copts / linkopts). Grouped under PUBLIC/PRIVATE and
-  # platform-filtered exactly like DEFINITIONS, then translated to the native
-  # target_compile_options / target_link_options. PUBLIC entries become usage requirements (also
-  # applied to consumers via INTERFACE_COMPILE_OPTIONS/LINK_OPTIONS); PRIVATE entries apply only
-  # to this target's own build. Each visibility is applied only when non-empty so an empty
-  # section never reaches the underlying command.
-  if(NOT "${PRIVATE_DEFINITIONS}" STREQUAL "" AND NOT args_INTERFACE)
-    target_compile_definitions(${args_TARGET} PRIVATE ${PRIVATE_DEFINITIONS})
-  endif()
-  _targets_parse_access_specifier("${context}" "${args_TYPE}" COPTS ${args_COPTS})
-  _targets_parse_platforms(PUBLIC_COPTS ${PUBLIC_COPTS})
-  _targets_parse_platforms(PRIVATE_COPTS ${PRIVATE_COPTS})
-  if(PUBLIC_COPTS)
-    target_compile_options(${args_TARGET} ${scope} ${PUBLIC_COPTS})
-  endif()
-  if(PRIVATE_COPTS AND NOT args_INTERFACE)
-    target_compile_options(${args_TARGET} PRIVATE ${PRIVATE_COPTS})
-  endif()
-
-  _targets_parse_access_specifier("${context}" "${args_TYPE}" LINKOPTS ${args_LINKOPTS})
-  _targets_parse_platforms(PUBLIC_LINKOPTS ${PUBLIC_LINKOPTS})
-  _targets_parse_platforms(PRIVATE_LINKOPTS ${PRIVATE_LINKOPTS})
-  if(PUBLIC_LINKOPTS)
-    target_link_options(${args_TARGET} ${scope} ${PUBLIC_LINKOPTS})
-  endif()
-  if(PRIVATE_LINKOPTS AND NOT args_INTERFACE)
-    target_link_options(${args_TARGET} PRIVATE ${PRIVATE_LINKOPTS})
-  endif()
-
+# Set the defaults that have to follow the options of the target.
+function(_targets_add_late_defaults)
   # Applied after this target's own COPTS: the Debug debug-info format injected here has to
   # be the last debug-info flag on the command line.
   if(NOT args_INTERFACE AND NOT args_NO_DEFAULT_FLAGS)
@@ -1155,10 +1050,11 @@ function(_targets_add_cpp_target rule)
   if(NOT position_independent STREQUAL "")
     set_property(TARGET ${args_TARGET} PROPERTY POSITION_INDEPENDENT_CODE ${position_independent})
   endif()
+endfunction()
 
-  _targets_parse_access_specifier("${context}" "${args_TYPE}" DEPENDENCIES ${args_DEPENDENCIES})
-  _targets_parse_platforms(PUBLIC_DEPENDENCIES ${PUBLIC_DEPENDENCIES})
-  _targets_parse_platforms(PRIVATE_DEPENDENCIES ${PRIVATE_DEPENDENCIES})
+# Import and link DEPENDENCIES. This remembers those for other platforms.
+function(_targets_link_dependencies)
+  _targets_split_usage(DEPENDENCIES)
   import_dependencies(${args_TARGET} "${PUBLIC_DEPENDENCIES}")
   import_dependencies(${args_TARGET} "${PRIVATE_DEPENDENCIES}")
   # CMake can link one piece of an expression after the other.
@@ -1173,47 +1069,24 @@ function(_targets_add_cpp_target rule)
     endif()
   endforeach()
   if(args_INTERFACE)
-    foreach(key INCLUDES DEFINITIONS COMPILE_FEATURES COPTS LINKOPTS DEPENDENCIES)
-      if(PRIVATE_${key})
-        message(FATAL_ERROR
-          "${context} is an INTERFACE library, which compiles nothing, so its ${key} can only be "
-          "PUBLIC.")
-      endif()
-    endforeach()
     target_link_libraries(${args_TARGET} INTERFACE ${public_deps})
   else()
     target_link_libraries(${args_TARGET} PUBLIC ${public_deps} PRIVATE ${private_deps})
   endif()
-  targets_register("${args_TARGET}" "${args_TYPE}")
-  set_property(TARGET ${args_TARGET} PROPERTY TARGETS_ALIAS "${alias}")
-  set_property(TARGET ${args_TARGET} PROPERTY TARGETS_PUBLIC_HEADERS "${public_files}")
-  set_property(TARGET ${args_TARGET} PROPERTY TARGETS_HEADER_ROOT "${args_HEADER_DIR}")
-  if(args_EXPORT_HEADER)
-    set_property(TARGET ${args_TARGET} PROPERTY TARGETS_EXPORT_HEADER "${_export_header_dir}/${_export_header_base}_export.h")
-  endif()
-  set_property(TARGET ${args_TARGET} PROPERTY TARGETS_HEADER_ONLY TRUE)
-  if(compiles)
-    set_property(TARGET ${args_TARGET} PROPERTY TARGETS_HEADER_ONLY FALSE)
-  endif()
+  set_property(TARGET ${args_TARGET} PROPERTY TARGETS_OTHER_DEPS
+    "${PUBLIC_DEPENDENCIES_OTHER};${PRIVATE_DEPENDENCIES_OTHER}")
+endfunction()
 
-  if(args_TYPE STREQUAL "LIBRARY")
-    foreach(key VERSION SOVERSION)
-      if(NOT "${args_${key}}" STREQUAL "")
-        set_property(TARGET ${args_TARGET} PROPERTY ${key} "${args_${key}}")
-      endif()
-    endforeach()
+# Set how an IDE starts a program, and put the DLLs beside it that it needs.
+function(_targets_set_up_program)
+  # Start where the DATA is, as other IDEs do.
+  set(folder "$<TARGET_FILE_DIR:${args_TARGET}>")
+  if(NOT "${args_WORKING_DIRECTORY}" STREQUAL "")
+    _targets_working_folder(folder "${args_WORKING_DIRECTORY}")
   endif()
+  set_property(TARGET ${args_TARGET} PROPERTY VS_DEBUGGER_WORKING_DIRECTORY "${folder}")
 
-  if(args_TYPE STREQUAL "EXECUTABLE")
-    # Start where the DATA is, as other IDEs do.
-    set(folder "$<TARGET_FILE_DIR:${args_TARGET}>")
-    if(NOT "${args_WORKING_DIRECTORY}" STREQUAL "")
-      _targets_working_folder(folder "${args_WORKING_DIRECTORY}")
-    endif()
-    set_property(TARGET ${args_TARGET} PROPERTY VS_DEBUGGER_WORKING_DIRECTORY "${folder}")
-  endif()
-
-  if(args_TYPE STREQUAL "EXECUTABLE" AND NOT "${args_COMMAND_ARGUMENTS}" STREQUAL "")
+  if(NOT "${args_COMMAND_ARGUMENTS}" STREQUAL "")
     set_target_properties(
       ${args_TARGET}
       PROPERTIES
@@ -1225,7 +1098,7 @@ function(_targets_add_cpp_target rule)
   # without any runs "cmake -E true" instead. The list expands to nothing where the condition does
   # not hold, and COMMAND_EXPAND_LISTS leaves empty arguments out.
   _targets_setting(stage_runtime_dlls STAGE_RUNTIME_DLLS ON)
-  if(args_TYPE STREQUAL "EXECUTABLE" AND WIN32 AND stage_runtime_dlls)
+  if(WIN32 AND stage_runtime_dlls)
     set(dlls "$<TARGET_RUNTIME_DLLS:${args_TARGET}>")
     set(some "$<BOOL:${dlls}>")
     set(none "$<NOT:${some}>")
@@ -1237,18 +1110,10 @@ function(_targets_add_cpp_target rule)
       COMMAND_EXPAND_LISTS
       VERBATIM)
   endif()
-  if(args_SHARED)
-    _targets_relink_users(${args_TARGET})
-  endif()
+endfunction()
 
-  # Refresh platform-filtered DATA even when the executable does not relink.
-  if(NOT "${args_DATA}" STREQUAL "")
-    _targets_stage_data("${context}" ${args_TARGET} "${args_SOURCE_DIR}" ${args_DATA})
-  endif()
-
-  _targets_precompile_headers(precompiled "${context}" "${args_TYPE}" "${args_TARGET}"
-    "${args_SOURCE_DIR}" "${args_HEADER_DIR}" ${args_PRECOMPILE_HEADERS})
-
+# Set what the caller wants of the target last, so that PROPERTIES can override anything.
+function(_targets_set_properties)
   if(args_UNITY_BUILD)
     set_target_properties(${args_TARGET} PROPERTIES UNITY_BUILD ON)
     if(args_UNITY_BUILD_BATCH_SIZE)
@@ -1286,7 +1151,10 @@ function(_targets_add_cpp_target rule)
   if(NOT name STREQUAL "")
     message(FATAL_ERROR "${context} has ${name} under PROPERTIES without a value.")
   endif()
+endfunction()
 
+# Remember the files that the target declares, for the include checks.
+function(_targets_record_sources)
   # Naming a header to precompile declares it.
   list(REMOVE_ITEM precompiled "" ${private_files} ${public_files})
   list(APPEND private_files ${precompiled})
@@ -1307,11 +1175,136 @@ function(_targets_add_cpp_target rule)
     TARGETS_PRIVATE_FILES "${private_files}"
     TARGETS_SOURCE_ROOT "${args_SOURCE_DIR}"
     TARGETS_OTHER_PUBLIC "${other_public}"
-    TARGETS_OTHER_PRIVATE "${other_private}"
-    TARGETS_OTHER_DEPS "${PUBLIC_DEPENDENCIES_OTHER};${PRIVATE_DEPENDENCIES_OTHER}")
+    TARGETS_OTHER_PRIVATE "${other_private}")
+endfunction()
+
+# Create one C++ library or executable from a declarative description, plus its namespace
+# alias. This is the shared implementation of cpp_library(), cpp_binary() and cpp_test();
+# docs/API.md is the reference for every keyword below.
+#
+# args_<KEYWORD> in the calling function describe the target, as _targets_parse_cpp_rule() leaves
+# them, and args_TYPE is LIBRARY or EXECUTABLE. Diagnostics name RULE, which is what the project
+# calls. A library is STATIC unless SHARED, OBJECT or INTERFACE is given. Any other target with no
+# compilable file of its own is given the shipped placeholder translation unit, so only INTERFACE
+# makes a library that compiles nothing.
+#
+# Paths in SOURCES are stored on the target as absolute paths resolved once, here: a PUBLIC
+# entry against HEADER_DIR and a PRIVATE entry against SOURCE_DIR. Nothing is re-resolved
+# later, so a relative entry means the same file however the target is consumed. DATA entries
+# are read at build time, from the location SOURCE_DIR resolves them to.
+#
+# FATAL_ERROR when: TARGET is missing; an argument is unrecognized; a list argument breaks the
+# visibility grammar its rule takes; WARNINGS names a level that does not exist; STATIC and SHARED
+# are both given, or either is given for an executable; EXPORT_HEADER and WINDOWS_EXPORT_ALL_SYMBOLS
+# are combined, or either is given for an executable; a library offers its consumers nothing; a
+# DEPENDENCIES label rooted at this project names a subdirectory that does not declare it (see
+# import_dependencies); a platform-filtered list ends with a LITERAL escape and nothing to escape;
+# or the placeholder translation unit is missing from the package.
+function(_targets_add_cpp_target rule)
+  set(context "${rule}: '${args_TARGET}'")
+  _targets_pick_platforms(args SANITIZERS)
+  _targets_settle_arguments()
+  _targets_settle_sources()
+  if(args_TYPE STREQUAL "LIBRARY")
+    _targets_check_offer()
+  endif()
+  _targets_group_files("Source Files" "${args_SOURCE_DIR}" ${private_files})
+  _targets_group_files("Header Files" "${args_HEADER_DIR}" ${public_files})
+
+  _targets_create_target()
+  # A file of a rule can also be listed by its path.
+  _targets_find_makers(rules ${public_files} ${private_files})
+  list(REMOVE_ITEM rules "${args_TARGET}")
+  list(APPEND rules ${public_rules} ${private_rules})
+  if(rules)
+    add_dependencies(${args_TARGET} ${rules})
+  endif()
+
+  _targets_label_target(alias default_folder)
+
+  # Generate an export header for a SHARED library so its public symbols are actually exported.
+  # On Windows/MSVC a SHARED library with no __declspec(dllexport) produces an empty import
+  # library and consumers fail to link; GenerateExportHeader writes a <target>_export.h defining
+  # a <TARGET>_EXPORT macro that expands to the right dllexport/dllimport (and, on GCC/Clang,
+  # visibility) attribute for the current build. CXX_VISIBILITY_PRESET hidden +
+  # VISIBILITY_INLINES_HIDDEN give non-Windows toolchains the same "nothing exported unless
+  # annotated" behavior MSVC has by default, so the macro is meaningful everywhere. The
+  # generated header's directory is added to the target's PUBLIC includes, and an installation
+  # holds <target>_export.h beside the other public headers.
+  if(args_EXPORT_HEADER)
+    include(GenerateExportHeader)
+    set(export_header_dir "${CMAKE_CURRENT_BINARY_DIR}/${args_TARGET}.export")
+    string(TOLOWER "${args_TARGET}" export_header_base)
+    generate_export_header(${args_TARGET}
+      EXPORT_FILE_NAME "${export_header_dir}/${export_header_base}_export.h")
+    set_target_properties(${args_TARGET} PROPERTIES
+      CXX_VISIBILITY_PRESET hidden
+      VISIBILITY_INLINES_HIDDEN ON)
+  endif()
+
+  # Auto-export every symbol of a SHARED library on Windows as an alternative to annotating the
+  # public API with export macros. CMake fills the module-definition table from the object
+  # files' symbols; it is a no-op for STATIC libraries and on non-Windows toolchains.
+  if(args_WINDOWS_EXPORT_ALL_SYMBOLS)
+    set_target_properties(${args_TARGET} PROPERTIES WINDOWS_EXPORT_ALL_SYMBOLS ON)
+  endif()
+
+  _targets_add_include_folders()
+  _targets_add_usage(COMPILE_FEATURES target_compile_features)
+  _targets_add_project_options()
+  # These become native options. The PUBLIC ones also apply to those who link the target.
+  _targets_add_usage(DEFINITIONS target_compile_definitions)
+  _targets_add_usage(COPTS target_compile_options)
+  _targets_add_usage(LINKOPTS target_link_options)
+  _targets_add_late_defaults()
+  _targets_link_dependencies()
+
+  targets_register("${args_TARGET}" "${args_TYPE}")
+  set_property(TARGET ${args_TARGET} PROPERTY TARGETS_ALIAS "${alias}")
+  set_property(TARGET ${args_TARGET} PROPERTY TARGETS_PUBLIC_HEADERS "${public_files}")
+  set_property(TARGET ${args_TARGET} PROPERTY TARGETS_HEADER_ROOT "${args_HEADER_DIR}")
+  if(args_EXPORT_HEADER)
+    set_property(TARGET ${args_TARGET} PROPERTY TARGETS_EXPORT_HEADER "${export_header_dir}/${export_header_base}_export.h")
+  endif()
+  set_property(TARGET ${args_TARGET} PROPERTY TARGETS_HEADER_ONLY TRUE)
+  if(compiles)
+    set_property(TARGET ${args_TARGET} PROPERTY TARGETS_HEADER_ONLY FALSE)
+  endif()
+
+  if(args_TYPE STREQUAL "LIBRARY")
+    foreach(key VERSION SOVERSION)
+      if(NOT "${args_${key}}" STREQUAL "")
+        set_property(TARGET ${args_TARGET} PROPERTY ${key} "${args_${key}}")
+      endif()
+    endforeach()
+  endif()
+
+  if(args_TYPE STREQUAL "EXECUTABLE")
+    _targets_set_up_program()
+  endif()
+  if(args_SHARED)
+    _targets_relink_users(${args_TARGET})
+  endif()
+
+  # Refresh platform-filtered DATA even when the executable does not relink.
+  if(NOT "${args_DATA}" STREQUAL "")
+    _targets_stage_data("${context}" ${args_TARGET} "${args_SOURCE_DIR}" ${args_DATA})
+  endif()
+
+  _targets_precompile_headers(precompiled "${context}" "${args_TYPE}" "${args_TARGET}"
+    "${args_SOURCE_DIR}" "${args_HEADER_DIR}" ${args_PRECOMPILE_HEADERS})
+
+  _targets_set_properties()
+  _targets_record_sources()
   _targets_check_inputs("${args_TARGET}" ${rules})
 
-  if(_do_install)
-    _targets_install_rule("${args_TARGET}" "${_export_set}")
+  # EXPORT implies INSTALL, because only an installed target can be in an export set. A library without
+  # EXPORT gets the set <Project>Targets, so that find_package(<Project>) has it. A program does not.
+  if(args_INSTALL OR args_EXPORT)
+    set(export_set "${args_EXPORT}")
+    if(NOT export_set AND args_TYPE STREQUAL "LIBRARY")
+      set(export_set "${PROJECT_NAME}Targets")
+    endif()
+    _targets_install_rule("${args_TARGET}" "${export_set}")
   endif()
 endfunction()
